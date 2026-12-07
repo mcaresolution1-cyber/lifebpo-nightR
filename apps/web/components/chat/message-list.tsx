@@ -6,66 +6,67 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import type { ShellMember } from "@/components/shell/types";
 import { Button } from "@/components/ui/button";
-import { useMembers, useMessageActions, useMessages } from "@/lib/chat/hooks";
+import { useFavorites, useMembers, useMessageActions, useMessages } from "@/lib/chat/hooks";
+import { pendingToDisplay } from "@/lib/chat/pending";
 import { useChat } from "@/lib/chat/realtime-provider";
-import { useOutbox } from "@/lib/chat/stores";
+import { useJump, useOutbox } from "@/lib/chat/stores";
 import { dayLabel } from "./format";
 import { type DeliveryState, type DisplayMessage, MessageItem } from "./message-item";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 const NEAR_BOTTOM_PX = 120;
+const HIGHLIGHT_MS = 2_500;
 
 export function MessageList({
   conversation,
   unreadAfterSeq,
   members,
   canModerate,
+  canPin,
   onAtBottomChange,
+  onOpenThread,
 }: {
   conversation: ConversationSummaryDTO;
   /** Snapshot of my read position when the conversation was opened (for the "Unread messages" divider). */
   unreadAfterSeq: number;
   members: ShellMember[];
   canModerate: boolean;
+  canPin: boolean;
   onAtBottomChange: (atBottom: boolean) => void;
+  onOpenThread: (rootId: string) => void;
 }) {
   const { myId, flushOutbox } = useChat();
-  const { data, isLoading, isError, loadOlder, loadingOlder } = useMessages(conversation.id);
+  const { data, isLoading, isError, loadOlder, loadNewer, jumpTo, jumpToLatest, loadingOlder, loadingNewer } = useMessages(
+    conversation.id,
+  );
   const { data: convMembers } = useMembers(conversation.id);
+  const { data: favorites } = useFavorites();
   const actions = useMessageActions();
   const outbox = useOutbox((s) => s.items);
+  const jumpTarget = useJump((s) => (s.target?.conversationId === conversation.id ? s.target : null));
   const scroller = useRef<HTMLDivElement>(null);
   const topSentinel = useRef<HTMLDivElement>(null);
+  const bottomSentinel = useRef<HTMLDivElement>(null);
   const dividerRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
   const [dividerAbove, setDividerAbove] = useState(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
 
   const people = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members]);
+  const favoriteIds = useMemo(() => new Set((favorites ?? []).map((f) => f.message.id)), [favorites]);
+  const hasNewer = Boolean(data?.hasNewer);
 
-  // Server messages plus my unsent ones (optimistic), without duplicates.
+  // Server messages plus my unsent ones (optimistic), without duplicates. Unsent thread replies show in the thread.
   const messages: DisplayMessage[] = useMemo(() => {
     const server = data?.messages ?? [];
+    if (hasNewer) return server;
     const sentIds = new Set(server.filter((m) => m.senderId === myId).map((m) => m.clientMsgId));
     const pending = outbox
-      .filter((o) => o.conversationId === conversation.id && o.senderId === myId && !sentIds.has(o.clientMsgId))
-      .map<DisplayMessage>((o) => ({
-        id: `pending:${o.clientMsgId}`,
-        conversationId: o.conversationId,
-        seq: Number.MAX_SAFE_INTEGER,
-        senderId: myId,
-        clientMsgId: o.clientMsgId,
-        kind: "TEXT",
-        body: o.body,
-        meta: null,
-        editedAt: null,
-        deletedAt: null,
-        createdAt: o.createdAt,
-        pending: o.status === "failed" ? "failed" : "sending",
-        error: o.error,
-      }));
+      .filter((o) => o.conversationId === conversation.id && o.senderId === myId && !o.parentId && !sentIds.has(o.clientMsgId))
+      .map(pendingToDisplay);
     return [...server, ...pending];
-  }, [data, outbox, conversation.id, myId]);
+  }, [data, outbox, conversation.id, myId, hasNewer]);
 
   // Receipts: in a DM show per-message ticks; in groups show "Seen by" under my latest message.
   const others = useMemo(() => (convMembers ?? []).filter((m) => m.userId !== myId), [convMembers, myId]);
@@ -98,9 +99,10 @@ export function MessageList({
   useLayoutEffect(() => {
     if (initialPositioned.current || !data) return;
     initialPositioned.current = true;
+    if (jumpTarget) return; // the jump effect positions the list
     if (dividerRef.current) dividerRef.current.scrollIntoView({ block: "center" });
     else scrollToBottom();
-  }, [data]);
+  }, [data, jumpTarget]);
 
   // Keep the reading position when older messages are prepended.
   const firstId = messages[0]?.id;
@@ -112,19 +114,50 @@ export function MessageList({
     prevScrollHeight.current = 0;
   }, [firstId]);
 
-  // Follow new messages when already at the bottom (or when I sent one).
+  // Follow new messages when already at the bottom (or when I sent one), unless viewing an older window.
   const lastId = messages.at(-1)?.id;
   const lastIsMine = messages.at(-1)?.senderId === myId;
   useLayoutEffect(() => {
-    if (!initialPositioned.current) return;
+    if (!initialPositioned.current || hasNewer) return;
     if (atBottom.current || lastIsMine) scrollToBottom();
     else setShowJump(true);
-  }, [lastId, lastIsMine]);
+  }, [lastId, lastIsMine, hasNewer]);
+
+  // Jump to a message (search result, link, quote, pin): load a window around it, scroll there, flash it.
+  useEffect(() => {
+    if (!jumpTarget || !data) return;
+    let cancelled = false;
+    void (async () => {
+      const ok = await jumpTo(jumpTarget.messageId);
+      if (cancelled) return;
+      useJump.getState().clear();
+      if (!ok) {
+        toast.error("That message is no longer available.");
+        return;
+      }
+      requestAnimationFrame(() => {
+        const el = scroller.current?.querySelector(`[data-message-id="${CSS.escape(jumpTarget.messageId)}"]`);
+        if (!el) return;
+        el.scrollIntoView({ block: "center" });
+        setHighlight(jumpTarget.messageId);
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per jump request
+  }, [jumpTarget?.at, Boolean(data)]);
+
+  useEffect(() => {
+    if (!highlight) return;
+    const t = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => clearTimeout(t);
+  }, [highlight]);
 
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    const bottom = !hasNewer && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     if (bottom !== atBottom.current) {
       atBottom.current = bottom;
       onAtBottomChange(bottom);
@@ -134,11 +167,11 @@ export function MessageList({
     setDividerAbove(Boolean(d && d.getBoundingClientRect().bottom < el.getBoundingClientRect().top));
   };
 
-  // Infinite scroll: load older messages when the top comes into view.
+  // Infinite scroll in both directions.
   useEffect(() => {
-    const sentinel = topSentinel.current;
     const root = scroller.current;
-    if (!sentinel || !root || !data?.hasMore) return;
+    const top = topSentinel.current;
+    if (!root || !top || !data?.hasMore) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting && initialPositioned.current) {
@@ -148,9 +181,41 @@ export function MessageList({
       },
       { root, rootMargin: "200px 0px 0px 0px" },
     );
-    obs.observe(sentinel);
+    obs.observe(top);
     return () => obs.disconnect();
   }, [data?.hasMore, loadOlder]);
+
+  useEffect(() => {
+    const root = scroller.current;
+    const bottom = bottomSentinel.current;
+    if (!root || !bottom || !hasNewer) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && initialPositioned.current) void loadNewer();
+      },
+      { root, rootMargin: "0px 0px 200px 0px" },
+    );
+    obs.observe(bottom);
+    return () => obs.disconnect();
+  }, [hasNewer, loadNewer]);
+
+  const onJump = useCallback((messageId: string) => useJump.getState().jump(conversation.id, messageId), [conversation.id]);
+  const onMarkUnread = useCallback(
+    (seq: number) =>
+      actions.markUnread.mutate(
+        { conversationId: conversation.id, seq },
+        { onSuccess: () => toast.success("Marked as unread"), onError: (e) => toast.error(e.message) },
+      ),
+    [actions.markUnread, conversation.id],
+  );
+  const onRetry = useCallback(
+    (cid: string) => {
+      useOutbox.getState().update(cid, { status: "pending", error: undefined });
+      flushOutbox();
+    },
+    [flushOutbox],
+  );
+  const onDiscard = useCallback((cid: string) => useOutbox.getState().remove(cid), []);
 
   if (isLoading)
     return <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Loading messages…</div>;
@@ -194,6 +259,8 @@ export function MessageList({
           const compact =
             !newDay &&
             !showDivider &&
+            !m.pinned &&
+            !m.forwardedFrom &&
             prev?.kind === "TEXT" &&
             m.kind === "TEXT" &&
             prev.senderId === m.senderId &&
@@ -223,20 +290,15 @@ export function MessageList({
                 mine={m.senderId === myId}
                 delivery={deliveryOf(m)}
                 canModerate={canModerate}
+                canPin={canPin}
                 readOnly={readOnly}
-                onEdit={(id, body) => actions.edit.mutateAsync({ id, body })}
-                onDelete={(id) => actions.remove.mutateAsync(id)}
-                onMarkUnread={(seq) =>
-                  actions.markUnread.mutate(
-                    { conversationId: conversation.id, seq },
-                    { onSuccess: () => toast.success("Marked as unread"), onError: (e) => toast.error(e.message) },
-                  )
-                }
-                onRetry={(cid) => {
-                  useOutbox.getState().update(cid, { status: "pending", error: undefined });
-                  flushOutbox();
-                }}
-                onDiscard={(cid) => useOutbox.getState().remove(cid)}
+                favorited={favoriteIds.has(m.id)}
+                highlighted={highlight === m.id}
+                onOpenThread={onOpenThread}
+                onJump={onJump}
+                onMarkUnread={onMarkUnread}
+                onRetry={onRetry}
+                onDiscard={onDiscard}
               />
               {lastMine && m.id === lastMine.id && seenBy.length > 0 ? (
                 <p
@@ -254,8 +316,23 @@ export function MessageList({
             </Fragment>
           );
         })}
+        {hasNewer ? (
+          <p className="py-3 text-center text-xs text-muted-foreground">{loadingNewer ? "Loading newer messages…" : " "}</p>
+        ) : null}
+        <div ref={bottomSentinel} />
       </div>
-      {showJump ? (
+      {hasNewer ? (
+        <Button
+          size="sm"
+          className="absolute right-4 bottom-3 rounded-full shadow"
+          onClick={async () => {
+            await jumpToLatest();
+            requestAnimationFrame(() => scrollToBottom());
+          }}
+        >
+          <ArrowDownIcon /> Jump to latest
+        </Button>
+      ) : showJump ? (
         <Button
           size="sm"
           className="absolute right-4 bottom-3 rounded-full shadow"

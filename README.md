@@ -8,28 +8,38 @@ The design (architecture, data model, socket events, permission matrix and deliv
 
 ## Status
 
-**Phases 1 and 2 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
-administration, audit log, and realtime chat (channels, direct and group messages, presence, unread counts and read
-receipts).
+**Phases 1–3 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
+administration, audit log, realtime chat (channels, direct and group messages, presence, unread counts and read
+receipts), and rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites).
 
-| Works now                                                                                    | Comes later                                           |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Sign in with a company email + password (Google sign-in optional)                            | Rich text, mentions, threads, files, search (Phase 3) |
-| Invite-only sign-up from emailed links, 7-day expiry, revoke                                 | Notifications, PWA, Urdu/RTL (Phase 4)                |
-| Password reset and change (signs out other devices)                                          | To-dos, notes, reminders, polls (Phase 5)             |
-| Workspaces, workspace switcher with unread badges                                            | Calls and screen share (Phase 6)                      |
-| Roles (Owner → Guest) with a default permission matrix                                       | Admin console, retention, hardening (Phase 7)         |
-| Members admin: change role, job titles, deactivate, sign out everywhere (live)               | Workflows, integrations, operations modules (Phase 8) |
-| Public, private and announcement channels; browse and join; channel admins; archive          |                                                       |
-| Direct messages, group chats (up to 20), notes to yourself; pin and close chats              |                                                       |
-| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"   |                                                       |
-| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)         |                                                       |
-| Messages queue while offline and send on reconnect (no duplicates)                           |                                                       |
-| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout |                                                       |
-| Append-only, hash-chained audit log                                                          |                                                       |
+| Works now                                                                                        | Comes later                                           |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Sign in with a company email + password (Google sign-in optional)                                | GIF search (needs a GIF provider API key)             |
+| Invite-only sign-up from emailed links, 7-day expiry, revoke                                     | Notifications, PWA, Urdu/RTL (Phase 4)                |
+| Password reset and change (signs out other devices)                                              | To-dos, notes, reminders, polls (Phase 5)             |
+| Workspaces, workspace switcher with unread badges                                                | Calls and screen share (Phase 6)                      |
+| Roles (Owner → Guest) with a default permission matrix                                           | Admin console, retention, hardening (Phase 7)         |
+| Members admin: change role, job titles, deactivate, sign out everywhere (live)                   | Workflows, integrations, operations modules (Phase 8) |
+| Public, private and announcement channels; browse and join; channel admins; archive              |                                                       |
+| Direct messages, group chats (up to 20), notes to yourself; pin and close chats                  |                                                       |
+| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"       |                                                       |
+| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)             |                                                       |
+| Messages queue while offline and send on reconnect (no duplicates)                               |                                                       |
+| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout     |                                                       |
+| Append-only, hash-chained audit log                                                              |                                                       |
+| Rich text: bold, italic, underline, strike, colors, links, lists, quotes, code with highlighting |                                                       |
+| @mentions with suggestions; @channel / @all limited by role; mentions highlighted and counted    |                                                       |
+| Emoji reactions (who reacted), emoji picker with search and recents                              |                                                       |
+| Threads with live reply counts and thread typing; reply with quote; forward; copy link           |                                                       |
+| Pin messages, favorites, drafts kept per chat, jump to any message from links and results        |                                                       |
+| Files: paste, drop or attach; virus scan (ClamAV); image previews and lightbox; download         |                                                       |
+| Search panel: messages (by person, conversation, dates), files, people, channels                 |                                                       |
+| Files panel (shared / pinned, by type, per chat or everywhere) and Favorites panel               |                                                       |
 
-Known limits in this phase: long message histories are paged (50 at a time) but not yet virtualized; socket rate
-limits are per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7).
+Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
+per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7). GIF search is not
+included: it needs an API key from a GIF provider and will be added as an optional integration. Search uses PostgreSQL
+full-text search behind a `SearchProvider` interface, so a dedicated engine can replace it later.
 
 ## Sign-in rules
 
@@ -46,8 +56,8 @@ limits are per connection, in memory; moderation is workspace-wide (department-s
 cp .env.example .env
 ```
 
-Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD` and
-`APP_URL`. Then:
+Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD`,
+`MINIO_ROOT_PASSWORD` and `APP_URL`. Then:
 
 ```bash
 docker compose up -d --build
@@ -58,7 +68,10 @@ docker compose run --rm tools bootstrap-owner --name "Your Company" --slug yourc
 ```
 
 Open http://localhost:3000 (or your `SITE_ADDRESS`). Caddy serves the app and forwards `/socket.io` to the realtime
-service, so browsers use one origin. Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
+service, so browsers use one origin. Files are stored in MinIO (never exposed directly: every download goes through
+the app's access check) and scanned by ClamAV before anyone can open them. ClamAV downloads its signatures on first
+start, which takes a few minutes; until then new files show "Checking file…". Set `FILE_SCANNING=off` to skip scanning.
+Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
 `SMTP_URL` points at your real mail relay.
 
 ## Develop locally
@@ -89,7 +102,9 @@ pnpm db:seed
 pnpm dev
 ```
 
-`pnpm dev` starts the web app on :3000 and the realtime service on :3001. The seed creates workspace `demo` with 37
+`pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing without
+MinIO, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
+on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker exits. The seed creates workspace `demo` with 37
 fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hod1`, `manager1`,
 `teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`. Without `SMTP_URL`, emails are printed to the dev
 server log. To see realtime chat, sign in as two people in two browser profiles (or a normal and a private window).
@@ -104,16 +119,18 @@ pnpm lint && pnpm typecheck && pnpm test
 pnpm e2e
 ```
 
-Unit and integration tests use the `teamhub_test` and `teamhub_rt_test` databases and Redis database 15; e2e tests use
-`teamhub_e2e` and Redis database 14, and start both the app and the realtime service. Databases are reset on each run
-(override with `TEST_DATABASE_URL`, `REALTIME_TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `TEST_REDIS_URL`,
-`E2E_REDIS_URL`).
+Unit and integration tests use the `teamhub_test`, `teamhub_rt_test` and `teamhub_worker_test` databases and Redis
+databases 15 and 13; e2e tests use `teamhub_e2e` and Redis database 14, and start the app, the realtime service and the
+worker (files on local disk, scanning off). Databases are reset on each run (override with `TEST_DATABASE_URL`,
+`REALTIME_TEST_DATABASE_URL`, `WORKER_TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `TEST_REDIS_URL`, `E2E_REDIS_URL`). The S3
+storage test runs when `TEST_S3_ENDPOINT` points at MinIO or another S3 emulator.
 
 ## Layout
 
 ```
 apps/web               Next.js app (App Router): auth, pages, chat UI, JSON API under /api/w/[slug]
 apps/realtime          Socket.IO service: auth from the session cookie, rooms, presence, typing, receipts
+apps/worker            BullMQ worker: virus scanning (ClamAV) and image previews for uploads
 packages/core          Domain services and authorization, shared by every app
 packages/db            Prisma schema, migrations and client
 packages/realtime-bus  Publishes events to sockets from the web app (via Redis) or the socket service

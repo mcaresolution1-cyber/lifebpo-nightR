@@ -3,6 +3,7 @@
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { HashIcon, InfoIcon, LockIcon, MegaphoneIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellMember } from "@/components/shell/types";
 import { Button } from "@/components/ui/button";
@@ -10,11 +11,14 @@ import { api } from "@/lib/chat/api-client";
 import { setMyReadSeq } from "@/lib/chat/cache";
 import { useConversations, useConversationSummary, useMessages } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
+import { useJump } from "@/lib/chat/stores";
 import { AddMembersDialog, ChannelInfo } from "./channel-info";
 import { Composer } from "./composer";
 import { ConversationAvatar } from "./conversation-avatar";
 import { MessageList } from "./message-list";
+import { PinsButton } from "./pins-button";
 import { PRESENCE_LABEL, usePresenceOf } from "./presence-dot";
+import { ThreadPanel } from "./thread-panel";
 import { TypingIndicator } from "./typing-indicator";
 
 function DmStatus({ userId }: { userId: string }) {
@@ -50,6 +54,31 @@ export function ConversationView({
   const [infoOpen, setInfoOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+  const [thread, setThread] = useState<{ rootId: string; highlight: string | null } | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+
+  // Deep links: ?msg=<id> scrolls to a message; &thread=<rootId> opens its thread. The query is then cleared
+  // so following the same link again works.
+  const linkMsg = search.get("msg");
+  const linkThread = search.get("thread");
+  const linkKey = linkMsg || linkThread ? `${linkMsg}|${linkThread}` : null;
+  const [handledLink, setHandledLink] = useState<string | null>(null);
+  if (linkKey !== handledLink) {
+    setHandledLink(linkKey);
+    if (linkThread) setThread({ rootId: linkThread, highlight: linkMsg });
+  }
+  useEffect(() => {
+    if (!linkMsg && !linkThread) return;
+    if (linkMsg && !linkThread) useJump.getState().jump(initial.id, linkMsg);
+    router.replace(pathname, { scroll: false });
+  }, [linkMsg, linkThread, initial.id, router, pathname]);
+
+  const openThread = useCallback((rootId: string) => {
+    setInfoOpen(false);
+    setThread({ rootId, highlight: null });
+  }, []);
   // Read position when the conversation was opened, so the "Unread messages" divider stays put while reading.
   const [unreadAfter] = useState(initial.lastReadSeq);
 
@@ -87,6 +116,12 @@ export function ConversationView({
   const canPost = !c.archived && (!c.isAnnouncement || c.myRole === "ADMIN" || canAnnounce);
   const canAdd = isChannel && !c.archived && (c.visibility === "PUBLIC" || c.myRole === "ADMIN" || isWorkspaceManager);
   const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
+  const canPin = !isChannel || c.myRole === "ADMIN" || isWorkspaceManager;
+  const disabledReason = c.archived
+    ? "This channel is archived. Messages are read-only."
+    : !canPost
+      ? "Only admins can post in this announcement channel."
+      : undefined;
 
   return (
     <div className="flex h-full min-h-0">
@@ -122,12 +157,16 @@ export function ConversationView({
               <UserPlusIcon />
             </Button>
           ) : null}
+          <PinsButton conversationId={c.id} />
           <Button
             variant={infoOpen ? "secondary" : "ghost"}
             size="icon-sm"
             aria-label="Conversation details"
             aria-pressed={infoOpen}
-            onClick={() => setInfoOpen((o) => !o)}
+            onClick={() => {
+              setThread(null);
+              setInfoOpen((o) => !o);
+            }}
           >
             <InfoIcon />
           </Button>
@@ -138,22 +177,33 @@ export function ConversationView({
           unreadAfterSeq={unreadAfter}
           members={members}
           canModerate={canModerate}
+          canPin={canPin}
           onAtBottomChange={setAtBottom}
+          onOpenThread={openThread}
         />
         <TypingIndicator conversationId={c.id} />
         <Composer
           conversationId={c.id}
           placeholder={c.kind === "SELF" ? "Jot something down" : `Message ${isChannel ? `#${c.name}` : c.name}`}
-          disabledReason={
-            c.archived
-              ? "This channel is archived. Messages are read-only."
-              : !canPost
-                ? "Only admins can post in this announcement channel."
-                : undefined
-          }
+          disabledReason={disabledReason}
+          allowSpecialMentions={isChannel}
         />
       </section>
-      {infoOpen ? (
+      {thread ? (
+        <div className="fixed inset-0 z-30 flex justify-end bg-black/30 lg:static lg:bg-transparent">
+          <ThreadPanel
+            key={thread.rootId}
+            conversation={c}
+            rootId={thread.rootId}
+            members={members}
+            canModerate={canModerate}
+            canPin={canPin}
+            disabledReason={disabledReason}
+            highlightId={thread.highlight}
+            onClose={() => setThread(null)}
+          />
+        </div>
+      ) : infoOpen ? (
         <div className="fixed inset-0 z-30 flex justify-end bg-black/30 lg:static lg:bg-transparent">
           <ChannelInfo
             conversation={c}

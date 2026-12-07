@@ -183,7 +183,10 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
         const conversationId = String(input?.conversationId ?? "");
         // Rooms are joined only after a membership check, so room membership is the authorization here.
         if (!socket.rooms.has(conversationRoom(conversationId))) return;
-        socket.to(conversationRoom(conversationId)).emit("typing", { conversationId, userId, typing: input.typing === true });
+        const threadId = typeof input.threadId === "string" && /^[0-9a-f-]{36}$/i.test(input.threadId) ? input.threadId : null;
+        socket
+          .to(conversationRoom(conversationId))
+          .emit("typing", { conversationId, threadId, userId, typing: input.typing === true });
       }),
     );
 

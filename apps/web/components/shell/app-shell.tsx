@@ -5,12 +5,15 @@ import type { Role } from "@teamhub/db";
 import {
   BookUserIcon,
   CompassIcon,
+  FolderIcon,
   HashIcon,
   HomeIcon,
   MenuIcon,
   PlusIcon,
+  SearchIcon,
   ShieldIcon,
   SquarePenIcon,
+  StarIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -20,6 +23,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
+import { FavoritesPanel, FilesPanel, SearchPanel } from "@/components/chat/side-panels";
 import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -31,7 +35,14 @@ import type { ShellMember, ShellPermissions, ShellUser, ShellWorkspace } from ".
 import { UserMenu } from "./user-menu";
 import { WorkspaceRail } from "./workspace-rail";
 
-type PanelId = "directory";
+type PanelId = "search" | "files" | "favorites" | "directory";
+
+const TOOLS: { id: PanelId; label: string; icon: typeof SearchIcon; shortcut?: string }[] = [
+  { id: "search", label: "Search", icon: SearchIcon, shortcut: "Ctrl Shift F" },
+  { id: "files", label: "Files", icon: FolderIcon },
+  { id: "favorites", label: "Favorites", icon: StarIcon },
+  { id: "directory", label: "Directory", icon: BookUserIcon },
+];
 
 export function AppShell({
   workspaces,
@@ -70,12 +81,17 @@ export function AppShell({
         e.preventDefault();
         setDialog("start");
       }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setPanel("search");
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const base = `/w/${current.slug}`;
+  const currentConversationId = /\/c\/([0-9a-f-]{36})/.exec(pathname)?.[1] ?? null;
   const nav = [
     { href: base, label: "Home", icon: HomeIcon, exact: true },
     { href: `${base}/people`, label: "People", icon: UsersIcon },
@@ -204,6 +220,17 @@ export function AppShell({
           <MemberList members={members} autoFocus />
         </aside>
       ) : null}
+      {panel === "search" ? (
+        <SearchPanel members={members} currentConversationId={currentConversationId} onClose={() => setPanel(null)} />
+      ) : null}
+      {panel === "files" ? (
+        <FilesPanel
+          key={currentConversationId ?? "all"}
+          currentConversationId={currentConversationId}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
+      {panel === "favorites" ? <FavoritesPanel onClose={() => setPanel(null)} /> : null}
 
       <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
       {canCreateChannel ? (
@@ -221,17 +248,19 @@ export function AppShell({
       <BrowseChannelsDialog open={dialog === "browse"} onOpenChange={dialogSetter("browse")} />
 
       <nav aria-label="Tools" className="flex w-12 shrink-0 flex-col items-center gap-1 border-l bg-sidebar py-3">
-        <Tooltip label="Directory" side="left">
-          <Button
-            variant={panel === "directory" ? "secondary" : "ghost"}
-            size="icon"
-            aria-label="Directory"
-            aria-pressed={panel === "directory"}
-            onClick={() => setPanel((p) => (p === "directory" ? null : "directory"))}
-          >
-            <BookUserIcon />
-          </Button>
-        </Tooltip>
+        {TOOLS.map((t) => (
+          <Tooltip key={t.id} label={t.shortcut ? `${t.label} (${t.shortcut})` : t.label} side="left">
+            <Button
+              variant={panel === t.id ? "secondary" : "ghost"}
+              size="icon"
+              aria-label={t.label}
+              aria-pressed={panel === t.id}
+              onClick={() => setPanel((p) => (p === t.id ? null : t.id))}
+            >
+              <t.icon />
+            </Button>
+          </Tooltip>
+        ))}
       </nav>
     </div>
   );

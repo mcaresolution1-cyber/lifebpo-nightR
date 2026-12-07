@@ -19,6 +19,7 @@ const STATUS: Record<DomainError["code"], number> = { FORBIDDEN: 403, NOT_FOUND:
  */
 export function workspaceRoute<P extends { slug: string }>(
   handler: (args: { actor: Actor; params: P; request: Request; body: unknown }) => Promise<unknown>,
+  opts: { rawBody?: boolean } = {},
 ) {
   return async (request: Request, ctx: Ctx<P>) => {
     const params = await ctx.params;
@@ -27,12 +28,15 @@ export function workspaceRoute<P extends { slug: string }>(
       // CSRF defence: writes must be same-origin JSON requests.
       const origin = h.get("origin");
       if (origin && origin !== new URL(env.appUrl).origin) return json(403, { error: "Cross-site request blocked." });
-      if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
+      if (opts.rawBody) {
+        // File uploads: a custom header forces a CORS preflight, so other sites cannot send one.
+        if (!h.get("x-file-name")) return json(400, { error: "Missing file name." });
+      } else if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
     }
     const session = await auth.api.getSession({ headers: h });
     if (!session) return json(401, { error: "Sign in again." });
     let body: unknown = undefined;
-    if (request.method !== "GET") {
+    if (request.method !== "GET" && !opts.rawBody) {
       try {
         body = await request.json();
       } catch {
@@ -43,6 +47,7 @@ export function workspaceRoute<P extends { slug: string }>(
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
       const actor = await loadActor(session.user.id, params.slug, ip);
       const data = await handler({ actor, params, request, body });
+      if (data instanceof Response) return data;
       return json(200, data ?? { ok: true });
     } catch (e) {
       if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });

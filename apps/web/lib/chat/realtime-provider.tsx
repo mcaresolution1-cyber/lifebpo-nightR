@@ -1,6 +1,11 @@
 "use client";
 
-import type { ClientToServerEvents, MessageDTO, ServerToClientEvents } from "@teamhub/core/realtime-types";
+import type {
+  ClientToServerEvents,
+  ConversationSummaryDTO,
+  MessageDTO,
+  ServerToClientEvents,
+} from "@teamhub/core/realtime-types";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -9,7 +14,7 @@ import { toast } from "sonner";
 import { api, ApiError } from "./api-client";
 import { applyMessageToList, applyReceipt, setMyReadSeq, upsertMessages } from "./cache";
 import { keys, type MessagesCache } from "./keys";
-import { type OutboxItem, useConnection, useOutbox, usePresence, useTyping } from "./stores";
+import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
 
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -21,6 +26,15 @@ interface ChatContext {
   names: Record<string, string>;
   /** Sends everything queued in the outbox for this user. */
   flushOutbox: () => void;
+  /** What my role allows in the composer. */
+  perms: ChatPermissions;
+  /** False when file storage is not configured: the attach button is hidden. */
+  uploadsEnabled: boolean;
+}
+
+export interface ChatPermissions {
+  mentionChannel: boolean;
+  mentionAll: boolean;
 }
 
 const Ctx = createContext<ChatContext | null>(null);
@@ -45,6 +59,8 @@ export function ChatProvider(props: {
   names: Record<string, string>;
   /** Socket server origin; empty means same origin (behind the reverse proxy). */
   realtimeUrl: string;
+  perms: ChatPermissions;
+  uploadsEnabled: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -62,12 +78,16 @@ function ChatProviderInner({
   myId,
   names,
   realtimeUrl,
+  perms,
+  uploadsEnabled,
   children,
 }: {
   slug: string;
   myId: string;
   names: Record<string, string>;
   realtimeUrl: string;
+  perms: ChatPermissions;
+  uploadsEnabled: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -116,7 +136,14 @@ function ChatProviderInner({
     s: ChatSocket | null,
     done: (r: { ok: true; data: MessageDTO } | { ok: false; error: string; retry: boolean }) => void,
   ) {
-    const payload = { conversationId: item.conversationId, clientMsgId: item.clientMsgId, body: item.body };
+    const payload = {
+      conversationId: item.conversationId,
+      clientMsgId: item.clientMsgId,
+      ...(item.content ? { content: item.content } : { body: item.body }),
+      ...(item.parentId ? { parentId: item.parentId } : {}),
+      ...(item.quotedId ? { quotedId: item.quotedId } : {}),
+      ...(item.attachments?.length ? { attachmentIds: item.attachments.map((a) => a.id) } : {}),
+    };
     if (s?.connected) {
       s.timeout(ACK_TIMEOUT_MS).emit("message:send", payload, (err: Error | null, res) => {
         if (err) return done({ ok: false, error: "Timed out", retry: true });
@@ -128,7 +155,7 @@ function ChatProviderInner({
     // Socket down but network up: HTTP fallback (same idempotent clientMsgId).
     api<MessageDTO>(`/api/w/${item.workspaceSlug}/conversations/${item.conversationId}/messages`, {
       method: "POST",
-      body: { clientMsgId: item.clientMsgId, body: item.body },
+      body: payload,
     })
       .then((data) => done({ ok: true, data }))
       .catch((e) =>
@@ -200,7 +227,7 @@ function ChatProviderInner({
       }
       void qc.invalidateQueries({ queryKey: keys.unreadTotals() });
       if (m.senderId && m.senderId !== myId) {
-        useTyping.getState().set(m.conversationId, m.senderId, false);
+        useTyping.getState().set(typingKey(m.conversationId, m.parentId), m.senderId, false);
         clearTimeout(timers.get(m.conversationId));
         timers.set(
           m.conversationId,
@@ -211,7 +238,11 @@ function ChatProviderInner({
 
     s.on("message:updated", (m) => {
       upsertMessages(qc, m.conversationId, [m]);
-      void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
+      // Refresh the sidebar only when the edited or deleted message is the one previewed there.
+      const listed = qc.getQueryData<ConversationSummaryDTO[]>(keys.conversations(slug))?.find((c) => c.id === m.conversationId);
+      if (!m.parentId && listed?.lastMessage?.createdAt === m.createdAt) {
+        void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
+      }
     });
 
     s.on("receipt:updated", (r) => {
@@ -222,7 +253,9 @@ function ChatProviderInner({
       }
     });
 
-    s.on("typing", (t) => useTyping.getState().set(t.conversationId, t.userId, t.typing));
+    s.on("typing", (t) => useTyping.getState().set(typingKey(t.conversationId, t.threadId), t.userId, t.typing));
+    s.on("attachment:updated", (a) => useUploadStatus.getState().set(a));
+    s.on("favorites:changed", () => void qc.invalidateQueries({ queryKey: keys.favorites(slug) }));
     s.on("presence:changed", (p) => usePresence.getState().merge({ [p.userId]: p.state }));
 
     s.on("conversation:changed", ({ conversationId }) => {
@@ -293,5 +326,9 @@ function ChatProviderInner({
     };
   }, [socket]);
 
-  return <Ctx.Provider value={{ socket, slug, myId, names, flushOutbox: () => flushRef.current() }}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={{ socket, slug, myId, names, perms, uploadsEnabled, flushOutbox: () => flushRef.current() }}>
+      {children}
+    </Ctx.Provider>
+  );
 }

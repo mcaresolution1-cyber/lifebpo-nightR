@@ -236,8 +236,8 @@ describe("messages", () => {
     const { ws, owner, a, b } = await setup();
     const ch = await createChannel(owner, { name: "floor", memberIds: [a.userId, b.userId] });
     const m = await sendMessage(a, { conversationId: ch.id, clientMsgId: cid(), body: "typo" });
-    await expect(editMessage(b, m.id, "hacked")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    const edited = await editMessage(a, m.id, "fixed");
+    await expect(editMessage(b, m.id, { body: "hacked" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const edited = await editMessage(a, m.id, { body: "fixed" });
     expect(edited.body).toBe("fixed");
     expect(edited.editedAt).not.toBeNull();
     await expect(deleteMessage(b, m.id)).rejects.toMatchObject({ code: "FORBIDDEN" });

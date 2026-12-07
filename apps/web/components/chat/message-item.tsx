@@ -1,16 +1,25 @@
 "use client";
 
-import type { MessageDTO } from "@teamhub/core/realtime-types";
+import { plainTextToDoc, type RichDoc } from "@teamhub/core/content";
+import type { MessageDTO, ReactionDTO } from "@teamhub/core/realtime-types";
 import {
   AlertCircleIcon,
   CheckCheckIcon,
   CheckIcon,
   ClockIcon,
   CopyIcon,
+  ForwardIcon,
+  LinkIcon,
   MailIcon,
+  MessageSquareReplyIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  QuoteIcon,
   RotateCwIcon,
+  StarIcon,
+  StarOffIcon,
   Trash2Icon,
 } from "lucide-react";
 import { memo, useState } from "react";
@@ -24,8 +33,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMessageActions } from "@/lib/chat/hooks";
+import { useChat } from "@/lib/chat/realtime-provider";
+import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
-import { clockTime } from "./format";
+import { AttachmentList } from "./attachments";
+import { EmojiPicker, QUICK_REACTIONS } from "./emoji-picker";
+import { clockTime, shortTime } from "./format";
+import { ForwardDialog } from "./forward-dialog";
+import { messageHref } from "./links";
+import { MessageEditor } from "./message-editor";
+import { RichText } from "./rich-text";
 
 export type DeliveryState = "sending" | "failed" | "sent" | "delivered" | "read";
 
@@ -42,6 +60,79 @@ const DELIVERY_ICON: Record<DeliveryState, { icon: typeof CheckIcon; label: stri
   read: { icon: CheckCheckIcon, label: "Read", className: "text-primary" },
 };
 
+function whoReacted(r: ReactionDTO, myId: string, names: Record<string, string>): string {
+  const list = r.userIds.map((id) => (id === myId ? "You" : (names[id] ?? "Someone")));
+  const shown = list.slice(0, 10).join(", ");
+  return `${shown}${list.length > 10 ? ` and ${list.length - 10} more` : ""} reacted with ${r.emoji}`;
+}
+
+export function Reactions({ m, disabled }: { m: MessageDTO; disabled: boolean }) {
+  const { myId, names } = useChat();
+  const { react } = useMessageActions();
+  if (!m.reactions.length) return null;
+  const toggle = (emoji: string, on: boolean) =>
+    react.mutate({ id: m.id, emoji, on }, { onError: (e) => toast.error(e.message) });
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1" aria-label="Reactions">
+      {m.reactions.map((r) => {
+        const mine = r.userIds.includes(myId);
+        const label = whoReacted(r, myId, names);
+        return (
+          <button
+            key={r.emoji}
+            type="button"
+            disabled={disabled}
+            title={label}
+            aria-label={label}
+            aria-pressed={mine}
+            onClick={() => toggle(r.emoji, !mine)}
+            className={cn(
+              "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs",
+              mine ? "border-primary/50 bg-primary/10 text-primary" : "bg-muted/40 hover:bg-muted",
+            )}
+            data-testid="reaction"
+          >
+            <span className="text-sm leading-none">{r.emoji}</span>
+            <span className="font-medium tabular-nums">{r.userIds.length}</span>
+          </button>
+        );
+      })}
+      {disabled ? null : (
+        <EmojiPicker
+          align="start"
+          label="Add reaction"
+          onPick={(e) => toggle(e, true)}
+          className="h-6 rounded-full border px-1.5 py-0"
+        />
+      )}
+    </div>
+  );
+}
+
+function Quoted({ m, onJump }: { m: MessageDTO; onJump: (id: string) => void }) {
+  const { names } = useChat();
+  const q = m.quoted;
+  if (!q) return null;
+  return (
+    <button
+      type="button"
+      className="mb-1 block w-full max-w-xl rounded-md border-l-4 border-primary/40 bg-muted/50 px-2 py-1 text-left text-xs enabled:hover:bg-muted"
+      onClick={() => !q.deleted && onJump(q.id)}
+      disabled={q.deleted}
+      data-testid="quoted"
+    >
+      {q.deleted ? (
+        <span className="text-muted-foreground italic">The quoted message was deleted.</span>
+      ) : (
+        <>
+          <span className="font-medium">{q.senderId ? (names[q.senderId] ?? "Former member") : "TeamHub"}</span>
+          <span className="line-clamp-2 text-muted-foreground">{q.body}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 export const MessageItem = memo(function MessageItem({
   m,
   senderName,
@@ -50,9 +141,13 @@ export const MessageItem = memo(function MessageItem({
   mine,
   delivery,
   canModerate,
+  canPin,
   readOnly,
-  onEdit,
-  onDelete,
+  favorited,
+  inThread,
+  highlighted,
+  onOpenThread,
+  onJump,
   onMarkUnread,
   onRetry,
   onDiscard,
@@ -64,34 +159,44 @@ export const MessageItem = memo(function MessageItem({
   mine: boolean;
   delivery?: DeliveryState;
   canModerate: boolean;
+  canPin: boolean;
   readOnly: boolean;
-  onEdit: (id: string, body: string) => Promise<unknown>;
-  onDelete: (id: string) => Promise<unknown>;
-  onMarkUnread: (seq: number) => void;
+  favorited: boolean;
+  /** Shown inside the thread panel: no "reply in thread" or thread summary. */
+  inThread?: boolean;
+  highlighted?: boolean;
+  onOpenThread?: (rootId: string) => void;
+  onJump: (messageId: string) => void;
+  onMarkUnread?: (seq: number) => void;
   onRetry: (clientMsgId: string) => void;
   onDiscard: (clientMsgId: string) => void;
 }) {
+  const { myId, names, slug } = useChat();
+  const actions = useMessageActions();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(m.body);
+  const [forwarding, setForwarding] = useState(false);
 
   if (m.kind === "SYSTEM") {
     return (
-      <div className="px-4 py-1 text-center text-xs text-muted-foreground" data-seq={m.seq}>
+      <div className="px-4 py-1 text-center text-xs text-muted-foreground" data-seq={m.seq} data-message-id={m.id}>
         {m.body} · {clockTime(m.createdAt)}
       </div>
     );
   }
 
   const deleted = m.deletedAt !== null;
-  const canDelete = !m.pending && !deleted && !readOnly && (mine || canModerate);
-  const canEdit = !m.pending && !deleted && !readOnly && mine;
+  const live = !m.pending && !deleted;
+  const canDelete = live && !readOnly && (mine || canModerate);
+  const canEdit = live && !readOnly && mine;
   const D = delivery ? DELIVERY_ICON[delivery] : null;
+  // In the thread panel quotes go to the thread composer; in the timeline to the main one.
+  const composerKey = typingKey(m.conversationId, inThread ? (m.parentId ?? m.id) : undefined);
+  const fail = (e: Error) => toast.error(e.message);
 
-  async function save() {
-    const body = draft.trim();
-    if (!body) return;
+  async function save(content: RichDoc, plain: string) {
+    if (!plain.trim() && !m.attachments.length) return;
     try {
-      await onEdit(m.id, body);
+      await actions.edit.mutateAsync({ id: m.id, content });
       setEditing(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not edit.");
@@ -100,8 +205,14 @@ export const MessageItem = memo(function MessageItem({
 
   return (
     <div
-      className={cn("group relative flex gap-3 px-4 hover:bg-muted/50", compact ? "py-0.5" : "pt-2 pb-0.5")}
+      className={cn(
+        "group relative flex gap-3 px-4 hover:bg-muted/50",
+        compact ? "py-0.5" : "pt-2 pb-0.5",
+        m.pinned && "bg-amber-50/60 dark:bg-amber-400/5",
+        highlighted && "message-flash",
+      )}
       data-seq={m.pending ? undefined : m.seq}
+      data-message-id={m.pending ? undefined : m.id}
       data-testid="message"
     >
       <div className="w-8 shrink-0">
@@ -114,52 +225,78 @@ export const MessageItem = memo(function MessageItem({
         )}
       </div>
       <div className="min-w-0 flex-1">
+        {m.pinned ? (
+          <p className="flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+            <PinIcon className="size-3" aria-hidden /> Pinned by{" "}
+            {m.pinned.byId === myId ? "you" : (names[m.pinned.byId] ?? "a former member")}
+          </p>
+        ) : null}
         {compact ? null : (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderName}</span>
-            <span className="text-xs text-muted-foreground">{clockTime(m.createdAt)}</span>
+            <span className="text-xs text-muted-foreground" title={new Date(m.createdAt).toLocaleString()}>
+              {clockTime(m.createdAt)}
+            </span>
           </p>
         )}
+        {m.forwardedFrom && !deleted ? (
+          <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+            <ForwardIcon className="size-3" aria-hidden /> Forwarded from {m.forwardedFrom.senderName ?? "a former member"} ·{" "}
+            {shortTime(m.forwardedFrom.createdAt)}
+          </p>
+        ) : null}
+        {!deleted ? <Quoted m={m} onJump={onJump} /> : null}
         {editing ? (
-          <div className="grid gap-2 py-1">
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setEditing(false);
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void save();
+          <div className="py-1">
+            <div className="rounded-lg border bg-background p-2">
+              <MessageEditor
+                ariaLabel="Edit message"
+                placeholder="Edit message"
+                initialContent={m.content ?? plainTextToDoc(m.body)}
+                autoFocus
+                mentionables={() => []}
+                onSubmit={(doc, plain) => {
+                  void save(doc, plain);
+                }}
+                onEscape={() => setEditing(false)}
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                    Cancel
+                  </Button>
                 }
-              }}
-              aria-label="Edit message"
-              autoFocus
-              rows={Math.min(8, draft.split("\n").length + 1)}
-              className="w-full resize-none rounded-md border bg-background p-2 text-sm"
-            />
-            <div className="flex gap-2">
-              <Button size="sm" onClick={save}>
-                Save
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-                Cancel
-              </Button>
-              <span className="self-center text-xs text-muted-foreground">Enter to save · Esc to cancel</span>
+              />
             </div>
+            <p className="mt-1 text-xs text-muted-foreground">Enter to save · Esc to cancel</p>
           </div>
         ) : deleted ? (
           <p className="text-sm text-muted-foreground italic">This message was deleted.</p>
         ) : (
-          <p className={cn("text-sm break-words whitespace-pre-wrap", m.pending && "text-muted-foreground")}>
-            {m.body}
-            {m.editedAt ? <span className="ml-1 text-xs text-muted-foreground">(edited)</span> : null}
+          <div className={cn("flex items-end gap-1.5", m.pending && "text-muted-foreground")}>
+            {m.body || m.content ? (
+              <RichText content={m.content} body={m.body} myId={myId} names={names} className="min-w-0" />
+            ) : null}
+            {m.editedAt ? <span className="shrink-0 text-xs text-muted-foreground">(edited)</span> : null}
             {mine && D ? (
-              <span className={cn("ml-1.5 inline-flex translate-y-0.5 text-muted-foreground", D.className)} title={D.label}>
+              <span className={cn("inline-flex shrink-0 -translate-y-0.5 text-muted-foreground", D.className)} title={D.label}>
                 <D.icon className="size-3.5" aria-label={D.label} />
               </span>
             ) : null}
-          </p>
+          </div>
         )}
+        {!deleted ? <AttachmentList attachments={m.attachments} /> : null}
+        {live ? <Reactions m={m} disabled={readOnly} /> : null}
+        {!inThread && m.replyCount > 0 && !m.parentId ? (
+          <button
+            type="button"
+            className="mt-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-primary hover:bg-primary/10"
+            onClick={() => onOpenThread?.(m.id)}
+            data-testid="thread-summary"
+          >
+            <MessageSquareReplyIcon className="size-3.5" aria-hidden />
+            {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}
+            {m.lastReplyAt ? <span className="font-normal text-muted-foreground">· last {shortTime(m.lastReplyAt)}</span> : null}
+          </button>
+        ) : null}
         {m.pending === "failed" ? (
           <p className="flex items-center gap-2 text-xs text-destructive">
             {m.error ?? "Not sent."}
@@ -172,16 +309,66 @@ export const MessageItem = memo(function MessageItem({
           </p>
         ) : null}
       </div>
-      {!m.pending && !deleted && !editing ? (
-        <div className="absolute top-0 right-3 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+      {live && !editing ? (
+        <div className="absolute top-0 right-3 flex -translate-y-1/2 items-center gap-0.5 rounded-md border bg-background p-0.5 opacity-0 shadow-sm group-focus-within:opacity-100 group-hover:opacity-100">
+          {readOnly
+            ? null
+            : QUICK_REACTIONS.slice(0, 3).map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  aria-label={`React with ${e}`}
+                  className="rounded p-1 text-base leading-none hover:bg-accent"
+                  onClick={() =>
+                    actions.react.mutate(
+                      { id: m.id, emoji: e, on: !m.reactions.find((r) => r.emoji === e)?.userIds.includes(myId) },
+                      { onError: fail },
+                    )
+                  }
+                >
+                  {e}
+                </button>
+              ))}
+          {readOnly ? null : (
+            <EmojiPicker
+              label="Add reaction"
+              onPick={(e) => actions.react.mutate({ id: m.id, emoji: e, on: true }, { onError: fail })}
+            />
+          )}
+          {!inThread && !readOnly && onOpenThread ? (
+            <button
+              type="button"
+              aria-label="Reply in thread"
+              title="Reply in thread"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              onClick={() => onOpenThread(m.id)}
+            >
+              <MessageSquareReplyIcon className="size-4" />
+            </button>
+          ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label="Message actions"
-              className="rounded-md border bg-background p-1 shadow-sm hover:bg-accent"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {!readOnly ? (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    useQuote
+                      .getState()
+                      .set(composerKey, { id: m.id, senderId: m.senderId, body: m.body.slice(0, 300) || "Attachment" });
+                    useComposerFocus.getState().request(composerKey);
+                  }}
+                >
+                  <QuoteIcon /> Reply with quote
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem onSelect={() => setForwarding(true)}>
+                <ForwardIcon /> Forward
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={async () => {
                   await navigator.clipboard.writeText(m.body);
@@ -190,16 +377,39 @@ export const MessageItem = memo(function MessageItem({
               >
                 <CopyIcon /> Copy text
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onMarkUnread(m.seq)}>
-                <MailIcon /> Mark unread from here
+              <DropdownMenuItem
+                onSelect={async () => {
+                  await navigator.clipboard.writeText(`${window.location.origin}${messageHref(slug, m)}`);
+                  toast.success("Link copied");
+                }}
+              >
+                <LinkIcon /> Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  actions.favorite.mutate(
+                    { id: m.id, on: !favorited },
+                    {
+                      onSuccess: () => toast.success(favorited ? "Removed from favorites" : "Added to favorites"),
+                      onError: fail,
+                    },
+                  )
+                }
+              >
+                {favorited ? <StarOffIcon /> : <StarIcon />} {favorited ? "Remove from favorites" : "Add to favorites"}
+              </DropdownMenuItem>
+              {canPin && !readOnly && !m.parentId ? (
+                <DropdownMenuItem onSelect={() => actions.pin.mutate({ id: m.id, pinned: !m.pinned }, { onError: fail })}>
+                  {m.pinned ? <PinOffIcon /> : <PinIcon />} {m.pinned ? "Unpin" : "Pin to conversation"}
+                </DropdownMenuItem>
+              ) : null}
+              {onMarkUnread && !m.parentId ? (
+                <DropdownMenuItem onSelect={() => onMarkUnread(m.seq)}>
+                  <MailIcon /> Mark unread from here
+                </DropdownMenuItem>
+              ) : null}
               {canEdit ? (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setDraft(m.body);
-                    setEditing(true);
-                  }}
-                >
+                <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <PencilIcon /> Edit
                 </DropdownMenuItem>
               ) : null}
@@ -216,7 +426,7 @@ export const MessageItem = memo(function MessageItem({
                       )
                         return;
                       try {
-                        await onDelete(m.id);
+                        await actions.remove.mutateAsync(m.id);
                       } catch (e) {
                         toast.error(e instanceof Error ? e.message : "Could not delete.");
                       }
@@ -230,6 +440,7 @@ export const MessageItem = memo(function MessageItem({
           </DropdownMenu>
         </div>
       ) : null}
+      {forwarding ? <ForwardDialog messageId={m.id} preview={m.body} open={forwarding} onOpenChange={setForwarding} /> : null}
     </div>
   );
 });

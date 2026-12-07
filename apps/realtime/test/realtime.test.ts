@@ -179,7 +179,7 @@ describe("messaging", () => {
 
     const typing = next(ca, "typing");
     cb.emit("typing:set", { conversationId: dm.id, typing: true });
-    expect(await typing).toEqual({ conversationId: dm.id, userId: b.user.id, typing: true });
+    expect(await typing).toEqual({ conversationId: dm.id, threadId: null, userId: b.user.id, typing: true });
 
     const receipt = new Promise((resolve) =>
       ca.on("receipt:updated", (r) => {

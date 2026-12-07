@@ -2,6 +2,7 @@
 # TeamHub images. Build from the repository root:
 #   docker build -f infra/Dockerfile --target web -t teamhub-web .
 #   docker build -f infra/Dockerfile --target realtime -t teamhub-realtime .
+#   docker build -f infra/Dockerfile --target worker -t teamhub-worker .
 
 FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
@@ -12,6 +13,7 @@ FROM base AS deps
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
 COPY apps/web/package.json apps/web/
 COPY apps/realtime/package.json apps/realtime/
+COPY apps/worker/package.json apps/worker/
 COPY packages/core/package.json packages/core/
 COPY packages/db/package.json packages/db/
 COPY packages/realtime-bus/package.json packages/realtime-bus/
@@ -39,6 +41,14 @@ RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
 USER teamhub
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD node -e "fetch('http://127.0.0.1:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["./node_modules/.bin/tsx", "src/main.ts"]
+
+# Background jobs: virus scanning (ClamAV) and image previews for uploaded files.
+FROM build AS worker
+ENV NODE_ENV=production
+WORKDIR /repo/apps/worker
+RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
+USER teamhub
 CMD ["./node_modules/.bin/tsx", "src/main.ts"]
 
 FROM node:22-bookworm-slim AS web

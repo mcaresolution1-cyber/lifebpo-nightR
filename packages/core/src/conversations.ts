@@ -3,7 +3,10 @@ import { z } from "zod";
 import { type Actor, assertCan, can, scopeOf } from "./context";
 import { conflict, forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
+import { messageInclude, toMessageDTO } from "./message-dto";
 import type { ConversationSummaryDTO, MessageDTO } from "./realtime-types";
+
+export { toMessageDTO } from "./message-dto";
 
 type Tx = Prisma.TransactionClient;
 
@@ -20,34 +23,6 @@ export async function nextSeq(tx: Tx, conversationId: string): Promise<number> {
   const seq = rows[0]?.lastSeq;
   if (seq === undefined) throw notFound("Conversation not found.");
   return seq;
-}
-
-export function toMessageDTO(m: {
-  id: string;
-  conversationId: string;
-  seq: number;
-  senderId: string | null;
-  clientMsgId: string;
-  kind: "TEXT" | "SYSTEM";
-  body: string;
-  meta: Prisma.JsonValue | null;
-  editedAt: Date | null;
-  deletedAt: Date | null;
-  createdAt: Date;
-}): MessageDTO {
-  return {
-    id: m.id,
-    conversationId: m.conversationId,
-    seq: m.seq,
-    senderId: m.senderId,
-    clientMsgId: m.clientMsgId,
-    kind: m.kind,
-    body: m.deletedAt ? "" : m.body,
-    meta: m.deletedAt ? null : ((m.meta as Record<string, unknown> | null) ?? null),
-    editedAt: m.editedAt?.toISOString() ?? null,
-    deletedAt: m.deletedAt?.toISOString() ?? null,
-    createdAt: m.createdAt.toISOString(),
-  };
 }
 
 /** Writes a system message ("Ali created the channel") inside a transaction and returns it. */
@@ -69,6 +44,7 @@ export async function appendSystemMessage(
       body,
       meta: meta as Prisma.InputJsonValue,
     },
+    include: messageInclude,
   });
   await tx.conversationMember.updateMany({
     where: { conversationId, userId: actorId, lastReadSeq: { lt: seq } },
@@ -465,6 +441,7 @@ const summaryInclude = (userId: string) =>
           include: { user: { select: { id: true, name: true, image: true } } },
         },
         messages: {
+          where: { parentId: null },
           orderBy: { seq: "desc" },
           take: 1,
           include: { sender: { select: { name: true } } },
@@ -475,7 +452,33 @@ const summaryInclude = (userId: string) =>
 
 type MemberWithSummary = Prisma.ConversationMemberGetPayload<{ include: ReturnType<typeof summaryInclude> }>;
 
-function toSummary(row: MemberWithSummary, actorName: string): ConversationSummaryDTO {
+type Counts = Map<string, { unread: number; mentions: number }>;
+
+/**
+ * Unread counts per conversation for one user: top-level text messages after their read position that
+ * someone else sent. Thread replies and system messages are not counted. `mentions` counts the ones
+ * that mention the user, @channel or @all.
+ */
+async function unreadCounts(userId: string, workspaceId: string, conversationId?: string): Promise<Counts> {
+  const rows = await prisma.$queryRaw<{ id: string; unread: bigint; mentions: bigint }[]>`
+    SELECT cm."conversationId"::text AS id,
+      COUNT(m."id") AS unread,
+      COUNT(m."id") FILTER (WHERE EXISTS (
+        SELECT 1 FROM "mentions" mn
+        WHERE mn."messageId" = m."id" AND (mn."userId" = ${userId} OR mn."kind" IN ('CHANNEL', 'ALL'))
+      )) AS mentions
+    FROM "conversation_members" cm
+    JOIN "conversations" c ON c."id" = cm."conversationId"
+    LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
+      AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
+      AND m."kind" = 'TEXT' AND m."senderId" IS DISTINCT FROM cm."userId"
+    WHERE cm."userId" = ${userId} AND c."workspaceId" = ${workspaceId}::uuid
+      AND (${conversationId ?? null}::uuid IS NULL OR cm."conversationId" = ${conversationId ?? null}::uuid)
+    GROUP BY cm."conversationId"`;
+  return new Map(rows.map((r) => [r.id, { unread: Number(r.unread), mentions: Number(r.mentions) }]));
+}
+
+function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): ConversationSummaryDTO {
   const c = row.conversation;
   const participants = c.kind === "CHANNEL" ? [] : c.members.map((m) => m.user);
   const name =
@@ -497,7 +500,8 @@ function toSummary(row: MemberWithSummary, actorName: string): ConversationSumma
     participants,
     lastSeq: c.lastSeq,
     lastReadSeq: row.lastReadSeq,
-    unread: Math.max(0, c.lastSeq - row.lastReadSeq),
+    unread: counts.get(c.id)?.unread ?? 0,
+    mentions: counts.get(c.id)?.mentions ?? 0,
     pinned: row.pinnedAt !== null,
     myRole: row.role,
     archived: c.archivedAt !== null,
@@ -516,29 +520,31 @@ function toSummary(row: MemberWithSummary, actorName: string): ConversationSumma
 
 /** Sidebar list: every conversation the actor belongs to, newest activity first. Hidden DMs reappear on new messages. */
 export async function listMyConversations(actor: Actor): Promise<ConversationSummaryDTO[]> {
-  const [rows, actorName] = await Promise.all([
+  const [rows, actorName, counts] = await Promise.all([
     prisma.conversationMember.findMany({
       where: { userId: actor.userId, conversation: { workspaceId: actor.workspaceId } },
       include: summaryInclude(actor.userId),
     }),
     userName(actor.userId),
+    unreadCounts(actor.userId, actor.workspaceId),
   ]);
   return rows
     .filter((r) => !r.hiddenAt || (r.conversation.lastMessageAt && r.conversation.lastMessageAt > r.hiddenAt))
-    .map((r) => toSummary(r, actorName))
+    .map((r) => toSummary(r, actorName, counts))
     .sort((a, b) => (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
 }
 
 export async function getConversationSummary(actor: Actor, conversationId: string): Promise<ConversationSummaryDTO> {
   await loadMembership(actor, conversationId);
-  const [row, actorName] = await Promise.all([
+  const [row, actorName, counts] = await Promise.all([
     prisma.conversationMember.findUniqueOrThrow({
       where: { conversationId_userId: { conversationId, userId: actor.userId } },
       include: summaryInclude(actor.userId),
     }),
     userName(actor.userId),
+    unreadCounts(actor.userId, actor.workspaceId, conversationId),
   ]);
-  return toSummary(row, actorName);
+  return toSummary(row, actorName, counts);
 }
 
 export async function listConversationMembers(actor: Actor, conversationId: string) {
@@ -571,14 +577,17 @@ export async function listConversationIdsForUser(userId: string): Promise<string
   return rows.map((r) => r.conversationId);
 }
 
-/** Unread message totals per active workspace, for the workspace switcher badges. */
+/** Unread message totals per active workspace, for the workspace switcher badges (same rules as `unreadCounts`). */
 export async function unreadTotalsForUser(userId: string): Promise<Record<string, number>> {
   const rows = await prisma.$queryRaw<{ slug: string; unread: bigint }[]>`
-    SELECT w."slug", COALESCE(SUM(GREATEST(c."lastSeq" - cm."lastReadSeq", 0)), 0) AS unread
+    SELECT w."slug", COUNT(m."id") AS unread
     FROM "conversation_members" cm
     JOIN "conversations" c ON c."id" = cm."conversationId"
     JOIN "workspaces" w ON w."id" = c."workspaceId"
     JOIN "workspace_members" wm ON wm."workspaceId" = w."id" AND wm."userId" = cm."userId" AND wm."status" = 'ACTIVE'
+    LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
+      AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
+      AND m."kind" = 'TEXT' AND m."senderId" IS DISTINCT FROM cm."userId"
     WHERE cm."userId" = ${userId}
       AND (cm."hiddenAt" IS NULL OR c."lastMessageAt" > cm."hiddenAt")
     GROUP BY w."slug"`;

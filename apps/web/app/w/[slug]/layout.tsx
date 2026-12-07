@@ -1,4 +1,13 @@
-import { can, canAssignRole, listMembers, listMyConversations, listMyWorkspaces, ROLE_LABEL, ROLES } from "@teamhub/core";
+import {
+  can,
+  canAssignRole,
+  getStorage,
+  listMembers,
+  listMyConversations,
+  listMyWorkspaces,
+  ROLE_LABEL,
+  ROLES,
+} from "@teamhub/core";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
@@ -24,7 +33,14 @@ export default async function WorkspaceLayout({ children, params }: { children: 
   const names = Object.fromEntries(members.map((m) => [m.userId, m.name]));
 
   return (
-    <ChatProvider slug={slug} myId={user.id} names={names} realtimeUrl={process.env.REALTIME_PUBLIC_URL ?? ""}>
+    <ChatProvider
+      slug={slug}
+      myId={user.id}
+      names={names}
+      realtimeUrl={process.env.REALTIME_PUBLIC_URL ?? ""}
+      perms={{ mentionChannel: can(actor, "mention.channel"), mentionAll: can(actor, "mention.all") }}
+      uploadsEnabled={getStorage() !== null}
+    >
       <AppShell
         workspaces={workspaces}
         current={current}

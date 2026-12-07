@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 3100;
@@ -15,6 +17,10 @@ const env = {
   // Many sign-ins from one IP in a minute; production keeps the default of 10.
   AUTH_SIGNIN_RATE_LIMIT: "500",
   REALTIME_PUBLIC_URL: `http://localhost:${REALTIME_PORT}`,
+  // Files on local disk, shared by the app and the worker; no virus scanner in tests (the worker still makes previews).
+  STORAGE_DRIVER: "local",
+  LOCAL_STORAGE_DIR: path.join(tmpdir(), "teamhub-e2e-files"),
+  FILE_SCANNING: "off",
 };
 
 export default defineConfig({
@@ -39,6 +45,13 @@ export default defineConfig({
       timeout: 60_000,
       reuseExistingServer: false,
       env: { ...env, REALTIME_PORT: String(REALTIME_PORT) },
+    },
+    {
+      command: "pnpm --filter @teamhub/worker start",
+      wait: { stdout: /\[worker\] processing/ },
+      timeout: 60_000,
+      reuseExistingServer: false,
+      env,
     },
   ],
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import type { PresenceState } from "@teamhub/core/realtime-types";
+import type { RichDoc } from "@teamhub/core/content";
+import type { AttachmentDTO, PresenceState } from "@teamhub/core/realtime-types";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -36,8 +37,12 @@ export const usePresence = create<PresenceStore>()(
 // ── typing ───────────────────────────────────────────────────
 export const TYPING_TTL_MS = 6_000;
 
+/** Typing is tracked per conversation, or per thread as `${conversationId}:${threadId}`. */
+export const typingKey = (conversationId: string, threadId?: string | null) =>
+  threadId ? `${conversationId}:${threadId}` : conversationId;
+
 interface TypingStore {
-  /** conversationId → userId → expiry timestamp */
+  /** typingKey → userId → expiry timestamp */
   typing: Record<string, Record<string, number>>;
   set: (conversationId: string, userId: string, on: boolean) => void;
   prune: () => void;
@@ -73,6 +78,11 @@ export interface OutboxItem {
   workspaceSlug: string;
   senderId: string;
   body: string;
+  content?: RichDoc;
+  parentId?: string;
+  quotedId?: string;
+  /** Already uploaded; shown with the pending message and sent by id. */
+  attachments?: AttachmentDTO[];
   createdAt: string;
   status: "pending" | "sending" | "failed";
   error?: string;
@@ -107,3 +117,51 @@ export const useOutbox = create<OutboxStore>()(
     },
   ),
 );
+
+// ── processed uploads ────────────────────────────────────────
+/** Latest state of my unsent uploads, pushed by the server when scanning finishes. */
+export const useUploadStatus = create<{ byId: Record<string, AttachmentDTO>; set: (a: AttachmentDTO) => void }>((set) => ({
+  byId: {},
+  set: (a) => set((s) => ({ byId: { ...s.byId, [a.id]: a } })),
+}));
+
+// ── jump to message ──────────────────────────────────────────
+/** A message to scroll to and highlight once it is on screen (search results, links, quotes, pins). */
+export const useJump = create<{
+  target: { conversationId: string; messageId: string; at: number } | null;
+  jump: (conversationId: string, messageId: string) => void;
+  clear: () => void;
+}>((set) => ({
+  target: null,
+  jump: (conversationId, messageId) => set({ target: { conversationId, messageId, at: Date.now() } }),
+  clear: () => set({ target: null }),
+}));
+
+// ── reply with quote ─────────────────────────────────────────
+export interface QuoteTarget {
+  id: string;
+  senderId: string | null;
+  body: string;
+}
+
+/** The message being quoted in each composer (keyed by typingKey). */
+export const useQuote = create<{
+  byKey: Record<string, QuoteTarget>;
+  set: (key: string, q: QuoteTarget | null) => void;
+}>((set) => ({
+  byKey: {},
+  set: (key, q) =>
+    set((s) => {
+      const byKey = { ...s.byKey };
+      if (q) byKey[key] = q;
+      else delete byKey[key];
+      return { byKey };
+    }),
+}));
+
+/** Asks a composer to take focus (after choosing "Reply with quote"). */
+export const useComposerFocus = create<{ key: string | null; at: number; request: (key: string) => void }>((set) => ({
+  key: null,
+  at: 0,
+  request: (key) => set({ key, at: Date.now() }),
+}));

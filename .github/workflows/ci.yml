@@ -28,6 +28,9 @@ jobs:
       TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_test
       E2E_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_e2e
       REALTIME_TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_rt_test
+      WORKER_TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_worker_test
+      # Local S3 emulator for the storage driver test.
+      TEST_S3_ENDPOINT: http://localhost:5055
       REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +45,11 @@ jobs:
           PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_test"
           PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_e2e"
           PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_rt_test"
+          PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_worker_test"
+      - name: Start S3 emulator
+        run: |
+          pipx install "moto[server]"
+          nohup moto_server -p 5055 > /tmp/moto.log 2>&1 &
       - run: pnpm db:generate
       - run: pnpm format:check
       - run: pnpm lint

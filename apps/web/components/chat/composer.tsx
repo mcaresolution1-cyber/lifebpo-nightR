@@ -1,103 +1,320 @@
 "use client";
 
-import { MAX_MESSAGE_LENGTH } from "@teamhub/core/realtime-types";
-import { SendHorizontalIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { docToPlainText, type RichDoc } from "@teamhub/core/content";
+import { type AttachmentDTO, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "@teamhub/core/realtime-types";
+import { PaperclipIcon, QuoteIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useSendMessage } from "@/lib/chat/hooks";
+import { useMembers, useSendMessage } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
+import { typingKey, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
+import { discardUploaded, type UploadHandle, uploadFile } from "@/lib/chat/uploads";
+import { FileCard } from "./attachments";
+import { EmojiPicker } from "./emoji-picker";
+import { type Mentionable, MessageEditor, type MessageEditorHandle } from "./message-editor";
 
 const TYPING_REFRESH_MS = 3_000;
 const TYPING_IDLE_MS = 4_000;
+const DRAFT_PREFIX = "teamhub-draft:";
+
+function loadDraft(key: string): RichDoc | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_PREFIX + key);
+    const doc = raw ? (JSON.parse(raw) as RichDoc) : null;
+    return doc?.type === "doc" ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(key: string, doc: RichDoc | null) {
+  try {
+    if (doc) localStorage.setItem(DRAFT_PREFIX + key, JSON.stringify(doc));
+    else localStorage.removeItem(DRAFT_PREFIX + key);
+  } catch {
+    // storage full or disabled: drafts are best-effort
+  }
+}
+
+interface PendingUpload {
+  localId: string;
+  name: string;
+  size: number;
+  mime: string;
+  progress: number;
+  handle: UploadHandle | null;
+  attachment?: AttachmentDTO;
+}
 
 export function Composer({
   conversationId,
+  threadId,
   placeholder,
   disabledReason,
+  allowSpecialMentions,
+  compact,
 }: {
   conversationId: string;
+  /** Set for the thread reply box. */
+  threadId?: string;
   placeholder: string;
   disabledReason?: string;
+  /** @channel / @all are offered in channels, subject to my role. */
+  allowSpecialMentions: boolean;
+  compact?: boolean;
 }) {
-  const { socket } = useChat();
+  const { socket, slug, names, myId, perms, uploadsEnabled } = useChat();
   const send = useSendMessage(conversationId);
-  const [text, setText] = useState("");
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const key = typingKey(conversationId, threadId);
+  const { data: members } = useMembers(conversationId);
+  const quote = useQuote((s) => s.byKey[key]);
+  const statusById = useUploadStatus((s) => s.byId);
+  const editor = useRef<MessageEditorHandle>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploads, setUploads] = useState<PendingUpload[]>([]);
+  const [initialDraft] = useState(() => (typeof window === "undefined" ? null : loadDraft(key)));
+  const [empty, setEmpty] = useState(() => !initialDraft);
   const lastTypingSent = useRef(0);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const stopTyping = () => {
+  const stopTyping = useCallback(() => {
     clearTimeout(idleTimer.current);
-    if (lastTypingSent.current) socket?.emit("typing:set", { conversationId, typing: false });
+    if (lastTypingSent.current) socket?.emit("typing:set", { conversationId, threadId: threadId ?? null, typing: false });
     lastTypingSent.current = 0;
+  }, [socket, conversationId, threadId]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(idleTimer.current);
+      clearTimeout(draftTimer.current);
+    },
+    [],
+  );
+
+  // Focus requests from "Reply with quote" and the thread panel.
+  const focusAt = useComposerFocus((s) => (s.key === key ? s.at : 0));
+  useEffect(() => {
+    if (focusAt) editor.current?.focus();
+  }, [focusAt]);
+
+  const mentionables = useCallback((): Mentionable[] => {
+    const people = (members ?? [])
+      .filter((m) => m.userId !== myId)
+      .map((m) => ({ id: m.userId, label: m.name, image: m.image, hint: m.email.split("@")[0] }));
+    const special: Mentionable[] = [];
+    if (allowSpecialMentions && perms.mentionChannel)
+      special.push({ id: "channel", label: "channel", hint: "Everyone in this channel" });
+    if (allowSpecialMentions && perms.mentionAll) special.push({ id: "all", label: "all", hint: "Everyone, including away" });
+    return [...special, ...people];
+  }, [members, myId, allowSpecialMentions, perms]);
+
+  const addFiles = useCallback(
+    (files: File[]) => {
+      if (!uploadsEnabled) {
+        toast.error("File sharing is not set up on this server.");
+        return;
+      }
+      const room = MAX_ATTACHMENTS_PER_MESSAGE - uploads.length;
+      if (files.length > room) toast.error(`Up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+      for (const file of files.slice(0, Math.max(room, 0))) {
+        const localId = crypto.randomUUID();
+        const handle = uploadFile(slug, conversationId, file, (progress) =>
+          setUploads((u) => u.map((x) => (x.localId === localId ? { ...x, progress } : x))),
+        );
+        setUploads((u) => [
+          ...u,
+          { localId, name: file.name || "pasted-file", size: file.size, mime: file.type, progress: 0, handle },
+        ]);
+        handle.promise.then(
+          (attachment) =>
+            setUploads((u) => u.map((x) => (x.localId === localId ? { ...x, progress: 1, handle: null, attachment } : x))),
+          (e: unknown) => {
+            setUploads((u) => u.filter((x) => x.localId !== localId));
+            if (!(e instanceof DOMException && e.name === "AbortError"))
+              toast.error(`${file.name}: ${e instanceof Error ? e.message : "Upload failed."}`);
+          },
+        );
+      }
+    },
+    [uploadsEnabled, uploads.length, slug, conversationId],
+  );
+
+  const removeUpload = (u: PendingUpload) => {
+    u.handle?.abort();
+    if (u.attachment) discardUploaded(slug, u.attachment.id);
+    setUploads((list) => list.filter((x) => x.localId !== u.localId));
   };
 
-  useEffect(() => {
-    ref.current?.focus();
-    return () => {
-      clearTimeout(idleTimer.current);
-    };
-  }, [conversationId]);
+  const uploading = uploads.some((u) => !u.attachment);
+  const ready = uploads.flatMap((u) => (u.attachment ? [statusById[u.attachment.id] ?? u.attachment] : []));
+  const blocked = ready.some((a) => a.status === "INFECTED" || a.status === "FAILED");
 
-  // Grow with content up to ~8 lines.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+  const submit = (doc: RichDoc, plain: string): boolean => {
+    if (uploading) {
+      toast.message("Wait for the upload to finish.");
+      return false;
+    }
+    if (blocked) {
+      toast.error("Remove the blocked file first.");
+      return false;
+    }
+    if (!plain.trim() && !ready.length) return false;
+    if (plain.length > MAX_MESSAGE_LENGTH) {
+      toast.error(`Messages can be up to ${MAX_MESSAGE_LENGTH.toLocaleString()} characters.`);
+      return false;
+    }
+    send({ content: doc, body: plain, parentId: threadId, quotedId: quote?.id, attachments: ready });
+    setUploads([]);
+    useQuote.getState().set(key, null);
+    clearTimeout(draftTimer.current);
+    saveDraft(key, null);
+    setEmpty(true);
+    stopTyping();
+    return true;
+  };
 
   if (disabledReason) {
     return <div className="border-t px-4 py-3 text-center text-sm text-muted-foreground">{disabledReason}</div>;
   }
 
-  const submit = () => {
-    if (!text.trim() || text.length > MAX_MESSAGE_LENGTH) return;
-    send(text);
-    setText("");
-    stopTyping();
-  };
+  const quotedName = quote ? (quote.senderId ? (names[quote.senderId] ?? "Former member") : "TeamHub") : "";
 
   return (
-    <form
-      className="border-t p-3"
-      onSubmit={(e) => {
+    <div
+      className={compact ? "p-2" : "border-t p-3"}
+      onDragOver={(e) => {
+        if (uploadsEnabled && e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!uploadsEnabled || !e.dataTransfer.files.length) return;
         e.preventDefault();
-        submit();
+        addFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      <div className="flex items-end gap-2 rounded-lg border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
-        <textarea
-          ref={ref}
-          value={text}
-          rows={1}
-          aria-label={placeholder}
+      <div className="rounded-lg border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
+        {quote ? (
+          <div
+            className="mb-2 flex items-start gap-2 rounded-md border-l-4 border-primary/50 bg-muted/60 px-2 py-1 text-xs"
+            data-testid="quote-banner"
+          >
+            <QuoteIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Replying to {quotedName}</p>
+              <p className="line-clamp-2 text-muted-foreground">{quote.body}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Cancel quote"
+              className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+              onClick={() => useQuote.getState().set(key, null)}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+        {uploads.length ? (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {uploads.map((u) => (
+              <FileCard
+                key={u.localId}
+                a={
+                  u.attachment
+                    ? (statusById[u.attachment.id] ?? u.attachment)
+                    : {
+                        id: u.localId,
+                        conversationId,
+                        messageId: null,
+                        uploaderId: myId,
+                        name: u.name,
+                        mime: u.mime,
+                        size: u.size,
+                        width: null,
+                        height: null,
+                        hasThumb: false,
+                        status: "CLEAN",
+                        createdAt: "",
+                      }
+                }
+                progress={u.attachment ? undefined : u.progress}
+                onRemove={() => removeUpload(u)}
+              />
+            ))}
+          </div>
+        ) : null}
+        <MessageEditor
+          key={key}
+          ref={editor}
+          ariaLabel={placeholder}
           placeholder={placeholder}
-          maxLength={MAX_MESSAGE_LENGTH}
-          className="max-h-[200px] min-h-6 flex-1 resize-none bg-transparent px-1 text-sm outline-none"
-          onChange={(e) => {
-            setText(e.target.value);
+          initialContent={initialDraft}
+          autoFocus={!compact}
+          toolbar={!compact}
+          mentionables={mentionables}
+          onFiles={uploadsEnabled ? addFiles : undefined}
+          onSubmit={submit}
+          onEscape={quote ? () => useQuote.getState().set(key, null) : undefined}
+          onChange={(doc, plain) => {
+            setEmpty(!plain.trim());
+            clearTimeout(draftTimer.current);
+            draftTimer.current = setTimeout(() => saveDraft(key, plain.trim() ? doc : null), 400);
             const now = Date.now();
-            if (e.target.value && now - lastTypingSent.current > TYPING_REFRESH_MS) {
-              socket?.emit("typing:set", { conversationId, typing: true });
+            if (plain && now - lastTypingSent.current > TYPING_REFRESH_MS) {
+              socket?.emit("typing:set", { conversationId, threadId: threadId ?? null, typing: true });
               lastTypingSent.current = now;
             }
             clearTimeout(idleTimer.current);
             idleTimer.current = setTimeout(stopTyping, TYPING_IDLE_MS);
           }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          onBlur={stopTyping}
+          actions={
+            <>
+              <EmojiPicker align="end" onPick={(e) => editor.current?.insertText(e)} label="Insert emoji" />
+              {uploadsEnabled ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Attach files"
+                    title="Attach files"
+                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <PaperclipIcon className="size-4" />
+                  </button>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    hidden
+                    data-testid="file-input"
+                    onChange={(e) => {
+                      addFiles(Array.from(e.target.files ?? []));
+                      e.target.value = "";
+                    }}
+                  />
+                </>
+              ) : null}
+              <Button
+                type="button"
+                size="icon-sm"
+                aria-label="Send"
+                disabled={(empty && !ready.length) || uploading}
+                onClick={() => {
+                  const doc = editor.current?.getDoc();
+                  if (doc && submit(doc, docToPlainText(doc))) editor.current?.clear();
+                }}
+              >
+                <SendHorizontalIcon />
+              </Button>
+            </>
+          }
         />
-        <Button type="submit" size="icon-sm" aria-label="Send" disabled={!text.trim()}>
-          <SendHorizontalIcon />
-        </Button>
       </div>
-      <p className="mt-1 hidden text-[11px] text-muted-foreground sm:block">Enter to send · Shift+Enter for a new line</p>
-    </form>
+      {compact ? null : (
+        <p className="mt-1 hidden text-[11px] text-muted-foreground sm:block">
+          Enter to send · Shift+Enter for a new line · @ to mention{uploadsEnabled ? " · paste or drop files to attach" : ""}
+        </p>
+      )}
+    </div>
   );
 }

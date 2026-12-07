@@ -1,23 +1,5 @@
-import { type Browser, expect, type Page, test } from "@playwright/test";
-import { signIn } from "./helpers";
-
-async function userPage(browser: Browser, email: string) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await signIn(page, email);
-  // Wait until the socket is connected and synced before acting.
-  await expect(
-    page
-      .getByRole("region", { name: "Chats" })
-      .or(page.getByRole("region", { name: "Pinned" }))
-      .first(),
-  ).toBeVisible();
-  return page;
-}
-
-function sidebar(page: Page) {
-  return page.getByRole("complementary", { name: "Sidebar" });
-}
+import { expect, type Page, test } from "@playwright/test";
+import { sidebar, userPage } from "./helpers";
 
 async function send(page: Page, text: string) {
   const box = page.getByRole("textbox", { name: /^Message / });
