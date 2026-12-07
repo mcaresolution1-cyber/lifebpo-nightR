@@ -1,0 +1,586 @@
+import { type Prisma, prisma } from "@teamhub/db";
+import { z } from "zod";
+import { type Actor, assertCan, can, scopeOf } from "./context";
+import { conflict, forbidden, invalid, notFound } from "./errors";
+import { realtime } from "./events";
+import type { ConversationSummaryDTO, MessageDTO } from "./realtime-types";
+
+type Tx = Prisma.TransactionClient;
+
+export const MAX_GROUP_DM = 20;
+export const MAX_CHANNEL_INVITE = 500;
+
+// ───────────────────────── helpers ─────────────────────────
+
+/** Allocates the next sequence number for a conversation (row lock serializes concurrent senders). */
+export async function nextSeq(tx: Tx, conversationId: string): Promise<number> {
+  const rows = await tx.$queryRaw<{ lastSeq: number }[]>`
+    UPDATE "conversations" SET "lastSeq" = "lastSeq" + 1, "lastMessageAt" = now(), "updatedAt" = now()
+    WHERE "id" = ${conversationId}::uuid RETURNING "lastSeq"`;
+  const seq = rows[0]?.lastSeq;
+  if (seq === undefined) throw notFound("Conversation not found.");
+  return seq;
+}
+
+export function toMessageDTO(m: {
+  id: string;
+  conversationId: string;
+  seq: number;
+  senderId: string | null;
+  clientMsgId: string;
+  kind: "TEXT" | "SYSTEM";
+  body: string;
+  meta: Prisma.JsonValue | null;
+  editedAt: Date | null;
+  deletedAt: Date | null;
+  createdAt: Date;
+}): MessageDTO {
+  return {
+    id: m.id,
+    conversationId: m.conversationId,
+    seq: m.seq,
+    senderId: m.senderId,
+    clientMsgId: m.clientMsgId,
+    kind: m.kind,
+    body: m.deletedAt ? "" : m.body,
+    meta: m.deletedAt ? null : ((m.meta as Record<string, unknown> | null) ?? null),
+    editedAt: m.editedAt?.toISOString() ?? null,
+    deletedAt: m.deletedAt?.toISOString() ?? null,
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
+/** Writes a system message ("Ali created the channel") inside a transaction and returns it. */
+export async function appendSystemMessage(
+  tx: Tx,
+  conversationId: string,
+  actorId: string,
+  body: string,
+  meta: Record<string, unknown> = {},
+) {
+  const seq = await nextSeq(tx, conversationId);
+  const msg = await tx.message.create({
+    data: {
+      conversationId,
+      seq,
+      senderId: actorId,
+      clientMsgId: `system:${seq}`,
+      kind: "SYSTEM",
+      body,
+      meta: meta as Prisma.InputJsonValue,
+    },
+  });
+  await tx.conversationMember.updateMany({
+    where: { conversationId, userId: actorId, lastReadSeq: { lt: seq } },
+    data: { lastReadSeq: seq, lastDeliveredSeq: seq },
+  });
+  return toMessageDTO(msg);
+}
+
+async function assertActiveWorkspaceMembers(workspaceId: string, userIds: string[]) {
+  if (userIds.length === 0) return;
+  const count = await prisma.workspaceMember.count({
+    where: { workspaceId, userId: { in: userIds }, status: "ACTIVE", user: { isActive: true } },
+  });
+  if (count !== userIds.length) throw invalid("Some of those people are not active members of this workspace.");
+}
+
+async function userName(userId: string) {
+  return (await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }))?.name ?? "Someone";
+}
+
+/** Loads a conversation the actor belongs to. Non-members get NOT_FOUND, so private conversations cannot be probed. */
+export async function loadMembership(actor: Actor, conversationId: string) {
+  if (!z.string().uuid().safeParse(conversationId).success) throw notFound("Conversation not found.");
+  const member = await prisma.conversationMember.findUnique({
+    where: { conversationId_userId: { conversationId, userId: actor.userId } },
+    include: { conversation: true },
+  });
+  if (!member || member.conversation.workspaceId !== actor.workspaceId) throw notFound("Conversation not found.");
+  return member;
+}
+
+function isChannelAdmin(actor: Actor, member: { role: "ADMIN" | "MEMBER" }) {
+  return member.role === "ADMIN" || can(actor, "member.manage");
+}
+
+// ───────────────────────── channels ─────────────────────────
+
+export const channelInput = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Channel name is too short.")
+    .max(80, "Channel name is too long.")
+    .regex(/^[^#@<>]+$/, "Channel names cannot contain #, @, < or >."),
+  purpose: z.string().trim().max(250, "Purpose is too long.").optional().default(""),
+  visibility: z.enum(["PUBLIC", "PRIVATE"]).default("PUBLIC"),
+  category: z.enum(["PROJECT", "DEPARTMENT", "INTEREST", "OTHER"]).default("OTHER"),
+  isAnnouncement: z.boolean().default(false),
+  memberIds: z.array(z.string().min(1)).max(MAX_CHANNEL_INVITE).default([]),
+});
+export type ChannelInput = z.input<typeof channelInput>;
+
+async function assertChannelNameFree(workspaceId: string, name: string, exceptId?: string) {
+  const clash = await prisma.conversation.findFirst({
+    where: {
+      workspaceId,
+      kind: "CHANNEL",
+      archivedAt: null,
+      name: { equals: name, mode: "insensitive" },
+      ...(exceptId ? { id: { not: exceptId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (clash) throw conflict("A channel with that name already exists.");
+}
+
+export async function createChannel(actor: Actor, input: ChannelInput) {
+  const parsed = channelInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid channel.");
+  const data = parsed.data;
+  assertCan(actor, data.visibility === "PUBLIC" ? "channel.create.public" : "channel.create.private");
+  if (data.isAnnouncement) assertCan(actor, "announcement.post");
+
+  const memberIds = [...new Set(data.memberIds.filter((id) => id !== actor.userId))];
+  await assertActiveWorkspaceMembers(actor.workspaceId, memberIds);
+  await assertChannelNameFree(actor.workspaceId, data.name);
+  const creatorName = await userName(actor.userId);
+
+  const conv = await prisma.$transaction(async (tx) => {
+    const created = await tx.conversation.create({
+      data: {
+        workspaceId: actor.workspaceId,
+        kind: "CHANNEL",
+        name: data.name,
+        purpose: data.purpose || null,
+        visibility: data.visibility,
+        category: data.category,
+        isAnnouncement: data.isAnnouncement,
+        createdById: actor.userId,
+        members: {
+          create: [{ userId: actor.userId, role: "ADMIN" }, ...memberIds.map((userId) => ({ userId, role: "MEMBER" as const }))],
+        },
+      },
+    });
+    await appendSystemMessage(tx, created.id, actor.userId, `${creatorName} created this channel.`, { type: "created" });
+    return created;
+  });
+
+  const everyone = [actor.userId, ...memberIds];
+  realtime().joinConversation(everyone, conv.id);
+  realtime().toUsers(everyone, "conversation:changed", { conversationId: conv.id });
+  return conv;
+}
+
+export async function listJoinableChannels(actor: Actor) {
+  const rows = await prisma.conversation.findMany({
+    where: {
+      workspaceId: actor.workspaceId,
+      kind: "CHANNEL",
+      visibility: "PUBLIC",
+      archivedAt: null,
+      members: { none: { userId: actor.userId } },
+    },
+    select: { id: true, name: true, purpose: true, category: true, isAnnouncement: true, _count: { select: { members: true } } },
+    orderBy: { name: "asc" },
+  });
+  return rows.map((r) => ({ ...r, memberCount: r._count.members }));
+}
+
+export async function joinChannel(actor: Actor, conversationId: string) {
+  if (actor.role === "GUEST") throw forbidden("Guests can only be added to channels by a member.");
+  const conv = await prisma.conversation.findFirst({
+    where: { id: conversationId, workspaceId: actor.workspaceId, kind: "CHANNEL", visibility: "PUBLIC", archivedAt: null },
+  });
+  if (!conv) throw notFound("Channel not found.");
+  const name = await userName(actor.userId);
+  const message = await prisma.$transaction(async (tx) => {
+    const exists = await tx.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId, userId: actor.userId } },
+    });
+    if (exists) return null;
+    await tx.conversationMember.create({ data: { conversationId, userId: actor.userId } });
+    return appendSystemMessage(tx, conversationId, actor.userId, `${name} joined.`, { type: "joined" });
+  });
+  if (message) {
+    realtime().joinConversation([actor.userId], conversationId);
+    realtime().toConversation(conversationId, "message:new", message);
+    realtime().toUsers([actor.userId], "conversation:changed", { conversationId });
+  }
+}
+
+export async function addChannelMembers(actor: Actor, conversationId: string, userIds: string[]) {
+  const me = await loadMembership(actor, conversationId);
+  const conv = me.conversation;
+  if (conv.kind !== "CHANNEL") throw invalid("People can only be added to channels. Start a new group chat instead.");
+  if (conv.archivedAt) throw invalid("This channel is archived.");
+  if (conv.visibility === "PRIVATE" && !isChannelAdmin(actor, me))
+    throw forbidden("Only channel admins can add people to a private channel.");
+  const ids = [...new Set(userIds)].slice(0, MAX_CHANNEL_INVITE);
+  await assertActiveWorkspaceMembers(actor.workspaceId, ids);
+  const existing = await prisma.conversationMember.findMany({
+    where: { conversationId, userId: { in: ids } },
+    select: { userId: true },
+  });
+  const fresh = ids.filter((id) => !existing.some((e) => e.userId === id));
+  if (fresh.length === 0) return;
+  const [actorName, users] = await Promise.all([
+    userName(actor.userId),
+    prisma.user.findMany({ where: { id: { in: fresh } }, select: { name: true } }),
+  ]);
+  const names = users.map((u) => u.name);
+  const summary = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} others`;
+  const message = await prisma.$transaction(async (tx) => {
+    await tx.conversationMember.createMany({ data: fresh.map((userId) => ({ conversationId, userId })), skipDuplicates: true });
+    return appendSystemMessage(tx, conversationId, actor.userId, `${actorName} added ${summary}.`, {
+      type: "added",
+      userIds: fresh,
+    });
+  });
+  realtime().joinConversation(fresh, conversationId);
+  realtime().toConversation(conversationId, "message:new", message);
+  realtime().toUsers(fresh, "conversation:changed", { conversationId });
+}
+
+export async function removeChannelMember(actor: Actor, conversationId: string, userId: string) {
+  if (userId === actor.userId) return leaveConversation(actor, conversationId);
+  const me = await loadMembership(actor, conversationId);
+  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channel members can be removed.");
+  if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can remove people.");
+  const target = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId } } });
+  if (!target) throw notFound("That person is not in this channel.");
+  const [actorName, targetName] = await Promise.all([userName(actor.userId), userName(userId)]);
+  const message = await prisma.$transaction(async (tx) => {
+    await tx.conversationMember.delete({ where: { conversationId_userId: { conversationId, userId } } });
+    return appendSystemMessage(tx, conversationId, actor.userId, `${actorName} removed ${targetName}.`, {
+      type: "removed",
+      userId,
+    });
+  });
+  realtime().leaveConversation([userId], conversationId);
+  realtime().toUsers([userId], "conversation:removed", { conversationId });
+  realtime().toConversation(conversationId, "message:new", message);
+}
+
+export async function leaveConversation(actor: Actor, conversationId: string) {
+  const me = await loadMembership(actor, conversationId);
+  const conv = me.conversation;
+  if (conv.kind === "DM" || conv.kind === "SELF") throw invalid("You cannot leave a direct message. Close it instead.");
+  const name = await userName(actor.userId);
+  const message = await prisma.$transaction(async (tx) => {
+    await tx.conversationMember.delete({ where: { conversationId_userId: { conversationId, userId: actor.userId } } });
+    if (conv.kind === "CHANNEL" && me.role === "ADMIN") {
+      const admins = await tx.conversationMember.count({ where: { conversationId, role: "ADMIN" } });
+      if (admins === 0) {
+        const next = await tx.conversationMember.findFirst({ where: { conversationId }, orderBy: { joinedAt: "asc" } });
+        if (next) {
+          await tx.conversationMember.update({
+            where: { conversationId_userId: { conversationId, userId: next.userId } },
+            data: { role: "ADMIN" },
+          });
+        }
+      }
+    }
+    return appendSystemMessage(tx, conversationId, actor.userId, `${name} left.`, { type: "left" });
+  });
+  realtime().leaveConversation([actor.userId], conversationId);
+  realtime().toUsers([actor.userId], "conversation:removed", { conversationId });
+  realtime().toConversation(conversationId, "message:new", message);
+}
+
+export async function setChannelAdmin(actor: Actor, conversationId: string, userId: string, admin: boolean) {
+  const me = await loadMembership(actor, conversationId);
+  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channels have admins.");
+  if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can change admins.");
+  const target = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId } } });
+  if (!target) throw notFound("That person is not in this channel.");
+  if (!admin && target.role === "ADMIN") {
+    const admins = await prisma.conversationMember.count({ where: { conversationId, role: "ADMIN" } });
+    if (admins <= 1) throw invalid("A channel needs at least one admin.");
+  }
+  await prisma.conversationMember.update({
+    where: { conversationId_userId: { conversationId, userId } },
+    data: { role: admin ? "ADMIN" : "MEMBER" },
+  });
+  realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+}
+
+export const channelUpdateInput = channelInput.pick({ name: true, purpose: true }).partial();
+
+export async function updateChannel(actor: Actor, conversationId: string, input: z.input<typeof channelUpdateInput>) {
+  const parsed = channelUpdateInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid channel.");
+  const me = await loadMembership(actor, conversationId);
+  const conv = me.conversation;
+  if (conv.kind !== "CHANNEL") throw invalid("Only channels can be renamed.");
+  if (conv.archivedAt) throw invalid("This channel is archived.");
+  if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can edit the channel.");
+  const { name, purpose } = parsed.data;
+  if (name !== undefined && name !== conv.name) await assertChannelNameFree(actor.workspaceId, name, conv.id);
+  const actorName = await userName(actor.userId);
+  const messages = await prisma.$transaction(async (tx) => {
+    const out: MessageDTO[] = [];
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: { ...(name !== undefined ? { name } : {}), ...(purpose !== undefined ? { purpose: purpose || null } : {}) },
+    });
+    if (name !== undefined && name !== conv.name) {
+      out.push(
+        await appendSystemMessage(tx, conversationId, actor.userId, `${actorName} renamed the channel to ${name}.`, {
+          type: "renamed",
+        }),
+      );
+    }
+    if (purpose !== undefined && (purpose || null) !== conv.purpose) {
+      out.push(
+        await appendSystemMessage(
+          tx,
+          conversationId,
+          actor.userId,
+          purpose ? `${actorName} set the purpose: ${purpose}` : `${actorName} cleared the purpose.`,
+          { type: "purpose" },
+        ),
+      );
+    }
+    return out;
+  });
+  for (const m of messages) realtime().toConversation(conversationId, "message:new", m);
+  realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+}
+
+export async function setChannelArchived(actor: Actor, conversationId: string, archived: boolean) {
+  const me = await loadMembership(actor, conversationId);
+  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channels can be archived.");
+  if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can archive the channel.");
+  if (!archived && me.conversation.name) await assertChannelNameFree(actor.workspaceId, me.conversation.name, conversationId);
+  const actorName = await userName(actor.userId);
+  const message = await prisma.$transaction(async (tx) => {
+    const msg = await appendSystemMessage(
+      tx,
+      conversationId,
+      actor.userId,
+      archived ? `${actorName} archived this channel.` : `${actorName} unarchived this channel.`,
+      { type: archived ? "archived" : "unarchived" },
+    );
+    await tx.conversation.update({ where: { id: conversationId }, data: { archivedAt: archived ? new Date() : null } });
+    return msg;
+  });
+  realtime().toConversation(conversationId, "message:new", message);
+  realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+}
+
+// ───────────────────────── direct messages ─────────────────────────
+
+/**
+ * Opens (or reuses) the direct conversation with exactly these people.
+ * No one else → "message myself"; one person → DM; several → group chat.
+ */
+export async function openDirectConversation(actor: Actor, userIds: string[]) {
+  const others = [...new Set(userIds.filter((id) => id && id !== actor.userId))];
+  if (others.length > MAX_GROUP_DM - 1)
+    throw invalid(`Group chats can have at most ${MAX_GROUP_DM} people. Create a channel instead.`);
+  if (others.length > 0) {
+    assertCan(actor, "dm.start");
+    await assertActiveWorkspaceMembers(actor.workspaceId, others);
+    if (scopeOf(actor, "dm.start") === "assigned") {
+      // Guests may only message people they already share a channel with.
+      const shared = await prisma.conversationMember.findMany({
+        where: {
+          userId: { in: others },
+          conversation: { workspaceId: actor.workspaceId, kind: "CHANNEL", members: { some: { userId: actor.userId } } },
+        },
+        select: { userId: true },
+        distinct: ["userId"],
+      });
+      if (shared.length !== others.length) throw forbidden("Guests can only message people who share a channel with them.");
+    }
+  }
+  const participants = [actor.userId, ...others].sort();
+  const kind = others.length === 0 ? "SELF" : others.length === 1 ? "DM" : "GROUP";
+  const dmKey = `${kind}:${participants.join(",")}`;
+
+  let conv = await prisma.conversation.findUnique({ where: { workspaceId_dmKey: { workspaceId: actor.workspaceId, dmKey } } });
+  let created = false;
+  if (!conv) {
+    try {
+      conv = await prisma.conversation.create({
+        data: {
+          workspaceId: actor.workspaceId,
+          kind,
+          dmKey,
+          visibility: "PRIVATE",
+          createdById: actor.userId,
+          members: { create: participants.map((userId) => ({ userId })) },
+        },
+      });
+      created = true;
+    } catch (e) {
+      // Someone opened the same conversation at the same moment: reuse theirs.
+      if ((e as { code?: string }).code !== "P2002") throw e;
+      conv = await prisma.conversation.findUniqueOrThrow({
+        where: { workspaceId_dmKey: { workspaceId: actor.workspaceId, dmKey } },
+      });
+    }
+  }
+  await prisma.conversationMember.updateMany({
+    where: { conversationId: conv.id, userId: actor.userId, hiddenAt: { not: null } },
+    data: { hiddenAt: null },
+  });
+  if (created) realtime().joinConversation(participants, conv.id);
+  realtime().toUsers([actor.userId], "conversation:changed", { conversationId: conv.id });
+  return conv;
+}
+
+/** Removes a DM from the sidebar until a new message arrives. */
+export async function hideConversation(actor: Actor, conversationId: string) {
+  const me = await loadMembership(actor, conversationId);
+  if (me.conversation.kind === "CHANNEL") throw invalid("Leave the channel instead.");
+  await prisma.conversationMember.update({
+    where: { conversationId_userId: { conversationId, userId: actor.userId } },
+    data: { hiddenAt: new Date(), pinnedAt: null },
+  });
+  realtime().toUsers([actor.userId], "conversation:removed", { conversationId });
+}
+
+export async function setConversationPinned(actor: Actor, conversationId: string, pinned: boolean) {
+  await loadMembership(actor, conversationId);
+  await prisma.conversationMember.update({
+    where: { conversationId_userId: { conversationId, userId: actor.userId } },
+    data: { pinnedAt: pinned ? new Date() : null },
+  });
+  realtime().toUsers([actor.userId], "conversation:changed", { conversationId });
+}
+
+// ───────────────────────── reading ─────────────────────────
+
+const summaryInclude = (userId: string) =>
+  ({
+    conversation: {
+      include: {
+        _count: { select: { members: true } },
+        members: {
+          where: { userId: { not: userId } },
+          take: MAX_GROUP_DM,
+          include: { user: { select: { id: true, name: true, image: true } } },
+        },
+        messages: {
+          orderBy: { seq: "desc" },
+          take: 1,
+          include: { sender: { select: { name: true } } },
+        },
+      },
+    },
+  }) satisfies Prisma.ConversationMemberInclude;
+
+type MemberWithSummary = Prisma.ConversationMemberGetPayload<{ include: ReturnType<typeof summaryInclude> }>;
+
+function toSummary(row: MemberWithSummary, actorName: string): ConversationSummaryDTO {
+  const c = row.conversation;
+  const participants = c.kind === "CHANNEL" ? [] : c.members.map((m) => m.user);
+  const name =
+    c.kind === "CHANNEL"
+      ? (c.name ?? "channel")
+      : c.kind === "SELF"
+        ? `${actorName} (you)`
+        : participants.map((p) => p.name).join(", ");
+  const last = c.messages[0];
+  return {
+    id: c.id,
+    kind: c.kind,
+    name,
+    visibility: c.visibility,
+    isAnnouncement: c.isAnnouncement,
+    purpose: c.purpose,
+    category: c.category,
+    memberCount: c._count.members,
+    participants,
+    lastSeq: c.lastSeq,
+    lastReadSeq: row.lastReadSeq,
+    unread: Math.max(0, c.lastSeq - row.lastReadSeq),
+    pinned: row.pinnedAt !== null,
+    myRole: row.role,
+    archived: c.archivedAt !== null,
+    lastMessage: last
+      ? {
+          body: last.deletedAt ? "" : last.body,
+          senderId: last.senderId,
+          senderName: last.sender?.name ?? null,
+          createdAt: last.createdAt.toISOString(),
+          deleted: last.deletedAt !== null,
+        }
+      : null,
+    lastMessageAt: c.lastMessageAt?.toISOString() ?? null,
+  };
+}
+
+/** Sidebar list: every conversation the actor belongs to, newest activity first. Hidden DMs reappear on new messages. */
+export async function listMyConversations(actor: Actor): Promise<ConversationSummaryDTO[]> {
+  const [rows, actorName] = await Promise.all([
+    prisma.conversationMember.findMany({
+      where: { userId: actor.userId, conversation: { workspaceId: actor.workspaceId } },
+      include: summaryInclude(actor.userId),
+    }),
+    userName(actor.userId),
+  ]);
+  return rows
+    .filter((r) => !r.hiddenAt || (r.conversation.lastMessageAt && r.conversation.lastMessageAt > r.hiddenAt))
+    .map((r) => toSummary(r, actorName))
+    .sort((a, b) => (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
+}
+
+export async function getConversationSummary(actor: Actor, conversationId: string): Promise<ConversationSummaryDTO> {
+  await loadMembership(actor, conversationId);
+  const [row, actorName] = await Promise.all([
+    prisma.conversationMember.findUniqueOrThrow({
+      where: { conversationId_userId: { conversationId, userId: actor.userId } },
+      include: summaryInclude(actor.userId),
+    }),
+    userName(actor.userId),
+  ]);
+  return toSummary(row, actorName);
+}
+
+export async function listConversationMembers(actor: Actor, conversationId: string) {
+  await loadMembership(actor, conversationId);
+  const rows = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    include: { user: { select: { id: true, name: true, image: true, email: true } } },
+    orderBy: [{ role: "asc" }, { joinedAt: "asc" }],
+  });
+  return rows.map((r) => ({
+    userId: r.user.id,
+    name: r.user.name,
+    email: r.user.email,
+    image: r.user.image,
+    role: r.role,
+    lastReadSeq: r.lastReadSeq,
+    lastDeliveredSeq: r.lastDeliveredSeq,
+  }));
+}
+
+/** Ids of every conversation the user belongs to in workspaces where they are active (for socket room joins). */
+export async function listConversationIdsForUser(userId: string): Promise<string[]> {
+  const rows = await prisma.conversationMember.findMany({
+    where: {
+      userId,
+      conversation: { workspace: { members: { some: { userId, status: "ACTIVE" } } } },
+    },
+    select: { conversationId: true },
+  });
+  return rows.map((r) => r.conversationId);
+}
+
+/** Unread message totals per active workspace, for the workspace switcher badges. */
+export async function unreadTotalsForUser(userId: string): Promise<Record<string, number>> {
+  const rows = await prisma.$queryRaw<{ slug: string; unread: bigint }[]>`
+    SELECT w."slug", COALESCE(SUM(GREATEST(c."lastSeq" - cm."lastReadSeq", 0)), 0) AS unread
+    FROM "conversation_members" cm
+    JOIN "conversations" c ON c."id" = cm."conversationId"
+    JOIN "workspaces" w ON w."id" = c."workspaceId"
+    JOIN "workspace_members" wm ON wm."workspaceId" = w."id" AND wm."userId" = cm."userId" AND wm."status" = 'ACTIVE'
+    WHERE cm."userId" = ${userId}
+      AND (cm."hiddenAt" IS NULL OR c."lastMessageAt" > cm."hiddenAt")
+    GROUP BY w."slug"`;
+  return Object.fromEntries(rows.map((r) => [r.slug, Number(r.unread)]));
+}

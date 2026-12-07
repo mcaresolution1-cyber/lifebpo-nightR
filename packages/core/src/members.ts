@@ -3,6 +3,7 @@ import { z } from "zod";
 import { appendAudit } from "./audit";
 import { type Actor, assertCan } from "./context";
 import { forbidden, invalid, notFound } from "./errors";
+import { realtime } from "./events";
 import { canAssignRole, canManageMember, ROLES } from "./permissions";
 
 /** People directory: every active member can see names, roles and job tags of colleagues. */
@@ -71,6 +72,18 @@ export async function setMemberActive(actor: Actor, userId: string, active: bool
       ip: actor.ip,
     });
   });
+  // Live sockets follow the change at once: drop (or restore) this workspace's conversation rooms.
+  const convs = await prisma.conversationMember.findMany({
+    where: { userId, conversation: { workspaceId: actor.workspaceId } },
+    select: { conversationId: true },
+  });
+  for (const { conversationId } of convs) {
+    if (active) realtime().joinConversation([userId], conversationId);
+    else {
+      realtime().leaveConversation([userId], conversationId);
+      realtime().toUsers([userId], "conversation:removed", { conversationId });
+    }
+  }
 }
 
 /** Signs the member out on every device. */
@@ -88,6 +101,7 @@ export async function resetMemberSessions(actor: Actor, userId: string) {
       meta: { sessions: count },
     });
   });
+  realtime().toUsers([userId], "session:revoked", undefined);
 }
 
 export const jobTagsSchema = z

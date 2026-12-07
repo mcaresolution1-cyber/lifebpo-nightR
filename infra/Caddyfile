@@ -1,0 +1,8 @@
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	@sockets path /socket.io/*
+	reverse_proxy @sockets realtime:3001
+
+	reverse_proxy web:3000
+}

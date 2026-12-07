@@ -1,11 +1,28 @@
 "use client";
 
+import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
-import { BookUserIcon, HomeIcon, MenuIcon, ShieldIcon, UsersIcon, XIcon } from "lucide-react";
+import {
+  BookUserIcon,
+  CompassIcon,
+  HashIcon,
+  HomeIcon,
+  MenuIcon,
+  PlusIcon,
+  ShieldIcon,
+  SquarePenIcon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
+import { ConversationList } from "@/components/chat/conversation-list";
+import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
+import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { MemberList } from "./directory-panel";
@@ -24,6 +41,7 @@ export function AppShell({
   members,
   permissions,
   inviteRoles,
+  conversations,
   children,
 }: {
   workspaces: ShellWorkspace[];
@@ -33,6 +51,7 @@ export function AppShell({
   members: ShellMember[];
   permissions: ShellPermissions;
   inviteRoles: { value: Role; label: string }[];
+  conversations: ConversationSummaryDTO[];
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -41,6 +60,20 @@ export function AppShell({
   const navOpen = navOpenAt === pathname;
   const setNavOpen = (open: boolean) => setNavOpenAt(open ? pathname : null);
   const [panel, setPanel] = useState<PanelId | null>(null);
+  const [dialog, setDialog] = useState<"start" | "channel" | "browse" | null>(null);
+  const dialogSetter = (id: "start" | "channel" | "browse") => (open: boolean) => setDialog(open ? id : null);
+  const canCreateChannel = permissions.createPublicChannel || permissions.createPrivateChannel;
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setDialog("start");
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const base = `/w/${current.slug}`;
   const nav = [
@@ -93,9 +126,35 @@ export function AppShell({
               showAdmin={permissions.manageMembers || permissions.invite}
             />
             {permissions.invite ? <InviteDialog slug={current.slug} workspaceName={current.name} roles={inviteRoles} /> : null}
+            <div className="flex gap-1">
+              <Button variant="outline" size="sm" className="flex-1 justify-start" onClick={() => setDialog("start")}>
+                <SquarePenIcon /> Start a chat
+                <kbd className="ml-auto rounded border bg-muted px-1 font-sans text-[10px] text-muted-foreground">Ctrl K</kbd>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon-sm" aria-label="New">
+                    <PlusIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setDialog("start")}>
+                    <SquarePenIcon /> New message
+                  </DropdownMenuItem>
+                  {canCreateChannel ? (
+                    <DropdownMenuItem onSelect={() => setDialog("channel")}>
+                      <HashIcon /> New channel
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuItem onSelect={() => setDialog("browse")}>
+                    <CompassIcon /> Browse channels
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
           <nav aria-label="Workspace" className="flex-1 overflow-y-auto p-2">
-            <ul className="grid gap-0.5">
+            <ul className="mb-3 grid gap-0.5">
               {nav.map((item) => {
                 const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
                 return (
@@ -114,6 +173,7 @@ export function AppShell({
                 );
               })}
             </ul>
+            <ConversationList initial={conversations} myName={user.name} />
           </nav>
         </aside>
       </div>
@@ -144,6 +204,21 @@ export function AppShell({
           <MemberList members={members} autoFocus />
         </aside>
       ) : null}
+
+      <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
+      {canCreateChannel ? (
+        <NewChannelDialog
+          members={members}
+          permissions={{
+            createPublic: permissions.createPublicChannel,
+            createPrivate: permissions.createPrivateChannel,
+            announcement: permissions.postAnnouncements,
+          }}
+          open={dialog === "channel"}
+          onOpenChange={dialogSetter("channel")}
+        />
+      ) : null}
+      <BrowseChannelsDialog open={dialog === "browse"} onOpenChange={dialogSetter("browse")} />
 
       <nav aria-label="Tools" className="flex w-12 shrink-0 flex-col items-center gap-1 border-l bg-sidebar py-3">
         <Tooltip label="Directory" side="left">

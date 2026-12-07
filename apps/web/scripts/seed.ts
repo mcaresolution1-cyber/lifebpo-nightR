@@ -6,7 +6,7 @@
 import "./load-env";
 import { randomUUID } from "node:crypto";
 import { faker } from "@faker-js/faker";
-import { getAllowedDomains, ROLES } from "@teamhub/core";
+import { createChannel, getAllowedDomains, loadActorById, ROLES, sendMessage } from "@teamhub/core";
 import { prisma, type Role } from "@teamhub/db";
 import { hashPassword } from "better-auth/crypto";
 
@@ -57,7 +57,7 @@ async function main() {
     { role: "GUEST", count: 1, tags: [] },
   ];
 
-  const accounts: { email: string; role: Role }[] = [];
+  const accounts: { email: string; role: Role; userId: string }[] = [];
   for (const { role, count, tags } of plan) {
     for (let i = 0; i < count; i++) {
       const first = faker.person.firstName();
@@ -80,8 +80,29 @@ async function main() {
         data: memberTeams.map((t) => ({ teamId: t.id, userId, isLead: role === "TEAM_LEAD" || role === "MANAGER" })),
         skipDuplicates: true,
       });
-      accounts.push({ email, role });
+      accounts.push({ email, role, userId });
     }
+  }
+
+  // Channels with a little fake history, created through the same services the app uses.
+  const owner = accounts.find((a) => a.role === "OWNER")!;
+  const staff = accounts.filter((a) => a.role !== "GUEST");
+  const ownerActor = await loadActorById(owner.userId, ws.id);
+  const general = await createChannel(ownerActor, {
+    name: "general",
+    purpose: "Company-wide chat",
+    memberIds: staff.map((a) => a.userId),
+  });
+  await createChannel(ownerActor, {
+    name: "announcements",
+    purpose: "Official updates from management",
+    isAnnouncement: true,
+    memberIds: staff.map((a) => a.userId),
+  });
+  await createChannel(ownerActor, { name: "medicare-night-shift", category: "PROJECT", purpose: "Night campaign floor chat" });
+  for (const a of faker.helpers.arrayElements(staff, 8)) {
+    const actor = await loadActorById(a.userId, ws.id);
+    await sendMessage(actor, { conversationId: general.id, clientMsgId: randomUUID(), body: faker.lorem.sentence() });
   }
 
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);

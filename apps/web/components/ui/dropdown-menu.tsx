@@ -42,10 +42,10 @@ export function DropdownMenuItem({
 
 export function DropdownMenuRadioItem({ className, children, ...props }: React.ComponentProps<typeof M.RadioItem>) {
   return (
-    <M.RadioItem className={cn(itemClass, "pl-7", className)} {...props}>
+    <M.RadioItem className={cn(itemClass, "relative pl-7", className)} {...props}>
       <span className="absolute left-2 flex size-3.5 items-center justify-center">
         <M.ItemIndicator>
-          <span className="size-2 rounded-full bg-current" />
+          <span className="block size-2 rounded-full bg-current" />
         </M.ItemIndicator>
       </span>
       {children}

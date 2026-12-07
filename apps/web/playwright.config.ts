@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 3100;
+const REALTIME_PORT = 3101;
+const REDIS_URL = process.env.E2E_REDIS_URL ?? "redis://localhost:6379/14";
 const DATABASE_URL = process.env.E2E_DATABASE_URL ?? "postgresql://teamhub:teamhub@localhost:5432/teamhub_e2e";
 const env = {
   DATABASE_URL,
@@ -9,6 +11,10 @@ const env = {
   APP_URL: `http://localhost:${PORT}`,
   ALLOWED_EMAIL_DOMAINS: "acme.test",
   NODE_ENV: "production",
+  REDIS_URL,
+  // Many sign-ins from one IP in a minute; production keeps the default of 10.
+  AUTH_SIGNIN_RATE_LIMIT: "500",
+  REALTIME_PUBLIC_URL: `http://localhost:${REALTIME_PORT}`,
 };
 
 export default defineConfig({
@@ -18,12 +24,21 @@ export default defineConfig({
   reporter: process.env.CI ? "github" : "list",
   use: { baseURL: `http://localhost:${PORT}`, trace: "off" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    // Fresh database, fake seed data, then the production build.
-    command: `pnpm --filter @teamhub/db exec prisma migrate reset --force && NODE_ENV=development pnpm seed && pnpm exec next start -p ${PORT}`,
-    url: `http://localhost:${PORT}/login`,
-    timeout: 120_000,
-    reuseExistingServer: false,
-    env: { ...env, PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION: "yes" },
-  },
+  webServer: [
+    {
+      // Fresh database, fake seed data, then the production build.
+      command: `pnpm --filter @teamhub/db exec prisma migrate reset --force && NODE_ENV=development pnpm seed && pnpm exec next start -p ${PORT}`,
+      url: `http://localhost:${PORT}/login`,
+      timeout: 120_000,
+      reuseExistingServer: false,
+      env: { ...env, PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION: "yes" },
+    },
+    {
+      command: "pnpm --filter @teamhub/realtime start",
+      url: `http://localhost:${REALTIME_PORT}/healthz`,
+      timeout: 60_000,
+      reuseExistingServer: false,
+      env: { ...env, REALTIME_PORT: String(REALTIME_PORT) },
+    },
+  ],
 });

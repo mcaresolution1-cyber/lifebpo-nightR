@@ -40,3 +40,20 @@ export function can(actor: Actor, permission: Permission): boolean {
 export function assertCan(actor: Actor, permission: Permission): void {
   if (!can(actor, permission)) throw forbidden();
 }
+
+/** Same as `loadActor`, keyed by workspace id (used by the realtime service, which knows ids, not slugs). */
+export async function loadActorById(userId: string, workspaceId: string, ip?: string | null): Promise<Actor> {
+  const membership = await prisma.workspaceMember.findFirst({
+    where: { userId, workspaceId, status: "ACTIVE", user: { isActive: true } },
+    include: { workspace: { include: { grants: true } } },
+  });
+  if (!membership) throw notFound("Workspace not found.");
+  return {
+    userId,
+    workspaceId,
+    workspaceSlug: membership.workspace.slug,
+    role: membership.role,
+    grants: membership.workspace.grants,
+    ip: ip ?? null,
+  };
+}

@@ -13,23 +13,26 @@ datasource db {
 // ───────────────────────── Auth (Better Auth core tables) ─────────────────────────
 
 model User {
-  id            String    @id
+  id            String   @id
   name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
+  email         String   @unique
+  emailVerified Boolean  @default(false)
   image         String?
-  locale        String    @default("en")
-  timezone      String    @default("Asia/Karachi")
-  isActive      Boolean   @default(true)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  locale        String   @default("en")
+  timezone      String   @default("Asia/Karachi")
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  sessions    Session[]
-  accounts    Account[]
-  memberships WorkspaceMember[]
-  teamMemberships TeamMember[]
-  invitesSent Invite[]  @relation("InviteInviter")
-  auditEvents AuditLog[]
+  sessions                Session[]
+  conversationMemberships ConversationMember[]
+  messages                Message[]
+  conversationsCreated    Conversation[]       @relation("ConversationCreator")
+  accounts                Account[]
+  memberships             WorkspaceMember[]
+  teamMemberships         TeamMember[]
+  invitesSent             Invite[]             @relation("InviteInviter")
+  auditEvents             AuditLog[]
 
   @@map("users")
 }
@@ -111,11 +114,12 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  members     WorkspaceMember[]
-  teams       Team[]
-  invites     Invite[]
-  grants      PermissionGrant[]
-  auditEvents AuditLog[]
+  members       WorkspaceMember[]
+  teams         Team[]
+  invites       Invite[]
+  grants        PermissionGrant[]
+  auditEvents   AuditLog[]
+  conversations Conversation[]
 
   @@map("workspaces")
 }
@@ -221,4 +225,106 @@ model AuditLog {
 
   @@index([workspaceId, createdAt])
   @@map("audit_logs")
+}
+
+// ───────────────────────── Conversations & messages (Phase 2) ─────────────────────────
+
+enum ConversationKind {
+  CHANNEL
+  GROUP // multi-person direct message
+  DM // one-to-one direct message
+  SELF // "message myself"
+}
+
+enum ChannelVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ChannelCategory {
+  PROJECT
+  DEPARTMENT
+  INTEREST
+  OTHER
+}
+
+enum ConversationRole {
+  ADMIN
+  MEMBER
+}
+
+model Conversation {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  workspaceId    String            @db.Uuid
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  kind           ConversationKind
+  visibility     ChannelVisibility @default(PRIVATE)
+  isAnnouncement Boolean           @default(false)
+  category       ChannelCategory?
+  name           String?
+  purpose        String?
+  /// Sorted participant user ids for DM / GROUP / SELF, so the same people always reuse one conversation.
+  dmKey          String?
+  /// Highest message sequence number. Incremented atomically on each send.
+  lastSeq        Int               @default(0)
+  lastMessageAt  DateTime?
+  createdById    String?
+  createdBy      User?             @relation("ConversationCreator", fields: [createdById], references: [id])
+  archivedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@unique([workspaceId, dmKey])
+  @@index([workspaceId, kind])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  conversationId   String           @db.Uuid
+  conversation     Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role             ConversationRole @default(MEMBER)
+  /// Messages with seq <= lastReadSeq have been read by this member.
+  lastReadSeq      Int              @default(0)
+  /// Messages with seq <= lastDeliveredSeq reached one of this member's devices.
+  lastDeliveredSeq Int              @default(0)
+  pinnedAt         DateTime?
+  /// Hidden from the sidebar until a new message arrives (DMs only).
+  hiddenAt         DateTime?
+  joinedAt         DateTime         @default(now())
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+enum MessageKind {
+  TEXT
+  SYSTEM
+}
+
+model Message {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  conversationId String       @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  seq            Int
+  senderId       String?
+  sender         User?        @relation(fields: [senderId], references: [id])
+  /// Client-generated id that makes sending idempotent across retries and reconnects.
+  clientMsgId    String
+  kind           MessageKind  @default(TEXT)
+  body           String
+  meta           Json?
+  editedAt       DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@unique([conversationId, seq])
+  @@unique([conversationId, senderId, clientMsgId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
 }

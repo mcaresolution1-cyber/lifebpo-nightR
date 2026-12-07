@@ -29,4 +29,7 @@ export interface ShellPermissions {
   inviteGuest: boolean;
   manageMembers: boolean;
   createWorkspace: boolean;
+  createPublicChannel: boolean;
+  createPrivateChannel: boolean;
+  postAnnouncements: boolean;
 }

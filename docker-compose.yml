@@ -1,11 +1,14 @@
-# TeamHub self-hosted stack (Phase 1: web app, PostgreSQL, Mailpit for local email).
-# Later phases add Redis, the realtime service, the worker, MinIO, ClamAV and LiveKit.
+# TeamHub self-hosted stack: Caddy (entry point), web app, realtime socket service,
+# PostgreSQL, Redis and Mailpit for local email.
+# Later phases add the worker, MinIO, ClamAV and LiveKit.
 #
 #   cp .env.example .env      # then set secrets and ALLOWED_EMAIL_DOMAINS
 #   docker compose up -d --build
 #   docker compose run --rm tools bootstrap-owner --name "Company" --slug company --email owner@company.com
 
 name: teamhub
+
+x-database-url: &database-url postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
 
 services:
   postgres:
@@ -23,10 +26,21 @@ services:
       timeout: 5s
       retries: 20
 
+  # Presence, typing, socket fan-out between instances. Nothing here needs to survive a restart.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   migrate:
     build: { context: ., dockerfile: infra/Dockerfile, target: migrate }
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
+      DATABASE_URL: *database-url
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -36,18 +50,50 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
-    ports:
-      - "${WEB_PORT:-3000}:3000"
+      DATABASE_URL: *database-url
+      REDIS_URL: redis://redis:6379
+      # Empty: the browser connects to /socket.io on the app's own origin, through the proxy.
+      REALTIME_PUBLIC_URL: ""
     depends_on:
       migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  # Socket.IO service. Several replicas can run side by side: they share state through Redis.
+  realtime:
+    build: { context: ., dockerfile: infra/Dockerfile, target: realtime }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: *database-url
+      REDIS_URL: redis://redis:6379
+      REALTIME_PORT: "3001"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  # Single entry point: /socket.io goes to the realtime service, everything else to the web app.
+  # Set SITE_ADDRESS to your domain (e.g. chat.yourcompany.com) for automatic HTTPS.
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${WEB_PORT:-3000}:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - web
+      - realtime
 
   tools:
     build: { context: ., dockerfile: infra/Dockerfile, target: tools }
     profiles: ["tools"]
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
+      DATABASE_URL: *database-url
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -60,3 +106,4 @@ services:
 
 volumes:
   pgdata:
+  caddy_data:

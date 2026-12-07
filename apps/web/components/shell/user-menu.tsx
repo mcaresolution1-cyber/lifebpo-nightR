@@ -4,6 +4,7 @@ import { LogOutIcon, MonitorIcon, MoonIcon, SettingsIcon, ShieldIcon, SunIcon } 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { PresenceDot } from "@/components/chat/presence-dot";
 import { UserAvatar } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -16,6 +17,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { authClient } from "@/lib/auth-client";
+import { useChat } from "@/lib/chat/realtime-provider";
+import { usePresence } from "@/lib/chat/stores";
 import type { ShellUser } from "./types";
 
 export function UserMenu({
@@ -31,10 +34,20 @@ export function UserMenu({
 }) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  const { socket } = useChat();
+  const mine = usePresence((s) => s.mine);
+  const setStatus = (value: string) => {
+    const next = value as "auto" | "away" | "busy";
+    usePresence.getState().setMine(next);
+    socket?.emit("presence:set", { state: next === "auto" ? "online" : next });
+  };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex w-full items-center gap-2 rounded-md p-1.5 text-left hover:bg-accent focus-visible:outline-2">
-        <UserAvatar name={user.name} image={user.image} />
+        <span className="relative">
+          <UserAvatar name={user.name} image={user.image} />
+          <PresenceDot userId={user.id} overlay />
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{user.name}</span>
           <span className="block truncate text-xs text-muted-foreground">{roleLabel}</span>
@@ -42,6 +55,13 @@ export function UserMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-60">
         <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Status</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={mine} onValueChange={setStatus}>
+          <DropdownMenuRadioItem value="auto">Automatic (online / away when idle)</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="away">Away</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="busy">Busy</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href={`/w/${slug}/settings`}>

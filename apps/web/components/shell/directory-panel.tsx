@@ -1,9 +1,17 @@
 "use client";
 
 import { ROLE_LABEL } from "@teamhub/core/permissions";
-import { SearchIcon } from "lucide-react";
+import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
+import { useQueryClient } from "@tanstack/react-query";
+import { MessageSquareIcon, SearchIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { PRESENCE_LABEL, PresenceDot, usePresenceOf } from "@/components/chat/presence-dot";
 import { UserAvatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/chat/api-client";
+import { keys } from "@/lib/chat/keys";
+import { useChat } from "@/lib/chat/realtime-provider";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import type { ShellMember } from "./types";
@@ -44,20 +52,57 @@ export function MemberList({ members, autoFocus = false }: { members: ShellMembe
       </p>
       <ul className="-mx-2 min-h-0 flex-1 overflow-y-auto">
         {filtered.map((m) => (
-          <li key={m.userId} className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
-            <UserAvatar name={m.name} image={m.image} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{m.name}</p>
-              <p className="truncate text-xs text-muted-foreground">{m.email}</p>
-            </div>
-            <div className="flex flex-col items-end gap-1">
-              <Badge variant={m.role === "OWNER" || m.role === "ADMIN" ? "default" : "secondary"}>{ROLE_LABEL[m.role]}</Badge>
-              {m.jobTags[0] ? <span className="text-[11px] text-muted-foreground">{m.jobTags.join(", ")}</span> : null}
-            </div>
-          </li>
+          <MemberRow key={m.userId} m={m} />
         ))}
         {filtered.length === 0 ? <li className="px-2 py-6 text-center text-sm text-muted-foreground">No one matches.</li> : null}
       </ul>
     </div>
+  );
+}
+
+function MemberRow({ m }: { m: ShellMember }) {
+  const { slug, myId } = useChat();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const presence = usePresenceOf(m.userId);
+  const [busy, setBusy] = useState(false);
+
+  async function message() {
+    setBusy(true);
+    try {
+      const conv = await api<ConversationSummaryDTO>(`/api/w/${slug}/conversations`, {
+        method: "POST",
+        body: { type: "direct", userIds: m.userId === myId ? [] : [m.userId] },
+      });
+      await qc.invalidateQueries({ queryKey: keys.conversations(slug) });
+      router.push(`/w/${slug}/c/${conv.id}`);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "Could not open the chat.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="group flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
+      <span className="relative">
+        <UserAvatar name={m.name} image={m.image} />
+        <PresenceDot userId={m.userId} overlay />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{m.name}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          <span className="sr-only">{PRESENCE_LABEL[presence]} · </span>
+          {m.email}
+        </p>
+      </div>
+      <div className="flex flex-col items-end gap-1">
+        <Badge variant={m.role === "OWNER" || m.role === "ADMIN" ? "default" : "secondary"}>{ROLE_LABEL[m.role]}</Badge>
+        {m.jobTags[0] ? <span className="text-[11px] text-muted-foreground">{m.jobTags.join(", ")}</span> : null}
+      </div>
+      <Button variant="ghost" size="icon-sm" aria-label={`Message ${m.name}`} onClick={message} disabled={busy}>
+        <MessageSquareIcon />
+      </Button>
+    </li>
   );
 }

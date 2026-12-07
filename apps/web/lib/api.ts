@@ -1,0 +1,57 @@
+import "server-only";
+import { type Actor, DomainError, loadActor } from "@teamhub/core";
+import { headers } from "next/headers";
+import { NextResponse } from "next/server";
+import { auth } from "./auth";
+import { env } from "./env";
+
+type Ctx<P> = { params: Promise<P> };
+
+function json(status: number, body: unknown) {
+  return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
+}
+
+const STATUS: Record<DomainError["code"], number> = { FORBIDDEN: 403, NOT_FOUND: 404, INVALID: 400, CONFLICT: 409 };
+
+/**
+ * Wraps a workspace API route: authenticates the session, loads the caller's membership,
+ * blocks cross-site writes, and maps domain errors to HTTP statuses.
+ */
+export function workspaceRoute<P extends { slug: string }>(
+  handler: (args: { actor: Actor; params: P; request: Request; body: unknown }) => Promise<unknown>,
+) {
+  return async (request: Request, ctx: Ctx<P>) => {
+    const params = await ctx.params;
+    const h = await headers();
+    if (request.method !== "GET") {
+      // CSRF defence: writes must be same-origin JSON requests.
+      const origin = h.get("origin");
+      if (origin && origin !== new URL(env.appUrl).origin) return json(403, { error: "Cross-site request blocked." });
+      if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
+    }
+    const session = await auth.api.getSession({ headers: h });
+    if (!session) return json(401, { error: "Sign in again." });
+    let body: unknown = undefined;
+    if (request.method !== "GET") {
+      try {
+        body = await request.json();
+      } catch {
+        return json(400, { error: "Invalid JSON." });
+      }
+    }
+    try {
+      const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+      const actor = await loadActor(session.user.id, params.slug, ip);
+      const data = await handler({ actor, params, request, body });
+      return json(200, data ?? { ok: true });
+    } catch (e) {
+      if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
+      console.error(e);
+      return json(500, { error: "Something went wrong." });
+    }
+  };
+}
+
+export function asObject(body: unknown): Record<string, unknown> {
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}

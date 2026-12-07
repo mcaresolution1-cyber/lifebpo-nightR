@@ -1,0 +1,170 @@
+"use client";
+
+import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
+import { useQueryClient } from "@tanstack/react-query";
+import { HashIcon, InfoIcon, LockIcon, MegaphoneIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ShellMember } from "@/components/shell/types";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/chat/api-client";
+import { setMyReadSeq } from "@/lib/chat/cache";
+import { useConversations, useConversationSummary, useMessages } from "@/lib/chat/hooks";
+import { useChat } from "@/lib/chat/realtime-provider";
+import { AddMembersDialog, ChannelInfo } from "./channel-info";
+import { Composer } from "./composer";
+import { ConversationAvatar } from "./conversation-avatar";
+import { MessageList } from "./message-list";
+import { PRESENCE_LABEL, usePresenceOf } from "./presence-dot";
+import { TypingIndicator } from "./typing-indicator";
+
+function DmStatus({ userId }: { userId: string }) {
+  const state = usePresenceOf(userId);
+  return <span className="text-xs text-muted-foreground">{PRESENCE_LABEL[state]}</span>;
+}
+
+export function ConversationView({
+  initial,
+  members,
+  myName,
+  canAnnounce,
+  canModerate,
+  isWorkspaceManager,
+}: {
+  initial: ConversationSummaryDTO;
+  members: ShellMember[];
+  myName: string;
+  canAnnounce: boolean;
+  canModerate: boolean;
+  isWorkspaceManager: boolean;
+}) {
+  const { slug, socket } = useChat();
+  const qc = useQueryClient();
+  const { data: summary = initial } = useConversationSummary(initial.id, initial);
+  const { data: list } = useConversations();
+  const listed = list?.find((c) => c.id === initial.id);
+  const c = {
+    ...summary,
+    ...(listed ? { lastSeq: listed.lastSeq, lastReadSeq: listed.lastReadSeq, unread: listed.unread } : {}),
+  };
+  const { data: messages } = useMessages(initial.id);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  // Read position when the conversation was opened, so the "Unread messages" divider stays put while reading.
+  const [unreadAfter] = useState(initial.lastReadSeq);
+
+  // ── mark as read while the conversation is visible and scrolled to the bottom ──
+  const lastLoadedSeq = messages?.messages.at(-1)?.seq ?? 0;
+  const readTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const markRead = useCallback(() => {
+    if (document.visibilityState !== "visible" || !document.hasFocus() || !atBottom) return;
+    if (lastLoadedSeq <= c.lastReadSeq) return;
+    clearTimeout(readTimer.current);
+    readTimer.current = setTimeout(() => {
+      setMyReadSeq(qc, slug, initial.id, lastLoadedSeq);
+      if (socket?.connected) socket.emit("message:read", { conversationId: initial.id, seq: lastLoadedSeq });
+      else
+        void api(`/api/w/${slug}/conversations/${initial.id}/actions`, {
+          method: "POST",
+          body: { action: "read", seq: lastLoadedSeq },
+        }).catch(() => {});
+    }, 400);
+  }, [atBottom, lastLoadedSeq, c.lastReadSeq, qc, slug, initial.id, socket]);
+
+  useEffect(() => {
+    markRead();
+    window.addEventListener("focus", markRead);
+    document.addEventListener("visibilitychange", markRead);
+    return () => {
+      window.removeEventListener("focus", markRead);
+      document.removeEventListener("visibilitychange", markRead);
+    };
+  }, [markRead]);
+  useEffect(() => () => clearTimeout(readTimer.current), []);
+
+  const isChannel = c.kind === "CHANNEL";
+  const HeaderIcon = c.isAnnouncement ? MegaphoneIcon : c.visibility === "PRIVATE" ? LockIcon : HashIcon;
+  const canPost = !c.archived && (!c.isAnnouncement || c.myRole === "ADMIN" || canAnnounce);
+  const canAdd = isChannel && !c.archived && (c.visibility === "PUBLIC" || c.myRole === "ADMIN" || isWorkspaceManager);
+  const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
+
+  return (
+    <div className="flex h-full min-h-0">
+      <section className="flex min-w-0 flex-1 flex-col" aria-label={c.name}>
+        <header className="flex items-center gap-3 border-b px-4 py-2.5">
+          {isChannel ? (
+            <HeaderIcon
+              className="size-5 shrink-0 text-muted-foreground"
+              aria-label={c.visibility === "PRIVATE" ? "Private channel" : "Public channel"}
+            />
+          ) : (
+            <ConversationAvatar c={c} myName={myName} />
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate font-semibold">{c.name}</h2>
+            <p className="flex items-center gap-2 truncate text-xs text-muted-foreground">
+              {dmPeer ? <DmStatus userId={dmPeer.id} /> : null}
+              {c.kind === "CHANNEL" || c.kind === "GROUP" ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 hover:underline"
+                  onClick={() => setInfoOpen(true)}
+                >
+                  <UsersIcon className="size-3" aria-hidden /> {c.memberCount} {c.memberCount === 1 ? "member" : "members"}
+                </button>
+              ) : null}
+              {c.purpose ? <span className="truncate">· {c.purpose}</span> : null}
+              {c.archived ? <span className="font-medium text-warning">· Archived</span> : null}
+            </p>
+          </div>
+          {canAdd ? (
+            <Button variant="ghost" size="icon-sm" aria-label="Add people" onClick={() => setAdding(true)}>
+              <UserPlusIcon />
+            </Button>
+          ) : null}
+          <Button
+            variant={infoOpen ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label="Conversation details"
+            aria-pressed={infoOpen}
+            onClick={() => setInfoOpen((o) => !o)}
+          >
+            <InfoIcon />
+          </Button>
+        </header>
+        <MessageList
+          key={c.id}
+          conversation={c}
+          unreadAfterSeq={unreadAfter}
+          members={members}
+          canModerate={canModerate}
+          onAtBottomChange={setAtBottom}
+        />
+        <TypingIndicator conversationId={c.id} />
+        <Composer
+          conversationId={c.id}
+          placeholder={c.kind === "SELF" ? "Jot something down" : `Message ${isChannel ? `#${c.name}` : c.name}`}
+          disabledReason={
+            c.archived
+              ? "This channel is archived. Messages are read-only."
+              : !canPost
+                ? "Only admins can post in this announcement channel."
+                : undefined
+          }
+        />
+      </section>
+      {infoOpen ? (
+        <div className="fixed inset-0 z-30 flex justify-end bg-black/30 lg:static lg:bg-transparent">
+          <ChannelInfo
+            conversation={c}
+            members={members}
+            isWorkspaceManager={isWorkspaceManager}
+            onClose={() => setInfoOpen(false)}
+            onAddPeople={() => setAdding(true)}
+          />
+        </div>
+      ) : null}
+      <AddMembersDialog conversation={c} members={members} open={adding} onOpenChange={setAdding} />
+    </div>
+  );
+}

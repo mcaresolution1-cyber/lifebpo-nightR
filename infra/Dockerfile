@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
-# TeamHub web app image. Build from the repository root:
-#   docker build -f infra/Dockerfile -t teamhub-web .
+# TeamHub images. Build from the repository root:
+#   docker build -f infra/Dockerfile --target web -t teamhub-web .
+#   docker build -f infra/Dockerfile --target realtime -t teamhub-realtime .
 
 FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
@@ -10,8 +11,10 @@ WORKDIR /repo
 FROM base AS deps
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
 COPY apps/web/package.json apps/web/
+COPY apps/realtime/package.json apps/realtime/
 COPY packages/core/package.json packages/core/
 COPY packages/db/package.json packages/db/
+COPY packages/realtime-bus/package.json packages/realtime-bus/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
 FROM deps AS build
@@ -27,6 +30,16 @@ CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
 FROM build AS tools
 WORKDIR /repo/apps/web
 ENTRYPOINT ["pnpm"]
+
+# Socket.IO service, run from TypeScript sources with tsx.
+FROM build AS realtime
+ENV NODE_ENV=production
+WORKDIR /repo/apps/realtime
+RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
+USER teamhub
+EXPOSE 3001
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD node -e "fetch('http://127.0.0.1:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["./node_modules/.bin/tsx", "src/main.ts"]
 
 FROM node:22-bookworm-slim AS web
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
