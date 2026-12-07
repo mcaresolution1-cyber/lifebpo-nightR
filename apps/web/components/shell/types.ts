@@ -1,0 +1,32 @@
+import type { Role } from "@teamhub/db";
+
+export interface ShellWorkspace {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  role: Role;
+}
+
+export interface ShellMember {
+  userId: string;
+  name: string;
+  email: string;
+  image: string | null;
+  role: Role;
+  jobTags: string[];
+}
+
+export interface ShellUser {
+  id: string;
+  name: string;
+  email: string;
+  image: string | null;
+}
+
+export interface ShellPermissions {
+  invite: boolean;
+  inviteGuest: boolean;
+  manageMembers: boolean;
+  createWorkspace: boolean;
+}

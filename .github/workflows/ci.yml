@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: teamhub
+          POSTGRES_PASSWORD: teamhub
+          POSTGRES_DB: teamhub
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U teamhub" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub
+      TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_test
+      E2E_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Create test databases
+        run: |
+          PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_test"
+          PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_e2e"
+      - run: pnpm db:generate
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Build
+        run: pnpm build
+        env:
+          BETTER_AUTH_SECRET: ci-build-secret-0123456789abcdefghij
+          ALLOWED_EMAIL_DOMAINS: acme.test
+      - run: pnpm --filter @teamhub/web exec playwright install --with-deps chromium
+      - run: pnpm e2e

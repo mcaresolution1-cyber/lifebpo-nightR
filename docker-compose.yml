@@ -1,0 +1,62 @@
+# TeamHub self-hosted stack (Phase 1: web app, PostgreSQL, Mailpit for local email).
+# Later phases add Redis, the realtime service, the worker, MinIO, ClamAV and LiveKit.
+#
+#   cp .env.example .env      # then set secrets and ALLOWED_EMAIL_DOMAINS
+#   docker compose up -d --build
+#   docker compose run --rm tools bootstrap-owner --name "Company" --slug company --email owner@company.com
+
+name: teamhub
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-teamhub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-teamhub}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build: { context: ., dockerfile: infra/Dockerfile, target: migrate }
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  web:
+    build: { context: ., dockerfile: infra/Dockerfile, target: web }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  tools:
+    build: { context: ., dockerfile: infra/Dockerfile, target: tools }
+    profiles: ["tools"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Local email inbox at http://localhost:8025. In production, point SMTP_URL at your mail relay instead.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
+
+volumes:
+  pgdata:

@@ -1,0 +1,28 @@
+{
+  "name": "teamhub",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "e2e": "pnpm --filter @teamhub/web e2e",
+    "db:generate": "pnpm --filter @teamhub/db generate",
+    "db:migrate": "pnpm --filter @teamhub/db migrate:dev",
+    "db:deploy": "pnpm --filter @teamhub/db migrate:deploy",
+    "db:seed": "pnpm --filter @teamhub/web seed",
+    "bootstrap:owner": "pnpm --filter @teamhub/web bootstrap-owner",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "^5.9.3"
+  }
+}

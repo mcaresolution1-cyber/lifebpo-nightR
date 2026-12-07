@@ -1,0 +1,224 @@
+// TeamHub database schema. Phase 1: identity, workspaces, roles, teams, invites, audit.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Auth (Better Auth core tables) ─────────────────────────
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  locale        String    @default("en")
+  timezone      String    @default("Asia/Karachi")
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions    Session[]
+  accounts    Account[]
+  memberships WorkspaceMember[]
+  teamMemberships TeamMember[]
+  invitesSent Invite[]  @relation("InviteInviter")
+  auditEvents AuditLog[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+// ───────────────────────── Organization ─────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  HOD
+  MANAGER
+  TEAM_LEAD
+  AGENT
+  GUEST
+}
+
+enum WorkLocation {
+  OFFICE
+  WFH
+}
+
+enum MemberStatus {
+  ACTIVE
+  DEACTIVATED
+}
+
+model Workspace {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  slug      String   @unique
+  name      String
+  logoUrl   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members     WorkspaceMember[]
+  teams       Team[]
+  invites     Invite[]
+  grants      PermissionGrant[]
+  auditEvents AuditLog[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  workspaceId   String       @db.Uuid
+  workspace     Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role          Role         @default(AGENT)
+  jobTags       String[]     @default([])
+  extension     String?
+  location      WorkLocation @default(OFFICE)
+  joinedOn      DateTime     @default(now()) @db.Date
+  status        MemberStatus @default(ACTIVE)
+  deactivatedAt DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+enum TeamKind {
+  DEPARTMENT
+  LOCATION
+  CAMPAIGN
+}
+
+model Team {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  workspaceId String       @db.Uuid
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  kind        TeamKind
+  name        String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  members     TeamMember[]
+
+  @@unique([workspaceId, kind, name])
+  @@map("teams")
+}
+
+model TeamMember {
+  teamId String  @db.Uuid
+  team   Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId String
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isLead Boolean @default(false)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model Invite {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  email       String
+  role        Role      @default(AGENT)
+  tokenHash   String    @unique
+  // Null for system invites created by the bootstrap script.
+  invitedById String?
+  invitedBy   User?     @relation("InviteInviter", fields: [invitedById], references: [id])
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, email])
+  @@map("invites")
+}
+
+model PermissionGrant {
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  role        Role
+  permission  String
+  allowed     Boolean
+
+  @@id([workspaceId, role, permission])
+  @@map("permission_grants")
+}
+
+// Append-only. A trigger (see migration) rejects UPDATE and DELETE; rows are hash-chained per workspace.
+model AuditLog {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  workspaceId String?    @db.Uuid
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  actorId     String?
+  actor       User?      @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action      String
+  targetType  String?
+  targetId    String?
+  ip          String?
+  meta        Json       @default("{}")
+  prevHash    String?
+  hash        String
+  createdAt   DateTime   @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@map("audit_logs")
+}

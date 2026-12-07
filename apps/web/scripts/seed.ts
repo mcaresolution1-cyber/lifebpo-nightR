@@ -1,0 +1,100 @@
+/**
+ * Development seed with fake data only. Refuses to run when NODE_ENV=production.
+ * Creates workspace "demo" with teams and people on the first ALLOWED_EMAIL_DOMAINS domain.
+ * Every seeded account uses the password printed at the end.
+ */
+import "./load-env";
+import { randomUUID } from "node:crypto";
+import { faker } from "@faker-js/faker";
+import { getAllowedDomains, ROLES } from "@teamhub/core";
+import { prisma, type Role } from "@teamhub/db";
+import { hashPassword } from "better-auth/crypto";
+
+const PASSWORD = "Demo-Password-123";
+const SLUG = "demo";
+
+async function createUser(name: string, email: string, passwordHash: string) {
+  const id = randomUUID();
+  await prisma.user.create({ data: { id, name, email, emailVerified: true } });
+  await prisma.account.create({
+    data: { id: randomUUID(), accountId: id, providerId: "credential", userId: id, password: passwordHash },
+  });
+  return id;
+}
+
+async function main() {
+  if (process.env.NODE_ENV === "production") throw new Error("Refusing to seed a production database.");
+  faker.seed(42);
+  const domain = getAllowedDomains()[0] as string;
+  if (await prisma.workspace.findUnique({ where: { slug: SLUG } })) {
+    console.log(`Workspace "${SLUG}" already exists; nothing to do.`);
+    return;
+  }
+  const passwordHash = await hashPassword(PASSWORD);
+
+  const ws = await prisma.workspace.create({ data: { name: "Demo Contact Center", slug: SLUG } });
+  const teams = await Promise.all(
+    [
+      ["DEPARTMENT", "Sales"],
+      ["DEPARTMENT", "Quality"],
+      ["DEPARTMENT", "IT"],
+      ["LOCATION", "Head Office"],
+      ["LOCATION", "Work from home"],
+      ["CAMPAIGN", "Medicare Night"],
+      ["CAMPAIGN", "Solar Day"],
+    ].map(([kind, name]) =>
+      prisma.team.create({ data: { workspaceId: ws.id, kind: kind as "DEPARTMENT", name: name as string } }),
+    ),
+  );
+
+  const plan: { role: Role; count: number; tags: string[] }[] = [
+    { role: "OWNER", count: 1, tags: [] },
+    { role: "ADMIN", count: 2, tags: [] },
+    { role: "HOD", count: 2, tags: [] },
+    { role: "MANAGER", count: 3, tags: [] },
+    { role: "TEAM_LEAD", count: 4, tags: [] },
+    { role: "AGENT", count: 24, tags: ["Closer", "Verifier", "Validator", "Fronter"] },
+    { role: "GUEST", count: 1, tags: [] },
+  ];
+
+  const accounts: { email: string; role: Role }[] = [];
+  for (const { role, count, tags } of plan) {
+    for (let i = 0; i < count; i++) {
+      const first = faker.person.firstName();
+      const last = faker.person.lastName();
+      const email = `${role.toLowerCase().replace("_", "")}${i + 1}@${domain}`;
+      const userId = await createUser(`${first} ${last}`, email, passwordHash);
+      await prisma.workspaceMember.create({
+        data: {
+          workspaceId: ws.id,
+          userId,
+          role,
+          jobTags: tags.length ? [faker.helpers.arrayElement(tags)] : [],
+          extension: String(faker.number.int({ min: 1000, max: 1999 })),
+          location: faker.datatype.boolean() ? "OFFICE" : "WFH",
+          joinedOn: faker.date.past({ years: 3 }),
+        },
+      });
+      const memberTeams = faker.helpers.arrayElements(teams, { min: 1, max: 3 });
+      await prisma.teamMember.createMany({
+        data: memberTeams.map((t) => ({ teamId: t.id, userId, isLead: role === "TEAM_LEAD" || role === "MANAGER" })),
+        skipDuplicates: true,
+      });
+      accounts.push({ email, role });
+    }
+  }
+
+  console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
+  for (const role of ROLES) {
+    const first = accounts.find((a) => a.role === role);
+    if (first) console.log(`  ${role.padEnd(10)} ${first.email}`);
+  }
+  console.log(`\nPassword for every seeded account: ${PASSWORD}\n`);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());
