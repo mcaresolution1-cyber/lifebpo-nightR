@@ -203,7 +203,7 @@ function ChatProviderInner({
   function notify(n: NotificationDTO) {
     const p = prefsRef.current;
     // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
-    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "lead";
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "lead" && n.kind !== "workflow";
     const lookingAtIt =
       aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
     if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;

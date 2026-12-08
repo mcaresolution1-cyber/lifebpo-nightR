@@ -50,6 +50,8 @@ model User {
   leadsAssigned           Lead[]               @relation("LeadAssignee")
   leadsCreated            Lead[]               @relation("LeadCreator")
   leadEvents              LeadEvent[]
+  requests                WorkflowRequest[]
+  workflowActions         WorkflowAction[]
 
   @@map("users")
 }
@@ -149,6 +151,8 @@ model Workspace {
   leads         Lead[]
   targets       Target[]
   dncEntries    DncEntry[]
+  workflows     WorkflowTemplate[]
+  requests      WorkflowRequest[]
 
   @@map("workspaces")
 }
@@ -1000,4 +1004,84 @@ model Target {
 
   @@unique([teamId, metric, period])
   @@map("targets")
+}
+
+// ── Workflows: form requests with approval steps ────────────────────────────────────────────────────
+
+/// A request form (leave, IT support, expense…). `fields` and `steps` are validated JSON (see core/workflows.ts).
+model WorkflowTemplate {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  workspaceId String            @db.Uuid
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  description String            @default("")
+  fields      Json
+  steps       Json
+  active      Boolean           @default(true)
+  createdById String
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  requests    WorkflowRequest[]
+
+  @@unique([workspaceId, name])
+  @@map("workflow_templates")
+}
+
+enum WorkflowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A submitted request. The template's fields and steps are copied in, so editing a template never changes it.
+model WorkflowRequest {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  workspaceId  String            @db.Uuid
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  number       Int
+  templateId   String?           @db.Uuid
+  template     WorkflowTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  templateName String
+  fields       Json
+  steps        Json
+  answers      Json
+  requesterId  String
+  requester    User              @relation(fields: [requesterId], references: [id])
+  status       WorkflowStatus    @default(PENDING)
+  /// Index into `steps` of the step waiting for a decision.
+  currentStep  Int               @default(0)
+  completedAt  DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  actions      WorkflowAction[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status])
+  @@index([requesterId, createdAt])
+  @@map("workflow_requests")
+}
+
+enum WorkflowActionKind {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  COMMENTED
+  CANCELLED
+}
+
+model WorkflowAction {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  requestId String             @db.Uuid
+  request   WorkflowRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  step      Int?
+  actorId   String
+  actor     User               @relation(fields: [actorId], references: [id])
+  kind      WorkflowActionKind
+  comment   String             @default("")
+  createdAt DateTime           @default(now())
+
+  @@index([requestId, createdAt])
+  @@index([actorId])
+  @@map("workflow_actions")
 }

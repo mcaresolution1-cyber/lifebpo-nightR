@@ -38,6 +38,8 @@ export interface ShellPermissions {
   attendance: boolean;
   leads: boolean;
   leaderboard: boolean;
+  /** Request forms with approval steps. */
+  workflows: boolean;
   /** First admin console page I may open, or null. */
   adminHref: string | null;
 }

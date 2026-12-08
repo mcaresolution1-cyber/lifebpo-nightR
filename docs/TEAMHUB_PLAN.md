@@ -124,7 +124,7 @@ teamhub/
 - `Reminder` id, userId, conversationId?, messageId?, text, rrule?, nextRunAt, jobId
 
 **Workflows & integrations**
-- `WorkflowTemplate` (form schema json, approval steps json), `WorkflowRequest`, `WorkflowStep` (approverId|role, decision, comment, decidedAt)
+- `WorkflowTemplate` (form fields json, approval steps json), `WorkflowRequest` (snapshot of fields and steps, answers, status, current step), `WorkflowAction` (submitted / approved / rejected / commented / cancelled, with step and comment)
 - `Bot`, `IncomingWebhook` (tokenHash, conversationId), `OutgoingWebhook` (url, secret, events), `SlashCommand`
 
 **Notifications & presence**

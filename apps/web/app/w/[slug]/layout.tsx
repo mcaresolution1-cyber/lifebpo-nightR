@@ -71,6 +71,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           attendance: can(actor, "attendance.manage"),
           leads: can(actor, "lead.manage") && piiConfigured(),
           leaderboard: actor.role !== "GUEST",
+          workflows: actor.role !== "GUEST",
           adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
         }}
         conversations={conversations}

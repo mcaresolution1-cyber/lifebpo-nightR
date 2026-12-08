@@ -24,6 +24,9 @@ import {
   addDays,
   ROLES,
   sendMessage,
+  addStarterWorkflows,
+  listWorkflowTemplates,
+  submitWorkflowRequest,
 } from "@teamhub/core";
 import { prisma, type Role } from "@teamhub/db";
 import { hashPassword } from "better-auth/crypto";
@@ -164,6 +167,30 @@ async function main() {
   const solarPeople = await teamOf(solarTeam.id);
   await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CONVERTED", period: "DAY", value: 5, perPerson: 1 });
   await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CREATED", period: "WEEK", value: 40 });
+  // Workflows: the starter request forms, with a couple of requests in flight.
+  await addStarterWorkflows(ownerActor);
+  const forms = new Map((await listWorkflowTemplates(ownerActor)).map((t) => [t.name, t.id]));
+  const agents = accounts.filter((a) => a.role === "AGENT");
+  if (agents[0]) {
+    const agent = await loadActorById(agents[0].userId, ws.id);
+    await submitWorkflowRequest(agent, forms.get("IT support")!, {
+      category: "Headset",
+      details: "The left ear cup crackles and customers say they hear an echo.",
+      station: "B-14",
+      urgent: true,
+    });
+  }
+  if (agents[1]) {
+    const agent = await loadActorById(agents[1].userId, ws.id);
+    const day = addDays(localDay("Asia/Karachi"), 7);
+    await submitWorkflowRequest(agent, forms.get("Leave request")!, {
+      leave_type: "Annual",
+      from: day,
+      to: addDays(day, 1),
+      reason: "Family wedding.",
+    }).catch(() => undefined); // Skipped when the agent has no team lead to approve the first step.
+  }
+
   if (piiConfigured()) {
     const leadsChannel = await createChannel(ownerActor, {
       name: "solar-leads",

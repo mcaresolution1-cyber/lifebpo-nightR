@@ -14,6 +14,7 @@ import {
   HomeIcon,
   KanbanSquareIcon,
   TrophyIcon,
+  ClipboardCheckIcon,
   MenuIcon,
   PlusIcon,
   SearchIcon,
@@ -161,6 +162,7 @@ export function AppShell({
     ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
     ...(permissions.leads ? [{ href: `${base}/leads`, label: t("Leads"), icon: KanbanSquareIcon }] : []),
     ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
+    ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
     ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
   ];
 
