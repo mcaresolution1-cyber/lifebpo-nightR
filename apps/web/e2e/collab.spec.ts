@@ -141,6 +141,8 @@ test("notes: two people edit the same note live, with version history", async ({
 });
 
 test("reminders: remind me about a message", async ({ browser }) => {
+  // The worker delivers due reminders every 20 seconds, so allow for a full cycle or two.
+  test.setTimeout(90_000);
   const page = await userPage(browser, "agent18@acme.test");
   await openDm(page, "agent19@");
   const text = `Check invoice ${Date.now().toString(36)}`;
