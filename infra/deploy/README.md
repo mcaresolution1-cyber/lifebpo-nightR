@@ -20,7 +20,7 @@ Time needed: about 30 minutes, most of it waiting for the first build.
    - Create. If it says _Out of capacity_, choose another availability domain, or try again later.
 3. Note the instance's **public IP address**.
 
-## 2. Open ports 80 and 443 in Oracle's firewall
+## 2. Open the web and call ports in Oracle's firewall
 
 **Networking → Virtual cloud networks →** your network **→ Security → Default security list → Add ingress rules**:
 
@@ -28,8 +28,11 @@ Time needed: about 30 minutes, most of it waiting for the first build.
 | ----------- | ----------- | ---------------- |
 | `0.0.0.0/0` | TCP         | `80`             |
 | `0.0.0.0/0` | TCP         | `443`            |
+| `0.0.0.0/0` | TCP         | `7881`           |
+| `0.0.0.0/0` | UDP         | `7882`           |
 
-Do not open any other port. The setup script opens the same two ports in the server's own firewall.
+80 and 443 are the app; 7881 and 7882 carry call audio, video and screen sharing. Do not open any other port.
+The setup script opens the same ports in the server's own firewall.
 
 ## 3. Get a free domain name (for HTTPS)
 

@@ -6,6 +6,7 @@ import { type Actor, assertCan } from "./context";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { canAssignRole, canManageMember, ROLES } from "./permissions";
+import { dropFromCall } from "./calls";
 
 /** People directory: every active member can see names, roles and job tags of colleagues. */
 export async function listMembers(actor: Actor, opts: { includeDeactivated?: boolean } = {}) {
@@ -87,6 +88,7 @@ export async function setMemberActive(actor: Actor, userId: string, active: bool
     if (active) realtime().joinConversation([userId], conversationId);
     else {
       realtime().leaveConversation([userId], conversationId);
+      dropFromCall(conversationId, userId);
       realtime().toUsers([userId], "conversation:removed", { conversationId });
     }
   }

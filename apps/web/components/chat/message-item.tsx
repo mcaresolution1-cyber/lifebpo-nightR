@@ -40,6 +40,7 @@ import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
 import { AttachmentList } from "./attachments";
+import { CallCard } from "./call";
 import { EmojiPicker, QUICK_REACTIONS } from "./emoji-picker";
 import { clockTime, shortTime } from "./format";
 import { ForwardDialog } from "./forward-dialog";
@@ -214,6 +215,8 @@ export const MessageItem = memo(function MessageItem({
       </div>
     );
   }
+
+  if (m.kind === "CALL") return <CallCard m={m} />;
 
   if (m.kind === "SYSTEM") {
     return (

@@ -41,6 +41,13 @@ const SOUNDS: Record<string, Tone[]> = {
     { freq: 196, at: 0, dur: 0.12, type: "sine", gain: 0.4 },
     { freq: 196, at: 0.16, dur: 0.12, type: "sine", gain: 0.3 },
   ],
+  /** Incoming call: two short double rings, repeated while it rings (not offered as a message sound). */
+  ring: [
+    { freq: 440, at: 0, dur: 0.4, type: "sine", gain: 0.18 },
+    { freq: 480, at: 0, dur: 0.4, type: "sine", gain: 0.18 },
+    { freq: 440, at: 0.55, dur: 0.4, type: "sine", gain: 0.18 },
+    { freq: 480, at: 0.55, dur: 0.4, type: "sine", gain: 0.18 },
+  ],
 };
 
 let ctx: AudioContext | null = null;

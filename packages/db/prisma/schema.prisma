@@ -295,6 +295,7 @@ model Conversation {
   todos       Todo[]
   notes       Note[]
   reminders   Reminder[]
+  calls       Call[]
 
   @@unique([workspaceId, dmKey])
   @@index([workspaceId, kind])
@@ -329,6 +330,7 @@ enum MessageKind {
   TEXT
   SYSTEM
   POLL
+  CALL
 }
 
 model Message {
@@ -715,4 +717,42 @@ model Reminder {
   @@index([nextRunAt])
   @@index([workspaceId, userId])
   @@map("reminders")
+}
+
+// ───────────────────────── Phase 6: calls ─────────────────────────
+
+enum CallKind {
+  AUDIO
+  VIDEO
+}
+
+/// A voice or video call in a conversation (media runs through LiveKit, room "call-<id>").
+/// At most one call per conversation is active (endedAt IS NULL): enforced by a partial unique index.
+model Call {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  conversationId String            @db.Uuid
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  kind           CallKind
+  startedById    String
+  /// The CALL message that shows the call in the timeline.
+  messageId      String?           @unique @db.Uuid
+  startedAt      DateTime          @default(now())
+  endedAt        DateTime?
+  participants   CallParticipant[]
+
+  @@index([conversationId, endedAt])
+  @@index([endedAt, startedAt])
+  @@map("calls")
+}
+
+model CallParticipant {
+  callId   String    @db.Uuid
+  call     Call      @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId   String
+  joinedAt DateTime  @default(now())
+  /// Null while in the call.
+  leftAt   DateTime?
+
+  @@id([callId, userId])
+  @@map("call_participants")
 }

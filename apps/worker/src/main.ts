@@ -2,6 +2,8 @@ import {
   deliverMessageNotifications,
   FILE_QUEUE,
   getStorage,
+  liveKitRoomLister,
+  reconcileCalls,
   NOTIFY_QUEUE,
   runDueReminders,
   runEmailDigests,
@@ -31,12 +33,14 @@ const closers: (() => Promise<unknown>)[] = [];
 
 // ── Notifications: in-app events, Web Push, email digests ──
 const push = createWebPushSender();
+const calls = liveKitRoomLister();
 const notifyWorker = new Worker<NotifyJobData>(
   NOTIFY_QUEUE,
   async (job) => {
     const deps = { push, isOnline: (ids: string[]) => onlineUserIds(presenceRedis, ids) };
     if (job.name === "digest") return runEmailDigests(sendMail);
     if (job.name === "reminders") return runDueReminders(deps);
+    if (job.name === "calls") return calls ? reconcileCalls(calls) : 0;
     return deliverMessageNotifications(job.data.messageId, deps);
   },
   { connection: bullConnection(redisUrl), concurrency: Number(process.env.NOTIFY_CONCURRENCY ?? 8) },
@@ -49,7 +53,11 @@ const scheduler = new Queue(NOTIFY_QUEUE, { connection: bullConnection(redisUrl)
 await scheduler.upsertJobScheduler("email-digest", { every: 15 * 60_000 }, { name: "digest", data: { messageId: "" } });
 // Reminders: due ones are checked every 20 seconds (several workers may run this safely).
 await scheduler.upsertJobScheduler("reminders", { every: 20_000 }, { name: "reminders", data: { messageId: "" } });
+// Calls: catch people who closed the tab without hanging up, and end empty or unanswered calls.
+if (calls) await scheduler.upsertJobScheduler("calls", { every: 15_000 }, { name: "calls", data: { messageId: "" } });
+else await scheduler.removeJobScheduler("calls");
 closers.push(() => scheduler.close());
+console.log(`[worker] calls ${calls ? "on" : "off (set LIVEKIT_*)"}`);
 console.log(`[worker] notifications and reminders on (web push ${push ? "on" : "off: set VAPID keys"})`);
 
 // ── Files: virus scanning and previews (only when file storage is configured) ──

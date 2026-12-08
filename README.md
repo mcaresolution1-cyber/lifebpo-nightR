@@ -8,19 +8,20 @@ The design (architecture, data model, socket events, permission matrix and deliv
 
 ## Status
 
-**Phases 1–5 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
+**Phases 1–6 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
 administration, audit log, realtime chat (channels, direct and group messages, presence, unread counts and read
 receipts), rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites), and
 notifications and preferences (custom status, Do Not Disturb, sounds, desktop and push alerts, per-chat mute, email
 digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, installable app), and team tools
-(polls, to-dos with list and board views, collaborative notes with version history, reminders).
+(polls, to-dos with list and board views, collaborative notes with version history, reminders), and voice and
+video calls with screen sharing.
 
 | Works now                                                                                         | Comes later                                           |
 | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Sign in with a company email + password (Google sign-in optional)                                 | GIF search (needs a GIF provider API key)             |
-| Invite-only sign-up from emailed links, 7-day expiry, revoke                                      | Incoming-call ringer (with calls, Phase 6)            |
+| Invite-only sign-up from emailed links, 7-day expiry, revoke                                      | Call recording                                        |
 | Password reset and change (signs out other devices)                                               | Live cursors in notes                                 |
-| Workspaces, workspace switcher with unread badges                                                 | Calls and screen share (Phase 6)                      |
+| Workspaces, workspace switcher with unread badges                                                 |                                                       |
 | Roles (Owner → Guest) with a default permission matrix                                            | Admin console, retention, hardening (Phase 7)         |
 | Members admin: change role, job titles, deactivate, sign out everywhere (live)                    | Workflows, integrations, operations modules (Phase 8) |
 | Public, private and announcement channels; browse and join; channel admins; archive               |                                                       |
@@ -50,6 +51,8 @@ digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, i
 | To-do report download (CSV, safe to open in spreadsheets)                                         |                                                       |
 | Notes: shared documents per chat, edited live by several people, saved versions and restore       |                                                       |
 | Reminders: one-time or repeating (daily, weekdays, weekly, monthly); about a message; in a chat   |                                                       |
+| Voice and video calls in any chat; screen sharing; ringing with accept / decline; missed calls    |                                                       |
+| Calls stay connected while you move between chats; call cards show duration; join from a banner   |                                                       |
 
 Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
 tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
@@ -65,6 +68,13 @@ synced over the realtime service; edits are stored as they arrive and merged in 
 version every 30 minutes of editing as well as versions you save. Reminders are delivered by the worker (checked
 every 20 seconds) as an alert plus a note in "message myself", or posted in the chat for everyone; repeating
 reminders keep their local time across daylight-saving changes.
+
+Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); TeamHub stores who joined
+and for how long, and gives each person a 10-minute token for that call's room only. Direct and group chats ring
+everyone else; channels show a "Join" banner instead. A direct call nobody answers ends after a minute as a missed
+call. The worker checks the media server every 15 seconds, so people who close the tab are counted as gone and empty
+calls end. Calls need `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env` (the setup script generates them) and,
+on a server, TCP 7881 and UDP 7882 open; without the keys the call buttons are hidden.
 
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7). GIF search is not
@@ -104,6 +114,8 @@ service, so browsers use one origin. Files are stored in the `files` volume (or 
 start, which takes a few minutes; until then new files show "Checking file…". Set `FILE_SCANNING=off` to skip scanning.
 For push notifications, generate VAPID keys once and put them in `.env` as `VAPID_PUBLIC_KEY` and
 `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`); keep them, since new keys sign every device out of push.
+For calls and screen sharing, set `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `COMPOSE_PROFILES=calls` (see
+`.env.example`); the call server is reached through Caddy at `/livekit`, with media on TCP 7881 and UDP 7882.
 Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
 `SMTP_URL` points at your real mail relay. Mailpit listens on the server itself only.
 

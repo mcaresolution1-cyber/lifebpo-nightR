@@ -5,6 +5,7 @@ import { conflict, forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { messageInclude, toMessageDTO } from "./message-dto";
 import type { ConversationSummaryDTO, MessageDTO } from "./realtime-types";
+import { dropFromCall } from "./calls";
 
 export { toMessageDTO } from "./message-dto";
 
@@ -235,6 +236,7 @@ export async function removeChannelMember(actor: Actor, conversationId: string, 
     });
   });
   realtime().leaveConversation([userId], conversationId);
+  dropFromCall(conversationId, userId);
   realtime().toUsers([userId], "conversation:removed", { conversationId });
   realtime().toConversation(conversationId, "message:new", message);
 }
@@ -261,6 +263,7 @@ export async function leaveConversation(actor: Actor, conversationId: string) {
     return appendSystemMessage(tx, conversationId, actor.userId, `${name} left.`, { type: "left" });
   });
   realtime().leaveConversation([actor.userId], conversationId);
+  dropFromCall(conversationId, actor.userId);
   realtime().toUsers([actor.userId], "conversation:removed", { conversationId });
   realtime().toConversation(conversationId, "message:new", message);
 }

@@ -18,6 +18,7 @@ import { showDesktopNotification } from "@/lib/notify/desktop";
 import { playSound } from "@/lib/notify/sounds";
 import { useCustomStatus } from "@/lib/notify/status";
 import { api, ApiError } from "./api-client";
+import { useCalls } from "./calls";
 import { applyMessageToList, applyReceipt, setCacheUser, setMyReadSeq, upsertMessages } from "./cache";
 import { keys, type MessagesCache } from "./keys";
 import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
@@ -36,6 +37,8 @@ interface ChatContext {
   perms: ChatPermissions;
   /** False when file storage is not configured: the attach button is hidden. */
   uploadsEnabled: boolean;
+  /** False when no call server is configured: the call buttons are hidden. */
+  callsEnabled: boolean;
 }
 
 export interface ChatPermissions {
@@ -80,6 +83,7 @@ export function ChatProvider(props: {
   realtimeUrl: string;
   perms: ChatPermissions;
   uploadsEnabled: boolean;
+  callsEnabled: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -99,6 +103,7 @@ function ChatProviderInner({
   realtimeUrl,
   perms,
   uploadsEnabled,
+  callsEnabled,
   children,
 }: {
   slug: string;
@@ -107,6 +112,7 @@ function ChatProviderInner({
   realtimeUrl: string;
   perms: ChatPermissions;
   uploadsEnabled: boolean;
+  callsEnabled: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -336,6 +342,27 @@ function ChatProviderInner({
     s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
     s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
 
+    // ── calls ──
+    s.on("call:updated", ({ conversationId, call }) => {
+      qc.setQueryData(keys.call(conversationId), call);
+      const calls = useCalls.getState();
+      // The call I am in ended: close it here too.
+      if (calls.joined?.call.conversationId === conversationId && (!call || call.id !== calls.joined.call.id)) calls.drop();
+      // Stop ringing once the call ends or I answered it in another tab.
+      const r = calls.ringing;
+      if (r?.call.conversationId === conversationId && (!call || call.id !== r.call.id || call.participantIds.includes(myId)))
+        calls.setRinging(null);
+    });
+    s.on("call:ring", ({ call, fromName }) => {
+      const calls = useCalls.getState();
+      if (calls.joined?.call.id === call.id) return;
+      calls.setRinging({ call, fromName });
+    });
+    s.on("call:declined", ({ callId, userId }) => {
+      if (useCalls.getState().joined?.call.id !== callId) return;
+      toast(tRef.current("{name} declined the call.", { name: namesRef.current[userId] ?? tRef.current("Someone") }));
+    });
+
     s.on("conversation:changed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       void qc.invalidateQueries({ queryKey: ["conversation", slug, conversationId] });
@@ -346,6 +373,7 @@ function ChatProviderInner({
     s.on("conversation:removed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       qc.removeQueries({ queryKey: keys.messages(conversationId) });
+      if (useCalls.getState().joined?.call.conversationId === conversationId) useCalls.getState().drop();
       if (viewing.current === conversationId) {
         toast.info("You no longer have access to that conversation.");
         router.push(`/w/${slug}`);
@@ -405,7 +433,9 @@ function ChatProviderInner({
   }, [socket]);
 
   return (
-    <Ctx.Provider value={{ socket, slug, myId, names, perms, uploadsEnabled, flushOutbox: () => flushRef.current() }}>
+    <Ctx.Provider
+      value={{ socket, slug, myId, names, perms, uploadsEnabled, callsEnabled, flushOutbox: () => flushRef.current() }}
+    >
       {children}
     </Ctx.Provider>
   );

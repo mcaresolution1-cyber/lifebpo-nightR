@@ -84,20 +84,21 @@ if [[ -n ${SUDO_USER:-} ]] && ! id -nG "$SUDO_USER" | grep -qw docker; then
   usermod -aG docker "$SUDO_USER" # takes effect at their next login
 fi
 
-# ── 3. Server firewall: allow web traffic ──────────────────────────────────────────
+# ── 3. Server firewall: allow web and call traffic ─────────────────────────────────
 # Oracle's Ubuntu images reject everything but SSH in iptables. The cloud firewall (security list)
-# must also allow TCP 80 and 443; that part is done in the cloud console.
+# must also allow TCP 80, 443 and 7881 and UDP 7882; that part is done in the cloud console.
+PORTS=(tcp/80 tcp/443 tcp/7881 udp/7882)
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  say "Opening ports 80 and 443 in ufw"
-  ufw allow 80/tcp >/dev/null
-  ufw allow 443/tcp >/dev/null
+  say "Opening ports 80, 443 (web) and 7881, 7882 (calls) in ufw"
+  for p in "${PORTS[@]}"; do ufw allow "${p#*/}/${p%%/*}" >/dev/null; done
 elif iptables -S INPUT 2>/dev/null | grep -q -- '-j REJECT'; then
-  say "Opening ports 80 and 443 in iptables"
-  for port in 80 443; do
-    if ! iptables -C INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT 2>/dev/null; then
+  say "Opening ports 80, 443 (web) and 7881, 7882 (calls) in iptables"
+  for p in "${PORTS[@]}"; do
+    proto=${p%%/*} port=${p#*/}
+    if ! iptables -C INPUT -p "$proto" --dport "$port" -m state --state NEW -j ACCEPT 2>/dev/null; then
       # Insert just above the catch-all REJECT rule.
       at=$(iptables -L INPUT --line-numbers -n | awk '/REJECT/ { print $1; exit }')
-      iptables -I INPUT "$at" -p tcp --dport "$port" -m state --state NEW -j ACCEPT
+      iptables -I INPUT "$at" -p "$proto" --dport "$port" -m state --state NEW -j ACCEPT
     fi
   done
   if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/dev/null 2>&1 || true; fi
@@ -146,6 +147,11 @@ else
   ')
   set_env VAPID_PUBLIC_KEY "${vapid%% *}"
   set_env VAPID_PRIVATE_KEY "${vapid##* }"
+
+  # Calls and screen sharing: the LiveKit server runs alongside, reached through the proxy at /livekit.
+  set_env LIVEKIT_API_KEY "API$(openssl rand -hex 6)"
+  set_env LIVEKIT_API_SECRET "$(openssl rand -hex 24)"
+  set_env COMPOSE_PROFILES calls
   if [[ -z ${DOMAIN:-} ]]; then
     warn "Without a domain (HTTPS), browsers block push notifications and installing the app."
   fi

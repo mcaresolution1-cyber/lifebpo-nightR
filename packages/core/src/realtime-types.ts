@@ -68,7 +68,7 @@ export interface MessageDTO {
   seq: number;
   senderId: string | null;
   clientMsgId: string;
-  kind: "TEXT" | "SYSTEM" | "POLL";
+  kind: "TEXT" | "SYSTEM" | "POLL" | "CALL";
   /** Plain text (always present). */
   body: string;
   /** Rich text document, or null when the message is plain text. */
@@ -139,7 +139,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -205,6 +205,26 @@ export interface ReminderDTO {
   createdAt: string;
 }
 
+export interface CallDTO {
+  id: string;
+  conversationId: string;
+  kind: "AUDIO" | "VIDEO";
+  startedById: string;
+  startedAt: string;
+  endedAt: string | null;
+  /** People in the call right now. */
+  participantIds: string[];
+}
+
+/** What a browser needs to join a call's media room. */
+export interface CallJoinDTO {
+  call: CallDTO;
+  /** LiveKit server address for browsers (wss://…). */
+  url: string;
+  /** Short-lived access token for this person and this call only. */
+  token: string;
+}
+
 export interface ReceiptDTO {
   conversationId: string;
   userId: string;
@@ -246,6 +266,12 @@ export interface ServerToClientEvents {
   "note:editors": (p: { noteId: string; userIds: string[] }) => void;
   /** My reminders changed (created, delivered, deleted) on any device. */
   "reminders:changed": (p: Record<string, never>) => void;
+  /** A call started, changed (people joined or left) or ended (call: null) in a conversation. */
+  "call:updated": (p: { conversationId: string; call: CallDTO | null }) => void;
+  /** Someone is calling me (direct and group chats). */
+  "call:ring": (p: { call: CallDTO; fromName: string; title: string }) => void;
+  /** Someone declined my call. */
+  "call:declined": (p: { callId: string; userId: string }) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;
 }

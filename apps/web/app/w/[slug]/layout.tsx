@@ -1,4 +1,5 @@
 import {
+  callsEnabled,
   can,
   canAssignRole,
   getStorage,
@@ -40,6 +41,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
       realtimeUrl={process.env.REALTIME_PUBLIC_URL ?? ""}
       perms={{ mentionChannel: can(actor, "mention.channel"), mentionAll: can(actor, "mention.all") }}
       uploadsEnabled={getStorage() !== null}
+      callsEnabled={callsEnabled()}
     >
       <AppShell
         workspaces={workspaces}

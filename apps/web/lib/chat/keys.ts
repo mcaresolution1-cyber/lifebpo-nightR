@@ -18,6 +18,7 @@ export const keys = {
   notes: (conversationId: string) => ["notes", conversationId] as const,
   noteVersions: (noteId: string) => ["note-versions", noteId] as const,
   reminders: (slug: string) => ["reminders", slug] as const,
+  call: (conversationId: string) => ["call", conversationId] as const,
 };
 
 /** A contiguous window of the main timeline. `hasNewer` is true after jumping to an older message. */

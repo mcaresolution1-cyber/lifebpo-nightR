@@ -65,13 +65,15 @@ services:
       REDIS_URL: redis://redis:6379
       # Empty: the browser connects to /socket.io on the app's own origin, through the proxy.
       REALTIME_PUBLIC_URL: ""
+      LIVEKIT_API_URL: http://livekit:7880
     volumes:
       - files:/data/files
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
-  # Scans uploads with ClamAV, makes image previews, sends push notifications and email digests.
+  # Scans uploads with ClamAV, makes image previews, sends push notifications, email digests and reminders,
+  # and keeps call records in step with the call server.
   # Files stay unavailable until scanned.
   worker:
     build: { context: ., dockerfile: infra/Dockerfile, target: worker }
@@ -81,6 +83,7 @@ services:
       <<: *files-env
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379
+      LIVEKIT_API_URL: http://livekit:7880
     volumes:
       - files:/data/files
     depends_on:
@@ -104,11 +107,30 @@ services:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379
       REALTIME_PORT: "3001"
+      LIVEKIT_API_URL: http://livekit:7880
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
-  # Single entry point: /socket.io goes to the realtime service, everything else to the web app.
+  # Voice and video calls (optional: on when COMPOSE_PROFILES includes "calls" and LIVEKIT_* keys are set in .env).
+  # Browsers reach its signalling through the proxy at /livekit; media goes straight to UDP 7882 / TCP 7881,
+  # so open those two ports on the server's firewall.
+  livekit:
+    image: livekit/livekit-server:v1.8
+    profiles: ["calls"]
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-}: ${LIVEKIT_API_SECRET:-}"
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    volumes:
+      - ./infra/livekit.yaml:/etc/livekit.yaml:ro
+    depends_on:
+      redis: { condition: service_healthy }
+
+  # Single entry point: /socket.io goes to the realtime service, /livekit to the call server, everything else to the web app.
   # Set SITE_ADDRESS to your domain (e.g. chat.yourcompany.com) for automatic HTTPS.
   proxy:
     image: caddy:2-alpine

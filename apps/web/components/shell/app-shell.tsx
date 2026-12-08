@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CallWindow, IncomingCall } from "@/components/chat/call";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
@@ -321,6 +322,8 @@ export function AppShell({
       ) : null}
       <BrowseChannelsDialog open={dialog === "browse"} onOpenChange={dialogSetter("browse")} />
       <ShortcutsDialog />
+      <IncomingCall />
+      <CallWindow />
 
       <nav aria-label={t("Tools")} className="flex w-12 shrink-0 flex-col items-center gap-1 border-s bg-sidebar py-3">
         {TOOLS.map((tool) => (

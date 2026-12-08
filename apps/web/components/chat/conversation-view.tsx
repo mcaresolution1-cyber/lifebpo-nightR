@@ -13,6 +13,7 @@ import { setMyReadSeq } from "@/lib/chat/cache";
 import { useConversations, useConversationSummary, useMessages } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { useJump } from "@/lib/chat/stores";
+import { ActiveCallBanner, CallButtons } from "./call";
 import { AddMembersDialog, ChannelInfo } from "./channel-info";
 import { Composer } from "./composer";
 import { ConversationAvatar } from "./conversation-avatar";
@@ -162,6 +163,7 @@ export function ConversationView({
               {c.archived ? <span className="font-medium text-warning">· {t("Archived")}</span> : null}
             </p>
           </div>
+          <CallButtons c={c} />
           {canAdd ? (
             <Button variant="ghost" size="icon-sm" aria-label={t("Add people")} onClick={() => setAdding(true)}>
               <UserPlusIcon />
@@ -196,6 +198,7 @@ export function ConversationView({
             <InfoIcon />
           </Button>
         </header>
+        <ActiveCallBanner c={c} />
         <MessageList
           key={c.id}
           conversation={c}
