@@ -14,11 +14,18 @@ SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO=sudo
 as_postgres() { $SUDO runuser -u postgres -- "$@"; }
 
+# Codespaces sets CODESPACE_NAME, but not always in the shell that runs the start command; it is also in this file.
+if [ -z "${CODESPACE_NAME:-}" ] && [ -f /workspaces/.codespaces/shared/.env ]; then
+  CODESPACE_NAME=$(sed -n 's/^CODESPACE_NAME=//p' /workspaces/.codespaces/shared/.env | tr -d '"')
+  GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=$(sed -n 's/^GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=//p' /workspaces/.codespaces/shared/.env | tr -d '"')
+fi
 if [ -n "${CODESPACE_NAME:-}" ]; then
   APP_URL="https://${CODESPACE_NAME}-3000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
 else
   APP_URL="${APP_URL:-http://localhost:3000}"
 fi
+# Also accept any codespace address and localhost (e.g. a codespace opened in desktop VS Code).
+export TRUSTED_ORIGINS="https://*.app.github.dev,https://*.preview.app.github.dev,http://localhost:3000,http://127.0.0.1:3000"
 
 step() { echo; echo "==> $*"; }
 
@@ -59,19 +66,25 @@ fi
 export APP_URL BETTER_AUTH_URL="$APP_URL" REALTIME_PUBLIC_URL="" REALTIME_PORT=3101 DEMO_WEB_PORT=3100 NODE_ENV=production
 mkdir -p "$LOCAL_STORAGE_DIR"
 
-# 3. Install, migrate, seed and build (once).
-if [ ! -f "$ROOT/.demo-built" ]; then
+# 3. Install, migrate and build whenever the code changed (e.g. after git pull); load demo data once.
+# A codespace made by the first version of this script has seeded data but only the old marker.
+[ -f "$ROOT/.demo-built" ] && [ ! -f "$ROOT/.demo-seeded" ] && touch "$ROOT/.demo-seeded"
+VERSION=$(git rev-parse HEAD 2> /dev/null || echo unknown)$(git status --porcelain 2> /dev/null | md5sum | cut -c1-8)
+if [ "$(cat "$ROOT/.demo-built" 2> /dev/null)" != "$VERSION" ]; then
   step "Installing dependencies"
   $SUDO corepack enable
   pnpm install --frozen-lockfile
   pnpm db:generate
-  step "Creating the database tables"
+  step "Updating the database tables"
   pnpm --filter @teamhub/db exec prisma migrate deploy
-  step "Loading fake demo data"
-  (cd apps/web && NODE_ENV=development pnpm seed)
+  if [ ! -f "$ROOT/.demo-seeded" ]; then
+    step "Loading fake demo data"
+    (cd apps/web && NODE_ENV=development pnpm seed)
+    touch "$ROOT/.demo-seeded"
+  fi
   step "Building the app"
   pnpm --filter @teamhub/web build
-  touch "$ROOT/.demo-built"
+  echo "$VERSION" > "$ROOT/.demo-built"
 fi
 
 # 4. Start (or restart) the services.

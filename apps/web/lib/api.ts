@@ -3,7 +3,7 @@ import { type Actor, DomainError, loadActor, RateLimitError, rateLimit, Unauthor
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
-import { env } from "./env";
+import { isTrustedOrigin } from "./env";
 
 type Ctx<P> = { params: Promise<P> };
 
@@ -30,7 +30,7 @@ export function workspaceRoute<P extends { slug: string }>(
     if (request.method !== "GET") {
       // CSRF defence: writes must be same-origin JSON requests.
       const origin = h.get("origin");
-      if (origin && origin !== new URL(env.appUrl).origin) return json(403, { error: "Cross-site request blocked." });
+      if (origin && !isTrustedOrigin(origin)) return json(403, { error: "Cross-site request blocked." });
       if (opts.rawBody) {
         // File uploads: a custom header forces a CORS preflight, so other sites cannot send one.
         if (!h.get("x-file-name")) return json(400, { error: "Missing file name." });

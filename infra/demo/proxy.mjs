@@ -9,13 +9,53 @@ const web = { host: "127.0.0.1", port: Number(process.env.DEMO_WEB_PORT ?? 3100)
 const realtime = { host: "127.0.0.1", port: Number(process.env.REALTIME_PORT ?? 3101) };
 const publicUrl = new URL(process.env.APP_URL ?? `http://localhost:${port}`);
 
+// Same rule as the app's TRUSTED_ORIGINS ("*" = one host-name label).
+const trusted = [
+  publicUrl.origin,
+  ...(process.env.TRUSTED_ORIGINS ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean),
+];
+const isTrusted = (origin) =>
+  trusted.some((p) =>
+    new RegExp(
+      `^${p
+        .split("*")
+        .map((s) => s.replace(/[.+?^${}()|[\]\\/]/g, "\\$&"))
+        .join("[a-z0-9-]+")}$`,
+      "i",
+    ).test(origin),
+  );
+
 const target = (url = "/") => (url.startsWith("/socket.io/") ? realtime : web);
-const forwardHeaders = (req) => ({
-  ...req.headers,
-  "x-forwarded-host": publicUrl.host,
-  "x-forwarded-proto": publicUrl.protocol.replace(":", ""),
-  "x-forwarded-for": req.socket.remoteAddress ?? "",
-});
+// The address the browser used: what the forwarder says, else a trusted Origin, else APP_URL.
+const publicAddress = (req) => {
+  const fwdHost = String(req.headers["x-forwarded-host"] ?? "")
+    .split(",")[0]
+    .trim();
+  if (fwdHost) {
+    const proto = String(req.headers["x-forwarded-proto"] ?? "https")
+      .split(",")[0]
+      .trim();
+    return { host: fwdHost, proto };
+  }
+  const origin = req.headers.origin;
+  if (origin && isTrusted(origin)) {
+    const u = new URL(origin);
+    return { host: u.host, proto: u.protocol.replace(":", "") };
+  }
+  return { host: publicUrl.host, proto: publicUrl.protocol.replace(":", "") };
+};
+const forwardHeaders = (req) => {
+  const { host, proto } = publicAddress(req);
+  return {
+    ...req.headers,
+    "x-forwarded-host": host,
+    "x-forwarded-proto": proto,
+    "x-forwarded-for": req.socket.remoteAddress ?? "",
+  };
+};
 
 const server = http.createServer((req, res) => {
   const upstream = http.request({ ...target(req.url), method: req.method, path: req.url, headers: forwardHeaders(req) }, (up) => {
