@@ -119,12 +119,16 @@ enum MemberStatus {
 }
 
 model Workspace {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  slug      String   @unique
-  name      String
-  logoUrl   String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(uuid(7)) @db.Uuid
+  slug          String   @unique
+  name          String
+  logoUrl       String?
+  /// Messages older than this many days are deleted (null keeps them forever). Channels can set their own.
+  retentionDays Int?
+  /// Networks (IPs or CIDR ranges) allowed to use the workspace; empty allows any. The Owner is never locked out.
+  ipAllowlist   String[] @default([])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   members       WorkspaceMember[]
   teams         Team[]
@@ -204,6 +208,8 @@ model Invite {
   expiresAt   DateTime
   acceptedAt  DateTime?
   revokedAt   DateTime?
+  /// Profile applied when the invite is accepted (bulk import): name, location, extension, job titles, team ids.
+  profile     Json?
   createdAt   DateTime  @default(now())
 
   @@index([workspaceId, email])
@@ -268,25 +274,31 @@ enum ConversationRole {
 }
 
 model Conversation {
-  id             String            @id @default(uuid(7)) @db.Uuid
-  workspaceId    String            @db.Uuid
-  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  kind           ConversationKind
-  visibility     ChannelVisibility @default(PRIVATE)
-  isAnnouncement Boolean           @default(false)
-  category       ChannelCategory?
-  name           String?
-  purpose        String?
+  id               String            @id @default(uuid(7)) @db.Uuid
+  workspaceId      String            @db.Uuid
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  kind             ConversationKind
+  visibility       ChannelVisibility @default(PRIVATE)
+  isAnnouncement   Boolean           @default(false)
+  category         ChannelCategory?
+  name             String?
+  purpose          String?
   /// Sorted participant user ids for DM / GROUP / SELF, so the same people always reuse one conversation.
-  dmKey          String?
+  dmKey            String?
   /// Highest message sequence number. Incremented atomically on each send.
-  lastSeq        Int               @default(0)
-  lastMessageAt  DateTime?
-  createdById    String?
-  createdBy      User?             @relation("ConversationCreator", fields: [createdById], references: [id])
-  archivedAt     DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  lastSeq          Int               @default(0)
+  lastMessageAt    DateTime?
+  createdById      String?
+  createdBy        User?             @relation("ConversationCreator", fields: [createdById], references: [id])
+  archivedAt       DateTime?
+  /// Channel-level retention, overriding the workspace's.
+  retentionDays    Int?
+  /// Files can be previewed but not downloaded.
+  restrictDownload Boolean           @default(false)
+  /// Messages cannot be forwarded out of this conversation.
+  restrictForward  Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   members     ConversationMember[]
   messages    Message[]

@@ -93,7 +93,7 @@ export const DEFAULT_MATRIX: Record<Permission, Row> = {
 };
 
 /** Permissions the Owner always keeps, so a workspace can never lock itself out. */
-const OWNER_LOCKED: ReadonlySet<Permission> = new Set(["permissions.manage", "member.manage", "workspace.manage"]);
+export const OWNER_LOCKED: ReadonlySet<Permission> = new Set(["permissions.manage", "member.manage", "workspace.manage"]);
 
 export interface Grant {
   role: Role;

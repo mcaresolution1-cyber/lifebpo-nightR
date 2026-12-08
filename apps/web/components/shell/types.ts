@@ -34,4 +34,6 @@ export interface ShellPermissions {
   createPublicChannel: boolean;
   createPrivateChannel: boolean;
   postAnnouncements: boolean;
+  /** First admin console page I may open, or null. */
+  adminHref: string | null;
 }

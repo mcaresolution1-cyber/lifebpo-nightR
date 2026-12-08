@@ -13,7 +13,10 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/chat/api-client";
 import { useConversationActions, useMembers } from "@/lib/chat/hooks";
+import { keys } from "@/lib/chat/keys";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { PeoplePicker } from "./people-picker";
 import { PresenceDot } from "./presence-dot";
@@ -241,6 +244,10 @@ export function ChannelInfo({
           </ul>
         </section>
 
+        {isChannel && (admin || conversation.restrictDownload || conversation.restrictForward || conversation.retentionDays) ? (
+          <ChannelRestrictions conversation={conversation} editable={admin} canRetention={isWorkspaceManager} />
+        ) : null}
+
         <div className="grid gap-2 border-t pt-4">
           {conversation.kind === "CHANNEL" || conversation.kind === "GROUP" ? (
             <ConfirmButton
@@ -296,5 +303,88 @@ export function ChannelInfo({
         </div>
       </div>
     </aside>
+  );
+}
+
+/** Download and forwarding restrictions and the channel's own retention period. */
+function ChannelRestrictions({
+  conversation,
+  editable,
+  canRetention,
+}: {
+  conversation: ConversationSummaryDTO;
+  editable: boolean;
+  canRetention: boolean;
+}) {
+  const { slug } = useChat();
+  const qc = useQueryClient();
+  const [days, setDays] = useState(conversation.retentionDays ? String(conversation.retentionDays) : "");
+  const save = async (body: Record<string, unknown>) => {
+    try {
+      await api(`/api/w/${slug}/conversations/${conversation.id}/restrictions`, { method: "PATCH", body });
+      await qc.invalidateQueries({ queryKey: ["conversation", slug, conversation.id] });
+      await qc.invalidateQueries({ queryKey: keys.conversations(slug) });
+      toast.success("Saved");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save.");
+    }
+  };
+  return (
+    <section className="grid gap-2 border-t pt-4" aria-labelledby="restrictions-title">
+      <h3 id="restrictions-title" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Restrictions
+      </h3>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-primary"
+          checked={conversation.restrictDownload}
+          disabled={!editable}
+          onChange={(e) => void save({ restrictDownload: e.target.checked })}
+        />
+        <span>
+          Turn off file downloads
+          <span className="block text-xs text-muted-foreground">Images can still be viewed in the chat.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-primary"
+          checked={conversation.restrictForward}
+          disabled={!editable}
+          onChange={(e) => void save({ restrictForward: e.target.checked })}
+        />
+        Turn off forwarding messages out of this channel
+      </label>
+      {canRetention ? (
+        <form
+          className="flex items-center gap-2 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save({ retentionDays: days.trim() ? Number(days) : null });
+          }}
+        >
+          <Label htmlFor="channel-retention" className="font-normal">
+            Keep messages for
+          </Label>
+          <Input
+            id="channel-retention"
+            type="number"
+            min={7}
+            placeholder="default"
+            className="h-8 w-24"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+          />
+          <span>days</span>
+          <Button type="submit" size="sm" variant="outline">
+            Save
+          </Button>
+        </form>
+      ) : conversation.retentionDays ? (
+        <p className="text-sm text-muted-foreground">Messages here are deleted after {conversation.retentionDays} days.</p>
+      ) : null}
+    </section>
   );
 }

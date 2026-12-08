@@ -1,11 +1,13 @@
 "use client";
 
 import { docToPlainText, type RichDoc } from "@teamhub/core/content";
+import { findSensitive, SENSITIVE_LABEL, type SensitiveKind } from "@teamhub/core/sensitive";
 import { type AttachmentDTO, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "@teamhub/core/realtime-types";
-import { BarChart3Icon, PaperclipIcon, QuoteIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { BarChart3Icon, PaperclipIcon, QuoteIcon, SendHorizontalIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMembers, useSendMessage } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
@@ -155,6 +157,7 @@ export function Composer({
   const ready = uploads.flatMap((u) => (u.attachment ? [statusById[u.attachment.id] ?? u.attachment] : []));
   const blocked = ready.some((a) => a.status === "INFECTED" || a.status === "FAILED");
 
+  const [sensitiveWarning, setSensitiveWarning] = useState<{ doc: RichDoc; plain: string; kinds: SensitiveKind[] } | null>(null);
   const submit = (doc: RichDoc, plain: string): boolean => {
     if (uploading) {
       toast.message(t("Wait for the upload to finish."));
@@ -169,6 +172,17 @@ export function Composer({
       toast.error(t("Messages can be up to {n} characters.", { n: MAX_MESSAGE_LENGTH.toLocaleString() }));
       return false;
     }
+    // Card numbers and national IDs: ask first. The editor keeps the text until they decide.
+    const sensitive = findSensitive(plain);
+    if (sensitive.length) {
+      setSensitiveWarning({ doc, plain, kinds: sensitive });
+      return false;
+    }
+    dispatch(doc, plain);
+    return true;
+  };
+
+  const dispatch = (doc: RichDoc, plain: string) => {
     send({ content: doc, body: plain, parentId: threadId, quotedId: quote?.id, attachments: ready });
     setUploads([]);
     useQuote.getState().set(key, null);
@@ -176,7 +190,6 @@ export function Composer({
     saveDraft(key, null);
     setEmpty(true);
     stopTyping();
-    return true;
   };
 
   if (disabledReason) {
@@ -332,6 +345,41 @@ export function Composer({
           {uploadsEnabled ? ` · ${t("paste or drop files to attach")}` : ""}
         </p>
       )}
+      <Dialog open={sensitiveWarning !== null} onOpenChange={(o) => !o && setSensitiveWarning(null)}>
+        <DialogContent data-testid="sensitive-warning">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlertIcon className="size-5 text-warning" aria-hidden /> {t("Sensitive information")}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "This message looks like it contains {what}. Chat is not the place for customer card or ID numbers: anyone in this chat can read and copy them.",
+                {
+                  what: (sensitiveWarning?.kinds ?? []).map((k) => t(SENSITIVE_LABEL[k])).join(", "),
+                },
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">{t("If you send it anyway, that is recorded in the audit log.")}</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSensitiveWarning(null)} autoFocus>
+              {t("Edit message")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const w = sensitiveWarning;
+                setSensitiveWarning(null);
+                if (!w) return;
+                dispatch(w.doc, w.plain);
+                editor.current?.clear();
+              }}
+            >
+              {t("Send anyway")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

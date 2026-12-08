@@ -238,3 +238,10 @@ export function useConversationActions(id: string) {
       api(`/api/w/${slug}/conversations/${id}/members/${userId}`, { method: "PATCH", body: { admin } }).then(refresh),
   };
 }
+
+/** A conversation's download and forwarding restrictions (from the chat list; enforced by the server too). */
+export function useRestrictions(conversationId: string | undefined) {
+  const { data } = useConversations();
+  const c = conversationId ? data?.find((x) => x.id === conversationId) : undefined;
+  return { download: c?.restrictDownload ?? false, forward: c?.restrictForward ?? false };
+}

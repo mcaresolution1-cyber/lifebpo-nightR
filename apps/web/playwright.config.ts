@@ -21,6 +21,7 @@ const env = {
   STORAGE_DRIVER: "local",
   LOCAL_STORAGE_DIR: path.join(tmpdir(), "teamhub-e2e-files"),
   FILE_SCANNING: "off",
+  API_WRITE_RATE_LIMIT: "5000",
   // Calls run against a LiveKit dev server when one is given (CI starts one); otherwise call buttons are hidden.
   ...(process.env.E2E_LIVEKIT_URL
     ? { LIVEKIT_URL: process.env.E2E_LIVEKIT_URL, LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" }

@@ -7,6 +7,7 @@ import {
   NOTIFY_QUEUE,
   runDueReminders,
   runEmailDigests,
+  runRetention,
   scanningEnabled,
   sendMail,
   setRealtimePublisher,
@@ -41,6 +42,7 @@ const notifyWorker = new Worker<NotifyJobData>(
     if (job.name === "digest") return runEmailDigests(sendMail);
     if (job.name === "reminders") return runDueReminders(deps);
     if (job.name === "calls") return calls ? reconcileCalls(calls) : 0;
+    if (job.name === "retention") return runRetention();
     return deliverMessageNotifications(job.data.messageId, deps);
   },
   { connection: bullConnection(redisUrl), concurrency: Number(process.env.NOTIFY_CONCURRENCY ?? 8) },
@@ -56,6 +58,12 @@ await scheduler.upsertJobScheduler("reminders", { every: 20_000 }, { name: "remi
 // Calls: catch people who closed the tab without hanging up, and end empty or unanswered calls.
 if (calls) await scheduler.upsertJobScheduler("calls", { every: 15_000 }, { name: "calls", data: { messageId: "" } });
 else await scheduler.removeJobScheduler("calls");
+// Retention: messages past each workspace's or channel's retention period are deleted nightly (03:15 Pakistan time).
+await scheduler.upsertJobScheduler(
+  "retention",
+  { pattern: "15 3 * * *", tz: "Asia/Karachi" },
+  { name: "retention", data: { messageId: "" } },
+);
 closers.push(() => scheduler.close());
 console.log(`[worker] calls ${calls ? "on" : "off (set LIVEKIT_*)"}`);
 console.log(`[worker] notifications and reminders on (web push ${push ? "on" : "off: set VAPID keys"})`);

@@ -1,3 +1,4 @@
+import { csvCell } from "./csv";
 import { type Prisma, prisma, type Todo } from "@teamhub/db";
 import { z } from "zod";
 import type { Actor } from "./context";
@@ -223,12 +224,6 @@ export async function listTodos(actor: Actor, input: unknown): Promise<TodoDTO[]
   });
   return rows.map(toTodoDTO);
 }
-
-const csvCell = (v: string) => {
-  // Neutralise spreadsheet formulas and quote every cell.
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-  return `"${safe.replace(/"/g, '""')}"`;
-};
 
 /** CSV report of a to-do list, for spreadsheets. */
 export async function todoReportCsv(actor: Actor, input: unknown): Promise<string> {

@@ -1,5 +1,5 @@
 import "server-only";
-import { type Actor, DomainError, loadActor } from "@teamhub/core";
+import { type Actor, DomainError, loadActor, RateLimitError, rateLimit } from "@teamhub/core";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
@@ -12,6 +12,9 @@ function json(status: number, body: unknown) {
 }
 
 const STATUS: Record<DomainError["code"], number> = { FORBIDDEN: 403, NOT_FOUND: 404, INVALID: 400, CONFLICT: 409 };
+
+/** API writes allowed per person per minute (sending, reacting, uploading…); generous for normal use. */
+const WRITES_PER_MINUTE = Number(process.env.API_WRITE_RATE_LIMIT) || 240;
 
 /**
  * Wraps a workspace API route: authenticates the session, loads the caller's membership,
@@ -46,10 +49,12 @@ export function workspaceRoute<P extends { slug: string }>(
     try {
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
       const actor = await loadActor(session.user.id, params.slug, ip);
+      if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
       const data = await handler({ actor, params, request, body });
       if (data instanceof Response) return data;
       return json(200, data ?? { ok: true });
     } catch (e) {
+      if (e instanceof RateLimitError) return json(429, { error: e.message });
       if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
       console.error(e);
       return json(500, { error: "Something went wrong." });

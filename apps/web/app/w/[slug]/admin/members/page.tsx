@@ -1,6 +1,7 @@
 import { can, listMembers, listPendingInvites } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { ImportMembers } from "@/components/admin/import-members";
 import { MembersAdmin } from "@/components/admin/members-admin";
 import { requireActor } from "@/lib/session";
 
@@ -28,6 +29,7 @@ export default async function MembersAdminPage({ params }: { params: Promise<{ s
             : "See and revoke the invites you can manage."}
         </p>
       </div>
+      {canInvite ? <ImportMembers slug={slug} /> : null}
       <MembersAdmin
         slug={slug}
         actorId={actor.userId}

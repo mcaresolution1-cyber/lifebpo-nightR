@@ -155,9 +155,7 @@ export function AppShell({
   const nav = [
     { href: base, label: t("Home"), icon: HomeIcon, exact: true },
     { href: `${base}/people`, label: t("People"), icon: UsersIcon },
-    ...(permissions.manageMembers || permissions.invite
-      ? [{ href: `${base}/admin/members`, label: t("Members and invites"), icon: ShieldIcon }]
-      : []),
+    ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
   ];
 
   return (
@@ -196,12 +194,7 @@ export function AppShell({
             </Button>
           </div>
           <div className="grid gap-2 border-b p-3">
-            <UserMenu
-              user={user}
-              slug={current.slug}
-              roleLabel={roleLabel}
-              showAdmin={permissions.manageMembers || permissions.invite}
-            />
+            <UserMenu user={user} slug={current.slug} roleLabel={roleLabel} adminHref={permissions.adminHref} />
             {permissions.invite ? <InviteDialog slug={current.slug} workspaceName={current.name} roles={inviteRoles} /> : null}
             <div className="flex gap-1">
               <Button variant="outline" size="sm" className="flex-1 justify-start" onClick={() => setDialog("start")}>

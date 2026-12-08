@@ -605,4 +605,21 @@ export const ur: Record<string, string> = {
   "Voice call": "آواز کی کال",
   "Voice call in progress": "آواز کی کال جاری ہے",
   "{name} declined the call.": "{name} نے کال مسترد کر دی۔",
+  "Admin console": "ایڈمن کنسول",
+  "If you send it anyway, that is recorded in the audit log.": "اگر آپ پھر بھی بھیجیں تو یہ آڈٹ لاگ میں درج ہو گا۔",
+  "Last active {when}": "آخری بار فعال {when}",
+  "Send anyway": "پھر بھی بھیجیں",
+  "Sensitive information": "حساس معلومات",
+  "Sign out all other devices": "باقی تمام آلات سے سائن آؤٹ کریں",
+  "Sign out of a device you no longer use, or that isn't yours.":
+    "اس آلے سے سائن آؤٹ کریں جو آپ اب استعمال نہیں کرتے، یا جو آپ کا نہیں۔",
+  "Signed out": "سائن آؤٹ ہو گیا",
+  "Signed-in devices": "سائن اِن آلات",
+  "This device": "یہ آلہ",
+  "This message looks like it contains {what}. Chat is not the place for customer card or ID numbers: anyone in this chat can read and copy them.":
+    "لگتا ہے اس پیغام میں {what} ہے۔ چیٹ گاہک کے کارڈ یا شناختی نمبروں کی جگہ نہیں: اس چیٹ میں ہر کوئی انہیں پڑھ اور کاپی کر سکتا ہے۔",
+  "You're not signed in anywhere else.": "آپ کہیں اور سائن اِن نہیں ہیں۔",
+  "a payment card number": "ادائیگی کارڈ کا نمبر",
+  "a CNIC (national ID) number": "شناختی کارڈ (CNIC) نمبر",
+  "a Social Security number": "سوشل سکیورٹی نمبر",
 };

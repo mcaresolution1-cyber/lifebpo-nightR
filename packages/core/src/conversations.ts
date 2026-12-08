@@ -510,6 +510,9 @@ function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): C
     notifyLevel: row.notifyLevel,
     mutedUntil: row.mutedUntil?.toISOString() ?? null,
     archived: c.archivedAt !== null,
+    restrictDownload: c.restrictDownload,
+    restrictForward: c.restrictForward,
+    retentionDays: c.retentionDays,
     lastMessage: last
       ? {
           body: last.deletedAt ? "" : last.body,
@@ -571,11 +574,14 @@ export async function listConversationMembers(actor: Actor, conversationId: stri
 }
 
 /** Ids of every conversation the user belongs to in workspaces where they are active (for socket room joins). */
-export async function listConversationIdsForUser(userId: string): Promise<string[]> {
+export async function listConversationIdsForUser(userId: string, onlyWorkspaceIds?: string[]): Promise<string[]> {
   const rows = await prisma.conversationMember.findMany({
     where: {
       userId,
-      conversation: { workspace: { members: { some: { userId, status: "ACTIVE" } } } },
+      conversation: {
+        workspace: { members: { some: { userId, status: "ACTIVE" } } },
+        ...(onlyWorkspaceIds ? { workspaceId: { in: onlyWorkspaceIds } } : {}),
+      },
     },
     select: { conversationId: true },
   });

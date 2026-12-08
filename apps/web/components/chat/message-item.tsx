@@ -35,7 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useMessageActions } from "@/lib/chat/hooks";
+import { useMessageActions, useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
@@ -187,6 +187,7 @@ export const MessageItem = memo(function MessageItem({
   const t = useT();
   const { myId, names, slug } = useChat();
   const actions = useMessageActions();
+  const restrictions = useRestrictions(m.conversationId);
   const [editing, setEditing] = useState(false);
   const [forwarding, setForwarding] = useState(false);
   const [dialog, setDialog] = useState<"todo" | "reminder" | null>(null);
@@ -421,9 +422,11 @@ export const MessageItem = memo(function MessageItem({
               ) : null}
               {!isPoll ? (
                 <>
-                  <DropdownMenuItem onSelect={() => setForwarding(true)}>
-                    <ForwardIcon /> {t("Forward")}
-                  </DropdownMenuItem>
+                  {restrictions.forward ? null : (
+                    <DropdownMenuItem onSelect={() => setForwarding(true)}>
+                      <ForwardIcon /> {t("Forward")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onSelect={async () => {
                       await navigator.clipboard.writeText(m.body);

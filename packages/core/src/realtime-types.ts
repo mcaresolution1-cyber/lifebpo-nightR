@@ -120,6 +120,12 @@ export interface ConversationSummaryDTO {
   /** While muted, only direct @mentions of me notify. */
   mutedUntil: string | null;
   archived: boolean;
+  /** Files can be previewed but not downloaded. */
+  restrictDownload: boolean;
+  /** Messages cannot be forwarded out of this chat. */
+  restrictForward: boolean;
+  /** Messages here are deleted after this many days (null: the workspace's setting). */
+  retentionDays: number | null;
   lastMessage: { body: string; senderId: string | null; senderName: string | null; createdAt: string; deleted: boolean } | null;
   lastMessageAt: string | null;
 }
@@ -245,6 +251,8 @@ export interface ServerToClientEvents {
   /** I was removed from (or left) a conversation. */
   "conversation:removed": (c: { conversationId: string }) => void;
   "session:revoked": () => void;
+  /** Some of my sessions were signed out: each tab checks whether it is still signed in. */
+  "session:check": () => void;
   /** One of my unsent uploads finished processing (scan result, thumbnail). */
   "attachment:updated": (a: AttachmentDTO) => void;
   /** My favorites changed on another device. */

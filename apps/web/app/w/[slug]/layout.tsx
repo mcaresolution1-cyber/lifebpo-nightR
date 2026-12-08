@@ -10,6 +10,7 @@ import {
   ROLES,
 } from "@teamhub/core";
 import { notFound } from "next/navigation";
+import { adminSections } from "@/lib/admin-sections";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { ChatProvider } from "@/lib/chat/realtime-provider";
@@ -31,6 +32,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
     (r) => canAssignRole(actor.role, r) && can(actor, r === "GUEST" ? "member.invite.guest" : "member.invite"),
   ).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
+  const adminHome = adminSections(actor)[0];
   const names = Object.fromEntries(members.map((m) => [m.userId, m.name]));
 
   return (
@@ -65,6 +67,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           createPublicChannel: can(actor, "channel.create.public"),
           createPrivateChannel: can(actor, "channel.create.private"),
           postAnnouncements: can(actor, "announcement.post"),
+          adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
         }}
         conversations={conversations}
         inviteRoles={inviteRoles}

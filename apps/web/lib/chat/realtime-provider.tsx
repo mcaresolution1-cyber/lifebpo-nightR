@@ -381,6 +381,14 @@ function ChatProviderInner({
     });
 
     s.on("session:revoked", () => window.location.assign("/login"));
+    s.on("session:check", () => {
+      void fetch("/api/auth/get-session", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((session: unknown) => {
+          if (!session) window.location.assign("/login");
+        })
+        .catch(() => {});
+    });
 
     s.connect();
     const typingPrune = setInterval(() => useTyping.getState().prune(), 2_000);

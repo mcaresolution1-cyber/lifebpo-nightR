@@ -1,14 +1,15 @@
-import { getNotificationPrefs, listMembers, mailConfigured, vapidPublicKey } from "@teamhub/core";
+import { getNotificationPrefs, listMembers, listMySessions, mailConfigured, vapidPublicKey } from "@teamhub/core";
 import { prisma } from "@teamhub/db";
 import type { Metadata } from "next";
 import { NotificationSettings } from "@/components/settings/notification-settings";
 import { PasswordForm } from "@/components/settings/password-form";
+import { SessionsSettings } from "@/components/settings/sessions-settings";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { RegionSettings, ThemeSettings } from "@/components/settings/region-settings";
 import { StatusSettings } from "@/components/settings/status-settings";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getT } from "@/lib/i18n/server";
-import { requireActor, requireUser } from "@/lib/session";
+import { getSession, requireActor, requireUser } from "@/lib/session";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getT())("Profile and preferences") };
@@ -19,11 +20,13 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
   const actor = await requireActor(slug);
   const user = await requireUser();
   const t = await getT();
-  const [hasPassword, prefs, members, me] = await Promise.all([
+  const session = await getSession();
+  const [hasPassword, prefs, members, me, sessions] = await Promise.all([
     prisma.account.count({ where: { userId: user.id, providerId: "credential" } }).then((n) => n > 0),
     getNotificationPrefs(user.id),
     listMembers(actor),
     prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { timezone: true } }),
+    listMySessions(user.id, session?.session.id ?? ""),
   ]);
   const people = members.filter((m) => m.userId !== user.id).map((m) => ({ userId: m.userId, name: m.name }));
   return (
@@ -92,6 +95,15 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
             <PasswordForm />
           </CardContent>
         ) : null}
+      </Card>
+      <Card id="devices">
+        <CardHeader>
+          <CardTitle>{t("Signed-in devices")}</CardTitle>
+          <CardDescription>{t("Sign out of a device you no longer use, or that isn't yours.")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SessionsSettings slug={slug} initial={sessions} />
+        </CardContent>
       </Card>
     </div>
   );

@@ -9,7 +9,8 @@
     "./email-policy": "./src/email-policy.ts",
     "./slug": "./src/slug.ts",
     "./realtime-types": "./src/realtime-types.ts",
-    "./content": "./src/content.ts"
+    "./content": "./src/content.ts",
+    "./sensitive": "./src/sensitive.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
