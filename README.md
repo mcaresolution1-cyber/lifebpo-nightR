@@ -153,6 +153,15 @@ full-text search behind a `SearchProvider` interface, so a dedicated engine can 
 - Deactivating a member removes their access to that workspace on their next request.
 - No two-factor authentication (by decision for this deployment).
 
+## Try it in GitHub Codespaces (temporary test copy)
+
+On the repository page, choose **Code → Codespaces → Create codespace** on the branch to try. The codespace builds
+and starts the stack with fake demo data (`infra/demo/start-demo.sh`; the first start takes about 10 minutes) and
+opens TeamHub on forwarded port 3000. Sign in as `owner1@acme.test` or `agent1@acme.test` with password
+`Demo-Password-123`. The link works only for you until you make port 3000 public (Ports tab → right-click →
+Port visibility → Public); then anyone with the link can open it. Stop or delete the codespace when done: it uses
+your free Codespaces hours. The demo leaves out virus scanning, calls and backups. Never put real data in it.
+
 ## Run with Docker Compose
 
 ```bash

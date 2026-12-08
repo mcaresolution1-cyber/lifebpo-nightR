@@ -1,0 +1,15 @@
+{
+  // A temporary test copy of TeamHub in GitHub Codespaces, with fake demo data.
+  // Start it from the repository's "Code" button → Codespaces. The first start builds the images (about 10 minutes).
+  "name": "TeamHub demo",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "TeamHub", "onAutoForward": "openBrowser" }
+  },
+  "postStartCommand": "bash infra/demo/start-demo.sh"
+}
