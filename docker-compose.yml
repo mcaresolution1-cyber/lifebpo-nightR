@@ -1,5 +1,5 @@
 # TeamHub self-hosted stack: Caddy (entry point), web app, realtime socket service, file worker,
-# PostgreSQL, Redis, MinIO (file storage), ClamAV (virus scanning) and Mailpit for local email.
+# PostgreSQL, Redis, ClamAV (virus scanning) and Mailpit for local email. Works on x86-64 and ARM64 servers.
 # A later phase adds LiveKit.
 #
 #   cp .env.example .env      # then set secrets and ALLOWED_EMAIL_DOMAINS
@@ -11,14 +11,11 @@ name: teamhub
 x-database-url: &database-url postgresql://${POSTGRES_USER:-teamhub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-teamhub}
 
 # File storage settings shared by the web app (uploads/downloads) and the worker (scanning/previews).
+# By default files live in the "files" volume, mounted in both. For S3-compatible storage (AWS S3, Cloudflare R2,
+# Backblaze B2, a SeaweedFS or Garage server…), set STORAGE_DRIVER=s3 and the S3_* values in .env.
 x-files-env: &files-env
-  STORAGE_DRIVER: s3
-  S3_ENDPOINT: http://minio:9000
-  S3_REGION: us-east-1
-  S3_BUCKET: ${S3_BUCKET:-teamhub-files}
-  S3_ACCESS_KEY: ${MINIO_ROOT_USER:-teamhub}
-  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-  S3_CREATE_BUCKET: "true"
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+  LOCAL_STORAGE_DIR: /data/files
   FILE_SCANNING: ${FILE_SCANNING:-clamav}
   CLAMAV_HOST: clamav
   CLAMAV_PORT: "3310"
@@ -68,12 +65,14 @@ services:
       REDIS_URL: redis://redis:6379
       # Empty: the browser connects to /socket.io on the app's own origin, through the proxy.
       REALTIME_PUBLIC_URL: ""
+    volumes:
+      - files:/data/files
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
-      minio: { condition: service_healthy }
 
-  # Scans uploads with ClamAV and makes image previews. Files stay unavailable until scanned.
+  # Scans uploads with ClamAV, makes image previews, sends push notifications and email digests.
+  # Files stay unavailable until scanned.
   worker:
     build: { context: ., dockerfile: infra/Dockerfile, target: worker }
     restart: unless-stopped
@@ -82,30 +81,16 @@ services:
       <<: *files-env
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379
+    volumes:
+      - files:/data/files
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
-      minio: { condition: service_healthy }
-
-  # S3-compatible object storage. Not exposed: files are served by the web app after an access check.
-  minio:
-    image: minio/minio:latest
-    restart: unless-stopped
-    command: ["server", "/data"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-teamhub}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
 
   # Virus scanner. Downloads signatures on first start (a few minutes); uploads wait in "Checking file…" meanwhile.
   clamav:
-    image: clamav/clamav:stable
+    # The Debian-based image is published for both x86-64 and ARM64.
+    image: clamav/clamav-debian:stable
     restart: unless-stopped
     volumes:
       - clamav_data:/var/lib/clamav
@@ -153,11 +138,12 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     restart: unless-stopped
+    # Reachable from the server itself only (use an SSH tunnel), so the inbox is never public.
     ports:
-      - "8025:8025"
+      - "127.0.0.1:8025:8025"
 
 volumes:
   pgdata:
   caddy_data:
-  minio_data:
+  files:
   clamav_data:

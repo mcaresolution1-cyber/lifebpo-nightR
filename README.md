@@ -72,8 +72,9 @@ full-text search behind a `SearchProvider` interface, so a dedicated engine can 
 cp .env.example .env
 ```
 
-Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD`,
-`MINIO_ROOT_PASSWORD` and `APP_URL`. Then:
+Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD`
+(letters and digits only, e.g. `openssl rand -hex 24`) and `APP_URL`. For a server with a domain, also set
+`SITE_ADDRESS` and `WEB_PORT=80` for automatic HTTPS. Then:
 
 ```bash
 docker compose up -d --build
@@ -84,13 +85,17 @@ docker compose run --rm tools bootstrap-owner --name "Your Company" --slug yourc
 ```
 
 Open http://localhost:3000 (or your `SITE_ADDRESS`). Caddy serves the app and forwards `/socket.io` to the realtime
-service, so browsers use one origin. Files are stored in MinIO (never exposed directly: every download goes through
-the app's access check) and scanned by ClamAV before anyone can open them. ClamAV downloads its signatures on first
+service, so browsers use one origin. Files are stored in the `files` volume (or S3-compatible storage with
+`STORAGE_DRIVER=s3`), never exposed directly: every download goes through the app's access check. They are scanned by ClamAV before anyone can open them. ClamAV downloads its signatures on first
 start, which takes a few minutes; until then new files show "Checking file…". Set `FILE_SCANNING=off` to skip scanning.
 For push notifications, generate VAPID keys once and put them in `.env` as `VAPID_PUBLIC_KEY` and
 `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`); keep them, since new keys sign every device out of push.
 Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
-`SMTP_URL` points at your real mail relay.
+`SMTP_URL` points at your real mail relay. Mailpit listens on the server itself only.
+
+**On a fresh server** (Ubuntu, x86-64 or ARM64, e.g. a free Oracle Cloud VM or a VPS), `infra/deploy/setup-server.sh`
+does all of the above: it installs Docker, writes `.env` with generated secrets and push keys, starts the stack and
+creates the owner invite. Step-by-step guide: [infra/deploy/README.md](infra/deploy/README.md).
 
 ## Develop locally
 
@@ -120,9 +125,8 @@ pnpm db:seed
 pnpm dev
 ```
 
-`pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing without
-MinIO, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
-on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker exits. The seed creates workspace `demo` with 37
+`pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
+on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker only handles notifications. The seed creates workspace `demo` with 37
 fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hod1`, `manager1`,
 `teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`. Without `SMTP_URL`, emails are printed to the dev
 server log. To see realtime chat, sign in as two people in two browser profiles (or a normal and a private window).
@@ -141,7 +145,7 @@ Unit and integration tests use the `teamhub_test`, `teamhub_rt_test` and `teamhu
 databases 15 and 13; e2e tests use `teamhub_e2e` and Redis database 14, and start the app, the realtime service and the
 worker (files on local disk, scanning off). Databases are reset on each run (override with `TEST_DATABASE_URL`,
 `REALTIME_TEST_DATABASE_URL`, `WORKER_TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `TEST_REDIS_URL`, `E2E_REDIS_URL`). The S3
-storage test runs when `TEST_S3_ENDPOINT` points at MinIO or another S3 emulator.
+storage test runs when `TEST_S3_ENDPOINT` points at an S3 emulator (CI uses moto).
 
 ## Layout
 
@@ -152,6 +156,6 @@ apps/worker            BullMQ worker: virus scanning, image previews, notificati
 packages/core          Domain services and authorization, shared by every app
 packages/db            Prisma schema, migrations and client
 packages/realtime-bus  Publishes events to sockets from the web app (via Redis) or the socket service
-infra/                 Dockerfile, Caddyfile
+infra/                 Dockerfile, Caddyfile, deploy/ (server setup script and guide)
 docs/           Design plan
 ```

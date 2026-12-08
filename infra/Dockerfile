@@ -33,11 +33,14 @@ FROM build AS tools
 WORKDIR /repo/apps/web
 ENTRYPOINT ["pnpm"]
 
+# Every service runs as the same unprivileged user (uid 10001), so the web app and the worker can share
+# the files volume (/data/files, created here so a new volume takes its owner).
+
 # Socket.IO service, run from TypeScript sources with tsx.
 FROM build AS realtime
 ENV NODE_ENV=production
 WORKDIR /repo/apps/realtime
-RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
+RUN groupadd --system --gid 10001 teamhub && useradd --system --uid 10001 --gid teamhub teamhub && mkdir -p /data/files && chown teamhub:teamhub /data/files
 USER teamhub
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD node -e "fetch('http://127.0.0.1:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
@@ -47,14 +50,14 @@ CMD ["./node_modules/.bin/tsx", "src/main.ts"]
 FROM build AS worker
 ENV NODE_ENV=production
 WORKDIR /repo/apps/worker
-RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
+RUN groupadd --system --gid 10001 teamhub && useradd --system --uid 10001 --gid teamhub teamhub && mkdir -p /data/files && chown teamhub:teamhub /data/files
 USER teamhub
 CMD ["./node_modules/.bin/tsx", "src/main.ts"]
 
 FROM node:22-bookworm-slim AS web
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app
-RUN groupadd --system teamhub && useradd --system --gid teamhub teamhub
+RUN groupadd --system --gid 10001 teamhub && useradd --system --uid 10001 --gid teamhub teamhub && mkdir -p /data/files && chown teamhub:teamhub /data/files
 COPY --from=build --chown=teamhub:teamhub /repo/apps/web/.next/standalone ./
 COPY --from=build --chown=teamhub:teamhub /repo/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=teamhub:teamhub /repo/apps/web/public ./apps/web/public
