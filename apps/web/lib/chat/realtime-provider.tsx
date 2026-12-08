@@ -49,6 +49,8 @@ interface ChatContext {
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
 }
 
 export interface ChatPermissions {
@@ -97,6 +99,8 @@ export function ChatProvider(props: {
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -119,6 +123,7 @@ function ChatProviderInner({
   callsEnabled,
   botIds,
   drivePicker,
+  assistant,
   children,
 }: {
   slug: string;
@@ -131,6 +136,8 @@ function ChatProviderInner({
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -475,6 +482,7 @@ function ChatProviderInner({
         callsEnabled,
         botIds,
         drivePicker,
+        assistant,
         flushOutbox: () => flushRef.current(),
       }}
     >

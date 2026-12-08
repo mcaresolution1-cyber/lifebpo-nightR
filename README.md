@@ -132,6 +132,13 @@ private-network addresses are refused when connecting. Built-in commands: `/help
 `/unmute`. Tokens are stored hashed and shown once. The Google Drive picker appears when `GOOGLE_PICKER_API_KEY`
 and `GOOGLE_PICKER_APP_ID` are set (see `.env.example`); it shares links, and Drive keeps its own permissions.
 
+AI assistant (optional, off by default): with `ANTHROPIC_API_KEY` set and the switch on under Admin console →
+Integrations, members (not guests) get an Assistant button in each chat to summarize unread messages, draft a reply
+(placed in the message box for them to edit and send) and list action items (which can be added as to-dos). It reads
+only chats the member belongs to, and only when they ask. That chat text is sent to Anthropic's Claude API, with CNIC,
+SSN and card numbers removed first; each use is audited (`assistant.used`, without the text) and limited to 10 a minute
+per person. Check your company's policy before turning it on.
+
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory. GIF search is not
 included: it needs an API key from a GIF provider and will be added as an optional integration. Search uses PostgreSQL

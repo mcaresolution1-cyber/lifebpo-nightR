@@ -130,18 +130,20 @@ enum MemberStatus {
 }
 
 model Workspace {
-  id            String   @id @default(uuid(7)) @db.Uuid
-  slug          String   @unique
-  name          String
-  logoUrl       String?
+  id               String   @id @default(uuid(7)) @db.Uuid
+  slug             String   @unique
+  name             String
+  logoUrl          String?
   /// Messages older than this many days are deleted (null keeps them forever). Channels can set their own.
-  retentionDays Int?
+  retentionDays    Int?
   /// Networks (IPs or CIDR ranges) allowed to use the workspace; empty allows any. The Owner is never locked out.
-  ipAllowlist   String[] @default([])
+  ipAllowlist      String[] @default([])
   /// IANA time zone for shifts, attendance days and leaderboard periods.
-  timeZone      String   @default("Asia/Karachi")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  timeZone         String   @default("Asia/Karachi")
+  /// Optional AI assistant (summaries, reply drafts, action items). Off until an admin turns it on.
+  assistantEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   members       WorkspaceMember[]
   teams         Team[]

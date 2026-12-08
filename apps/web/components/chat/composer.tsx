@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMembers, useSendMessage } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
-import { typingKey, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
+import { typingKey, useComposerFill, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
 import { discardUploaded, type UploadHandle, uploadFile } from "@/lib/chat/uploads";
 import { FileCard } from "./attachments";
 import { DrivePickerButton } from "./drive-picker";
@@ -111,6 +111,18 @@ export function Composer({
   useEffect(() => {
     if (focusAt) editor.current?.focus();
   }, [focusAt]);
+
+  // Text from the assistant replaces what is in the box; the person edits it and sends it themselves.
+  const fillAt = useComposerFill((s) => (s.key === key ? s.at : 0));
+  useEffect(() => {
+    if (!fillAt) return;
+    const lines = useComposerFill.getState().text.split("\n");
+    editor.current?.setDoc({
+      type: "doc",
+      content: lines.map((l) => (l ? { type: "paragraph", content: [{ type: "text", text: l }] } : { type: "paragraph" })),
+    });
+    editor.current?.focus();
+  }, [fillAt]);
 
   const mentionables = useCallback((): Mentionable[] => {
     const people = (members ?? [])

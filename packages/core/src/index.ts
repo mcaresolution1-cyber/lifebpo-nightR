@@ -48,3 +48,4 @@ export * from "./targets";
 export * from "./workflows";
 export * from "./outbound";
 export * from "./integrations";
+export * from "./assistant";

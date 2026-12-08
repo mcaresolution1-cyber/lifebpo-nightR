@@ -20,6 +20,7 @@ import { ConversationAvatar } from "./conversation-avatar";
 import { StatusBadge } from "./custom-status";
 import { MessageList } from "./message-list";
 import { isMuted, NotifyIcon, NotifyMenuItems } from "./notify-menu";
+import { AssistantButton } from "./assistant-button";
 import { PinsButton } from "./pins-button";
 import { PRESENCE_LABEL, usePresenceOf } from "./presence-dot";
 import { ThreadPanel } from "./thread-panel";
@@ -184,6 +185,7 @@ export function ConversationView({
               <NotifyMenuItems c={c} />
             </DropdownMenuContent>
           </DropdownMenu>
+          <AssistantButton conversationId={c.id} canDraft={canPost} canAddTodos={!c.archived} />
           <PinsButton conversationId={c.id} />
           <Button
             variant={infoOpen ? "secondary" : "ghost"}
