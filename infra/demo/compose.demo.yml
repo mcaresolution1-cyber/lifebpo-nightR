@@ -1,8 +1,0 @@
-# Demo overrides, used by infra/demo/start-demo.sh together with docker-compose.yml.
-services:
-  proxy:
-    environment:
-      PUBLIC_HOST: ${PUBLIC_HOST:-localhost:3000}
-      PUBLIC_PROTO: ${PUBLIC_PROTO:-http}
-    volumes:
-      - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro

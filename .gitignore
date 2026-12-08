@@ -11,4 +11,5 @@ packages/db/src/generated
 playwright-report
 test-results
 /backups/
-.demo-seeded
+.demo-built
+.env.demo
