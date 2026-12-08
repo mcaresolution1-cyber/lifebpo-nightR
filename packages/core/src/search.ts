@@ -65,7 +65,7 @@ export class PostgresSearchProvider implements SearchProvider {
       JOIN "conversations" c ON c."id" = m."conversationId"
       JOIN "conversation_members" cm ON cm."conversationId" = m."conversationId" AND cm."userId" = ${userId}
       WHERE c."workspaceId" = ${workspaceId}::uuid
-        AND m."deletedAt" IS NULL AND m."kind" IN ('TEXT', 'POLL')
+        AND m."deletedAt" IS NULL AND m."kind" IN ('TEXT', 'POLL', 'LEAD')
         AND m."searchVector" @@ to_tsquery('simple', ${query})
         AND (${q.conversationId ?? null}::uuid IS NULL OR m."conversationId" = ${q.conversationId ?? null}::uuid)
         AND (${q.senderId ?? null}::text IS NULL OR m."senderId" = ${q.senderId ?? null})

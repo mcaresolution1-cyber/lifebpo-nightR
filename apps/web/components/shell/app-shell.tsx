@@ -10,7 +10,10 @@ import {
   CompassIcon,
   FolderIcon,
   HashIcon,
+  ClockIcon,
   HomeIcon,
+  KanbanSquareIcon,
+  TrophyIcon,
   MenuIcon,
   PlusIcon,
   SearchIcon,
@@ -155,6 +158,9 @@ export function AppShell({
   const nav = [
     { href: base, label: t("Home"), icon: HomeIcon, exact: true },
     { href: `${base}/people`, label: t("People"), icon: UsersIcon },
+    ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
+    ...(permissions.leads ? [{ href: `${base}/leads`, label: t("Leads"), icon: KanbanSquareIcon }] : []),
+    ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
     ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
   ];
 

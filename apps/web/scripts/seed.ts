@@ -10,9 +10,18 @@ import {
   createChannel,
   createNote,
   createPoll,
+  createLead,
   createTodo,
   getAllowedDomains,
   loadActorById,
+  localDay,
+  moveLead,
+  piiConfigured,
+  saveShift,
+  setRoster,
+  setTarget,
+  periodStart,
+  addDays,
   ROLES,
   sendMessage,
 } from "@teamhub/core";
@@ -129,6 +138,55 @@ async function main() {
     await createTodo(ownerActor, { conversationId: general.id, title, priority, assigneeId: assignee.userId });
   }
   await createNote(ownerActor, general.id, { title: "Team handbook" });
+
+  // Operations: shifts with this week's roster, campaign leads with fake customers, and targets.
+  const morning = await saveShift(ownerActor, null, { name: "Morning", startMinute: 9 * 60, endMinute: 18 * 60 });
+  const night = await saveShift(ownerActor, null, { name: "Night", startMinute: 20 * 60, endMinute: 5 * 60, breakMinutes: 45 });
+  const [nightTeam, solarTeam] = [teams[5]!, teams[6]!];
+  const teamOf = async (teamId: string) =>
+    (await prisma.teamMember.findMany({ where: { teamId }, select: { userId: true } })).map((m) => m.userId);
+  const nightPeople = new Set(await teamOf(nightTeam.id));
+  const floor = accounts.filter((a) => a.role === "AGENT" || a.role === "TEAM_LEAD");
+  const monday = periodStart("WEEK", localDay("Asia/Karachi"));
+  for (const [shift, people] of [
+    [night, floor.filter((a) => nightPeople.has(a.userId))],
+    [morning, floor.filter((a) => !nightPeople.has(a.userId))],
+  ] as const) {
+    if (people.length)
+      await setRoster(ownerActor, {
+        userIds: people.map((a) => a.userId),
+        shiftId: shift.id,
+        from: monday,
+        to: addDays(monday, 4),
+      });
+  }
+
+  const solarPeople = await teamOf(solarTeam.id);
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CONVERTED", period: "DAY", value: 5, perPerson: 1 });
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CREATED", period: "WEEK", value: 40 });
+  if (piiConfigured()) {
+    const leadsChannel = await createChannel(ownerActor, {
+      name: "solar-leads",
+      category: "PROJECT",
+      purpose: "Solar Day lead updates",
+      memberIds: solarPeople,
+    });
+    const solarAgents = accounts.filter((a) => a.role === "AGENT" && solarPeople.includes(a.userId));
+    const path = ["VERIFICATION", "VALIDATION", "CLOSER", "CONVERTED"] as const;
+    for (let i = 0; i < 8 && solarAgents.length; i++) {
+      const creator = await loadActorById(solarAgents[i % solarAgents.length]!.userId, ws.id);
+      // 555-01xx numbers are reserved for fiction.
+      const lead = await createLead(creator, {
+        customerName: faker.person.fullName(),
+        phone: `+1 202 555 01${String(10 + i).padStart(2, "0")}`,
+        dob: faker.date.birthdate({ min: 30, max: 75, mode: "age" }).toISOString().slice(0, 10),
+        address: `${faker.location.streetAddress()}, ${faker.location.city()}`,
+        conversationId: leadsChannel.id,
+        campaignId: solarTeam.id,
+      });
+      for (const stage of path.slice(0, i % 5)) await moveLead(creator, lead.id, { stage });
+    }
+  }
 
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
   for (const role of ROLES) {

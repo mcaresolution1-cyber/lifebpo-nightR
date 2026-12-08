@@ -6,6 +6,7 @@ import {
   listMembers,
   listMyConversations,
   listMyWorkspaces,
+  piiConfigured,
   ROLE_LABEL,
   ROLES,
 } from "@teamhub/core";
@@ -67,6 +68,9 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           createPublicChannel: can(actor, "channel.create.public"),
           createPrivateChannel: can(actor, "channel.create.private"),
           postAnnouncements: can(actor, "announcement.post"),
+          attendance: can(actor, "attendance.manage"),
+          leads: can(actor, "lead.manage") && piiConfigured(),
+          leaderboard: actor.role !== "GUEST",
           adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
         }}
         conversations={conversations}

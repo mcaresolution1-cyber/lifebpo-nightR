@@ -34,6 +34,10 @@ export interface ShellPermissions {
   createPublicChannel: boolean;
   createPrivateChannel: boolean;
   postAnnouncements: boolean;
+  /** Operations pages: shifts and attendance, the lead board, team leaderboards. */
+  attendance: boolean;
+  leads: boolean;
+  leaderboard: boolean;
   /** First admin console page I may open, or null. */
   adminHref: string | null;
 }

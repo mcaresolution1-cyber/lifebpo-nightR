@@ -137,9 +137,9 @@ teamhub/
 - `RetentionPolicy` workspaceId, scope (WORKSPACE|CONVERSATION), days
 
 **Operations**
-- `Shift`, `ShiftAssignment`, `Attendance` (checkIn, checkOut, lateMinutes), `Break`
-- `Lead` id, workspaceId, campaignTeamId, stage (NEW|VERIFICATION|VALIDATION|CLOSER|CONVERTED|REJECTED), assigneeId, fullName, phoneEnc, phoneHash (for duplicate detection), dobEnc, addressEnc, fields json; `LeadEvent` (stage history); `NumberCheck` leadId, provider, result, checkedAt
-- `Target` teamId, period, metric, value
+- `Shift` (start/end minutes in the workspace time zone, grace, break allowance), `RosterEntry` (person, day, shift), `Attendance` (day, copied shift times, checkIn, checkOut, lateMinutes, note), `AttendanceBreak`
+- `Lead` id, workspaceId, number (L-1001…), conversationId (channel for stage cards), campaignId, stage (NEW|VERIFICATION|VALIDATION|CLOSER|CONVERTED|REJECTED), assigneeId, customerName, phoneEnc, phoneHash (keyed hash for duplicates and do-not-call matches), phoneLast4, dobEnc, addressEnc, duplicateOfId, numberCheck status/source/detail/checkedAt, convertedById; `LeadEvent` (history, never personal data); `DncEntry` (internal do-not-call list: hash, last 4 digits, reason)
+- `Target` teamId, metric (LEADS_CREATED|LEADS_CONVERTED), period (DAY|WEEK|MONTH), value, perPerson
 
 Sensitive fields are encrypted with AES-256-GCM (app-level envelope keys from the environment / KMS), and blind-indexed with HMAC for duplicate lookup.
 
@@ -200,11 +200,12 @@ Rooms: `user:{id}` (all of a user's devices), `conv:{id}` (members only), `ws:{i
 | View unmasked lead PII | ✔ | ✔ | ✔ | ✔ | ✖ (masked) | assigned leads only | ✖ |
 | Manage leads / move stage | ✔ | ✔ | ✔ | ✔ | ✔ | assigned leads | ✖ |
 | Manage shifts / attendance | ✔ | ✔ | ✔ | ✔ | own team | self check-in | ✖ |
+| Set team targets | ✔ | ✔ | own dept | own teams | own team | ✖ | ✖ |
 | View analytics | ✔ | ✔ | own dept | own teams | ✖ | ✖ | ✖ |
 | View audit log / set retention | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | Manage integrations / bots | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 
-Channel-level admins can additionally rename, set the purpose, add or remove members, pin, and archive their channel. Every view and export of unmasked PII is written to `SensitiveAccessLog` and the audit log.
+Channel-level admins can additionally rename, set the purpose, add or remove members, pin, and archive their channel. Every view and export of unmasked PII is written to the audit log (`lead.pii_viewed`, `lead.exported`).
 
 ---
 
