@@ -48,6 +48,7 @@ get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- | sed -e '
 
 [[ $EUID -eq 0 ]] || die "Run with sudo: sudo bash infra/deploy/setup-server.sh"
 [[ -f docker-compose.yml && -f .env.example ]] || die "Run this from the TeamHub repository checkout."
+# shellcheck source=/dev/null
 . /etc/os-release
 [[ ${ID:-} == ubuntu ]] || warn "Tested on Ubuntu; continuing on ${PRETTY_NAME:-this system}."
 
