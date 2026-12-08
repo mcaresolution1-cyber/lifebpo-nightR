@@ -504,6 +504,8 @@ function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): C
     mentions: counts.get(c.id)?.mentions ?? 0,
     pinned: row.pinnedAt !== null,
     myRole: row.role,
+    notifyLevel: row.notifyLevel,
+    mutedUntil: row.mutedUntil?.toISOString() ?? null,
     archived: c.archivedAt !== null,
     lastMessage: last
       ? {
@@ -590,6 +592,8 @@ export async function unreadTotalsForUser(userId: string): Promise<Record<string
       AND m."kind" = 'TEXT' AND m."senderId" IS DISTINCT FROM cm."userId"
     WHERE cm."userId" = ${userId}
       AND (cm."hiddenAt" IS NULL OR c."lastMessageAt" > cm."hiddenAt")
+      -- Muted and silenced chats do not add to the workspace badge.
+      AND (cm."mutedUntil" IS NULL OR cm."mutedUntil" <= now()) AND cm."notifyLevel" <> 'NONE'
     GROUP BY w."slug"`;
   return Object.fromEntries(rows.map((r) => [r.slug, Number(r.unread)]));
 }

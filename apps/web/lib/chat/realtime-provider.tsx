@@ -4,13 +4,19 @@ import type {
   ClientToServerEvents,
   ConversationSummaryDTO,
   MessageDTO,
+  NotificationDTO,
+  NotificationPrefsDTO,
   ServerToClientEvents,
 } from "@teamhub/core/realtime-types";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
+import { useT } from "@/lib/i18n/client";
+import { showDesktopNotification } from "@/lib/notify/desktop";
+import { playSound } from "@/lib/notify/sounds";
+import { useCustomStatus } from "@/lib/notify/status";
 import { api, ApiError } from "./api-client";
 import { applyMessageToList, applyReceipt, setMyReadSeq, upsertMessages } from "./cache";
 import { keys, type MessagesCache } from "./keys";
@@ -46,6 +52,19 @@ export function useChat(): ChatContext {
 }
 
 const ACK_TIMEOUT_MS = 10_000;
+
+/** With several tabs open, only the first one to see a notification alerts. */
+function claimOnce(messageId: string): boolean {
+  try {
+    const key = "teamhub-alerted";
+    const seen = JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
+    if (seen.includes(messageId)) return false;
+    localStorage.setItem(key, JSON.stringify([messageId, ...seen].slice(0, 50)));
+    return true;
+  } catch {
+    return true;
+  }
+}
 const AWAY_AFTER_HIDDEN_MS = 5 * 60_000;
 const AWAY_AFTER_IDLE_MS = 10 * 60_000;
 
@@ -101,12 +120,21 @@ function ChatProviderInner({
       transports: ["websocket", "polling"],
     }),
   );
+  const t = useT();
+  const { data: prefs } = useQuery({
+    queryKey: keys.prefs(slug),
+    queryFn: () => api<NotificationPrefsDTO>(`/api/w/${slug}/me/prefs`),
+    staleTime: Infinity,
+  });
+  const prefsRef = useRef(prefs);
+  const tRef = useRef(t);
   const viewing = useRef<string | null>(null);
   const inFlight = useRef(new Set<string>());
   const deliveredTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // Read through a ref so a refreshed member list never forces a socket reconnect.
   const namesRef = useRef(names);
   const flushRef = useRef<() => void>(() => {});
+  const notifyRef = useRef<(n: NotificationDTO) => void>(() => {});
 
   // ── outbox flushing ────────────────────────────────────────
   function flush() {
@@ -163,10 +191,34 @@ function ChatProviderInner({
       );
   }
 
+  // ── incoming notifications ─────────────────────────────────
+  // The server already applied mute, notification level and Do Not Disturb; here we only decide how to alert.
+  function notify(n: NotificationDTO) {
+    const p = prefsRef.current;
+    const lookingAtIt = viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
+    if (lookingAtIt || !claimOnce(n.messageId)) return;
+    if (!p || p.sound !== "none") playSound(p?.sound ?? "chime");
+    if (document.visibilityState === "visible") {
+      toast(n.title, {
+        description: n.body,
+        action: { label: tRef.current("Open"), onClick: () => router.push(n.url) },
+      });
+    }
+    // In the background or behind another window: a system notification as well, if wanted.
+    if (p?.desktop && (document.visibilityState !== "visible" || !document.hasFocus())) {
+      void showDesktopNotification({ title: n.title, body: n.body, tag: n.conversationId, url: n.url }, (url) =>
+        router.push(url),
+      );
+    }
+  }
+
   useLayoutEffect(() => {
     viewing.current = currentConversationId(pathname);
     namesRef.current = names;
     flushRef.current = flush;
+    prefsRef.current = prefs;
+    notifyRef.current = notify;
+    tRef.current = t;
   });
 
   // ── socket lifecycle ───────────────────────────────────────
@@ -221,8 +273,9 @@ function ChatProviderInner({
         viewing: isViewing,
         senderName: m.senderId ? namesRef.current[m.senderId] : null,
       });
-      if (!found) {
-        // A conversation from another workspace, or one not in the list yet (e.g. a hidden DM reappearing).
+      if (!found || qc.isFetching({ queryKey: keys.conversations(slug) }) > 0) {
+        // Not in the list yet (e.g. a hidden DM reappearing), or a list refetch already in flight would overwrite
+        // this update with older data: refetch (cancelling the stale request).
         void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       }
       void qc.invalidateQueries({ queryKey: keys.unreadTotals() });
@@ -256,7 +309,24 @@ function ChatProviderInner({
     s.on("typing", (t) => useTyping.getState().set(typingKey(t.conversationId, t.threadId), t.userId, t.typing));
     s.on("attachment:updated", (a) => useUploadStatus.getState().set(a));
     s.on("favorites:changed", () => void qc.invalidateQueries({ queryKey: keys.favorites(slug) }));
-    s.on("presence:changed", (p) => usePresence.getState().merge({ [p.userId]: p.state }));
+    s.on("presence:changed", (p) => {
+      const before = usePresence.getState().states[p.userId] ?? "offline";
+      usePresence.getState().merge({ [p.userId]: p.state });
+      // "Tell me when they come online" for coworkers on my watch list.
+      if (before === "offline" && p.state !== "offline" && prefsRef.current?.watchUserIds.includes(p.userId)) {
+        const name = namesRef.current[p.userId] ?? tRef.current("A coworker");
+        const title = tRef.current("{name} is online", { name });
+        toast(title);
+        if (prefsRef.current.sound !== "none") playSound(prefsRef.current.sound);
+        if (prefsRef.current.desktop && document.visibilityState !== "visible") {
+          void showDesktopNotification({ title, body: "", tag: `online:${p.userId}`, url: `/w/${slug}/people` });
+        }
+      }
+    });
+
+    s.on("status:changed", ({ userId, status }) => useCustomStatus.getState().merge({ [userId]: status }));
+    s.on("prefs:changed", (p) => qc.setQueryData(keys.prefs(slug), p));
+    s.on("notification", (n) => notifyRef.current(n));
 
     s.on("conversation:changed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });

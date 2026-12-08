@@ -95,7 +95,7 @@ function EmojiGrid({ onPick }: { onPick: (emoji: string) => void }) {
   return (
     <div className="flex w-[19rem] flex-col gap-2">
       <Input autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search emoji" />
-      <div className="h-64 overflow-y-auto pr-1" role="listbox" aria-label="Emoji">
+      <div className="h-64 overflow-y-auto pe-1" role="listbox" aria-label="Emoji">
         {failed ? (
           <p className="p-2 text-sm text-destructive">Could not load emoji.</p>
         ) : !groups ? (

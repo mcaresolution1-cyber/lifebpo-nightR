@@ -8,11 +8,13 @@ export async function register() {
     );
     return;
   }
-  const [{ setRealtimePublisher, setFileJobQueue }, { createEmitterPublisher, createFileJobQueue }] = await Promise.all([
-    import("@teamhub/core"),
-    import("@teamhub/realtime-bus"),
-  ]);
+  const [
+    { setRealtimePublisher, setFileJobQueue, setNotifyQueue },
+    { createEmitterPublisher, createFileJobQueue, createNotifyQueue },
+  ] = await Promise.all([import("@teamhub/core"), import("@teamhub/realtime-bus")]);
   setRealtimePublisher(createEmitterPublisher(redisUrl).publisher);
   // Uploads are handed to the worker (virus scan, thumbnails) through this queue.
   setFileJobQueue(createFileJobQueue(redisUrl).queue);
+  // New messages are handed to the worker, which sends in-app alerts and Web Push.
+  setNotifyQueue(createNotifyQueue(redisUrl).queue);
 }

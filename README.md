@@ -8,14 +8,16 @@ The design (architecture, data model, socket events, permission matrix and deliv
 
 ## Status
 
-**Phases 1–3 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
+**Phases 1–4 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
 administration, audit log, realtime chat (channels, direct and group messages, presence, unread counts and read
-receipts), and rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites).
+receipts), rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites), and
+notifications and preferences (custom status, Do Not Disturb, sounds, desktop and push alerts, per-chat mute, email
+digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, installable app).
 
 | Works now                                                                                        | Comes later                                           |
 | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
 | Sign in with a company email + password (Google sign-in optional)                                | GIF search (needs a GIF provider API key)             |
-| Invite-only sign-up from emailed links, 7-day expiry, revoke                                     | Notifications, PWA, Urdu/RTL (Phase 4)                |
+| Invite-only sign-up from emailed links, 7-day expiry, revoke                                     | Incoming-call ringer (with calls, Phase 6)            |
 | Password reset and change (signs out other devices)                                              | To-dos, notes, reminders, polls (Phase 5)             |
 | Workspaces, workspace switcher with unread badges                                                | Calls and screen share (Phase 6)                      |
 | Roles (Owner → Guest) with a default permission matrix                                           | Admin console, retention, hardening (Phase 7)         |
@@ -35,6 +37,20 @@ receipts), and rich messaging (formatting, mentions, reactions, threads, files, 
 | Files: paste, drop or attach; virus scan (ClamAV); image previews and lightbox; download         |                                                       |
 | Search panel: messages (by person, conversation, dates), files, people, channels                 |                                                       |
 | Files panel (shared / pinned, by type, per chat or everywhere) and Favorites panel               |                                                       |
+| Custom status with emoji and auto-clear; shown in the directory, chat headers and messages       |                                                       |
+| In-app alerts with sounds (synthesized, no audio files); desktop notifications; Web Push         |                                                       |
+| Per-chat level (all / mentions only / nothing) and mute for a while or until unmuted             |                                                       |
+| Do Not Disturb schedule (days and hours, your time zone) and "pause notifications" for a while   |                                                       |
+| "Tell me when they're online" alerts for chosen coworkers; hourly or daily email digests         |                                                       |
+| English and Urdu (right-to-left); time zone; keyboard shortcuts with a help overlay (Ctrl /)     |                                                       |
+| Connection check page with a copyable report; installable app (PWA) with an offline page         |                                                       |
+
+Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
+tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
+needs VAPID keys in `.env` (see below); without them everything else still works. Urdu covers the app's navigation,
+chat, settings and help screens; admin screens and sign-in pages are still English. Interface strings are keyed by
+their English text, so anything not yet translated shows in English, and a test fails if a translated screen is
+missing an Urdu entry.
 
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7). GIF search is not
@@ -71,7 +87,9 @@ Open http://localhost:3000 (or your `SITE_ADDRESS`). Caddy serves the app and fo
 service, so browsers use one origin. Files are stored in MinIO (never exposed directly: every download goes through
 the app's access check) and scanned by ClamAV before anyone can open them. ClamAV downloads its signatures on first
 start, which takes a few minutes; until then new files show "Checking file…". Set `FILE_SCANNING=off` to skip scanning.
-Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
+For push notifications, generate VAPID keys once and put them in `.env` as `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`); keep them, since new keys sign every device out of push.
+Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
 `SMTP_URL` points at your real mail relay.
 
 ## Develop locally
@@ -130,7 +148,7 @@ storage test runs when `TEST_S3_ENDPOINT` points at MinIO or another S3 emulator
 ```
 apps/web               Next.js app (App Router): auth, pages, chat UI, JSON API under /api/w/[slug]
 apps/realtime          Socket.IO service: auth from the session cookie, rooms, presence, typing, receipts
-apps/worker            BullMQ worker: virus scanning (ClamAV) and image previews for uploads
+apps/worker            BullMQ worker: virus scanning, image previews, notification fan-out (Web Push), email digests
 packages/core          Domain services and authorization, shared by every app
 packages/db            Prisma schema, migrations and client
 packages/realtime-bus  Publishes events to sockets from the web app (via Redis) or the socket service

@@ -1,4 +1,4 @@
-import { FILE_QUEUE, type FileJobQueue } from "@teamhub/core";
+import { FILE_QUEUE, type FileJobQueue, NOTIFY_QUEUE, type NotifyQueue } from "@teamhub/core";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 
@@ -35,4 +35,43 @@ export function createFileJobQueue(redisUrl: string): { queue: FileJobQueue; clo
       connection.disconnect();
     },
   };
+}
+
+export interface NotifyJobData {
+  messageId: string;
+}
+
+/** Producer for message notifications (web app and realtime service; the worker consumes). */
+export function createNotifyQueue(redisUrl: string): { queue: NotifyQueue; close: () => Promise<void> } {
+  const connection = bullConnection(redisUrl);
+  connection.on("error", (e) => console.error("[jobs] redis error:", e.message));
+  const q = new Queue<NotifyJobData>(NOTIFY_QUEUE, { connection });
+  return {
+    queue: {
+      async messageCreated(messageId) {
+        await q.add(
+          "message",
+          { messageId },
+          {
+            jobId: messageId,
+            attempts: 3,
+            backoff: { type: "exponential", delay: 2_000 },
+            removeOnComplete: 1_000,
+            removeOnFail: 5_000,
+          },
+        );
+      },
+    },
+    close: async () => {
+      await q.close();
+      connection.disconnect();
+    },
+  };
+}
+
+/** Same key layout as the realtime service's presence: a user is online while a connection entry is unexpired. */
+export async function onlineUserIds(redis: Redis, userIds: string[]): Promise<Set<string>> {
+  const now = Date.now();
+  const counts = await Promise.all(userIds.map((id) => redis.zcount(`presence:conns:${id}`, now, "+inf")));
+  return new Set(userIds.filter((_, i) => (counts[i] ?? 0) > 0));
 }

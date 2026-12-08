@@ -1,3 +1,4 @@
+import type { CustomStatusDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
 
 export interface ShellWorkspace {
@@ -15,6 +16,7 @@ export interface ShellMember {
   image: string | null;
   role: Role;
   jobTags: string[];
+  customStatus: CustomStatusDTO | null;
 }
 
 export interface ShellUser {

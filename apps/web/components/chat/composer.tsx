@@ -13,6 +13,7 @@ import { discardUploaded, type UploadHandle, uploadFile } from "@/lib/chat/uploa
 import { FileCard } from "./attachments";
 import { EmojiPicker } from "./emoji-picker";
 import { type Mentionable, MessageEditor, type MessageEditorHandle } from "./message-editor";
+import { useT } from "@/lib/i18n/client";
 
 const TYPING_REFRESH_MS = 3_000;
 const TYPING_IDLE_MS = 4_000;
@@ -64,6 +65,7 @@ export function Composer({
   allowSpecialMentions: boolean;
   compact?: boolean;
 }) {
+  const t = useT();
   const { socket, slug, names, myId, perms, uploadsEnabled } = useChat();
   const send = useSendMessage(conversationId);
   const key = typingKey(conversationId, threadId);
@@ -105,19 +107,19 @@ export function Composer({
       .map((m) => ({ id: m.userId, label: m.name, image: m.image, hint: m.email.split("@")[0] }));
     const special: Mentionable[] = [];
     if (allowSpecialMentions && perms.mentionChannel)
-      special.push({ id: "channel", label: "channel", hint: "Everyone in this channel" });
-    if (allowSpecialMentions && perms.mentionAll) special.push({ id: "all", label: "all", hint: "Everyone, including away" });
+      special.push({ id: "channel", label: "channel", hint: t("Everyone in this channel") });
+    if (allowSpecialMentions && perms.mentionAll) special.push({ id: "all", label: "all", hint: t("Everyone, including away") });
     return [...special, ...people];
-  }, [members, myId, allowSpecialMentions, perms]);
+  }, [members, myId, allowSpecialMentions, perms, t]);
 
   const addFiles = useCallback(
     (files: File[]) => {
       if (!uploadsEnabled) {
-        toast.error("File sharing is not set up on this server.");
+        toast.error(t("File sharing is not set up on this server."));
         return;
       }
       const room = MAX_ATTACHMENTS_PER_MESSAGE - uploads.length;
-      if (files.length > room) toast.error(`Up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+      if (files.length > room) toast.error(t("Up to {n} files per message.", { n: MAX_ATTACHMENTS_PER_MESSAGE }));
       for (const file of files.slice(0, Math.max(room, 0))) {
         const localId = crypto.randomUUID();
         const handle = uploadFile(slug, conversationId, file, (progress) =>
@@ -133,12 +135,12 @@ export function Composer({
           (e: unknown) => {
             setUploads((u) => u.filter((x) => x.localId !== localId));
             if (!(e instanceof DOMException && e.name === "AbortError"))
-              toast.error(`${file.name}: ${e instanceof Error ? e.message : "Upload failed."}`);
+              toast.error(`${file.name}: ${e instanceof Error ? e.message : t("Upload failed.")}`);
           },
         );
       }
     },
-    [uploadsEnabled, uploads.length, slug, conversationId],
+    [uploadsEnabled, uploads.length, slug, conversationId, t],
   );
 
   const removeUpload = (u: PendingUpload) => {
@@ -153,16 +155,16 @@ export function Composer({
 
   const submit = (doc: RichDoc, plain: string): boolean => {
     if (uploading) {
-      toast.message("Wait for the upload to finish.");
+      toast.message(t("Wait for the upload to finish."));
       return false;
     }
     if (blocked) {
-      toast.error("Remove the blocked file first.");
+      toast.error(t("Remove the blocked file first."));
       return false;
     }
     if (!plain.trim() && !ready.length) return false;
     if (plain.length > MAX_MESSAGE_LENGTH) {
-      toast.error(`Messages can be up to ${MAX_MESSAGE_LENGTH.toLocaleString()} characters.`);
+      toast.error(t("Messages can be up to {n} characters.", { n: MAX_MESSAGE_LENGTH.toLocaleString() }));
       return false;
     }
     send({ content: doc, body: plain, parentId: threadId, quotedId: quote?.id, attachments: ready });
@@ -179,7 +181,7 @@ export function Composer({
     return <div className="border-t px-4 py-3 text-center text-sm text-muted-foreground">{disabledReason}</div>;
   }
 
-  const quotedName = quote ? (quote.senderId ? (names[quote.senderId] ?? "Former member") : "TeamHub") : "";
+  const quotedName = quote ? (quote.senderId ? (names[quote.senderId] ?? t("Former member")) : "TeamHub") : "";
 
   return (
     <div
@@ -196,17 +198,17 @@ export function Composer({
       <div className="rounded-lg border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
         {quote ? (
           <div
-            className="mb-2 flex items-start gap-2 rounded-md border-l-4 border-primary/50 bg-muted/60 px-2 py-1 text-xs"
+            className="mb-2 flex items-start gap-2 rounded-md border-s-4 border-primary/50 bg-muted/60 px-2 py-1 text-xs"
             data-testid="quote-banner"
           >
             <QuoteIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className="font-medium">Replying to {quotedName}</p>
+              <p className="font-medium">{t("Replying to {name}", { name: quotedName })}</p>
               <p className="line-clamp-2 text-muted-foreground">{quote.body}</p>
             </div>
             <button
               type="button"
-              aria-label="Cancel quote"
+              aria-label={t("Cancel quote")}
               className="rounded p-0.5 text-muted-foreground hover:bg-accent"
               onClick={() => useQuote.getState().set(key, null)}
             >
@@ -269,13 +271,13 @@ export function Composer({
           }}
           actions={
             <>
-              <EmojiPicker align="end" onPick={(e) => editor.current?.insertText(e)} label="Insert emoji" />
+              <EmojiPicker align="end" onPick={(e) => editor.current?.insertText(e)} label={t("Insert emoji")} />
               {uploadsEnabled ? (
                 <>
                   <button
                     type="button"
-                    aria-label="Attach files"
-                    title="Attach files"
+                    aria-label={t("Attach files")}
+                    title={t("Attach files")}
                     className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={() => fileInput.current?.click()}
                   >
@@ -297,7 +299,7 @@ export function Composer({
               <Button
                 type="button"
                 size="icon-sm"
-                aria-label="Send"
+                aria-label={t("Send")}
                 disabled={(empty && !ready.length) || uploading}
                 onClick={() => {
                   const doc = editor.current?.getDoc();
@@ -312,7 +314,8 @@ export function Composer({
       </div>
       {compact ? null : (
         <p className="mt-1 hidden text-[11px] text-muted-foreground sm:block">
-          Enter to send · Shift+Enter for a new line · @ to mention{uploadsEnabled ? " · paste or drop files to attach" : ""}
+          {t("Enter to send · Shift+Enter for a new line · @ to mention")}
+          {uploadsEnabled ? ` · ${t("paste or drop files to attach")}` : ""}
         </p>
       )}
     </div>

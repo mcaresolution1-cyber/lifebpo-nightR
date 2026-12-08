@@ -37,7 +37,7 @@ export function PinsButton({ conversationId }: { conversationId: string }) {
                 <li key={m.id}>
                   <button
                     type="button"
-                    className="block w-full rounded p-2 text-left hover:bg-accent"
+                    className="block w-full rounded p-2 text-start hover:bg-accent"
                     onClick={() => {
                       useJump.getState().jump(conversationId, m.id);
                       setOpen(false);
@@ -47,7 +47,7 @@ export function PinsButton({ conversationId }: { conversationId: string }) {
                       <span className="font-medium text-foreground">
                         {m.senderId ? (names[m.senderId] ?? "Former member") : "TeamHub"}
                       </span>
-                      <span className="ml-auto">{shortTime(m.createdAt)}</span>
+                      <span className="ms-auto">{shortTime(m.createdAt)}</span>
                     </span>
                     <span className="line-clamp-3 text-sm">
                       {m.body || (m.attachments[0] ? `📎 ${m.attachments[0].name}` : "")}

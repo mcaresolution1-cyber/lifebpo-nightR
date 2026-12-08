@@ -12,6 +12,7 @@ export const keys = {
   files: (slug: string, params: Record<string, string>) => ["files", slug, params] as const,
   search: (slug: string, params: Record<string, string>) => ["search", slug, params] as const,
   unreadTotals: () => ["unread-totals"] as const,
+  prefs: (slug: string) => ["prefs", slug] as const,
 };
 
 /** A contiguous window of the main timeline. `hasNewer` is true after jumping to an older message. */

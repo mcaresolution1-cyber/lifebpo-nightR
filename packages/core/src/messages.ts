@@ -17,6 +17,7 @@ import { type Actor, can, scopeOf } from "./context";
 import { loadMembership, nextSeq } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
+import { queueMessageNotifications } from "./notify-queue";
 import { messageInclude, toMessageDTO } from "./message-dto";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -198,6 +199,7 @@ export async function sendMessage(actor: Actor, input: SendMessagePayload): Prom
 
   const { message, parent } = result;
   realtime().toConversation(conversationId, "message:new", message);
+  queueMessageNotifications(message.id);
   if (parent) realtime().toConversation(conversationId, "message:updated", parent);
   else {
     realtime().toConversation(conversationId, "receipt:updated", {
@@ -446,6 +448,7 @@ export async function forwardMessage(
       return toMessageDTO(await tx.message.findUniqueOrThrow({ where: { id: created.id }, include: messageInclude }));
     });
     realtime().toConversation(conversationId, "message:new", dto);
+    queueMessageNotifications(dto.id);
     out.push(dto);
   }
   return out;

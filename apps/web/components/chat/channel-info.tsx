@@ -17,6 +17,7 @@ import { useConversationActions, useMembers } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { PeoplePicker } from "./people-picker";
 import { PresenceDot } from "./presence-dot";
+import { StatusBadge } from "./custom-status";
 
 export function AddMembersDialog({
   conversation,
@@ -112,7 +113,7 @@ export function ChannelInfo({
   };
 
   return (
-    <aside aria-label="Conversation details" className="flex w-full flex-col border-l bg-background sm:w-80">
+    <aside aria-label="Conversation details" className="flex w-full flex-col border-s bg-background sm:w-80">
       <div className="flex items-center justify-between border-b px-4 py-3">
         <h2 className="text-sm font-semibold">Details</h2>
         <Button variant="ghost" size="icon-sm" aria-label="Close details" onClick={onClose}>
@@ -200,7 +201,7 @@ export function ChannelInfo({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">
                     {m.name}
-                    {m.userId === myId ? " (you)" : ""}
+                    {m.userId === myId ? " (you)" : ""} <StatusBadge userId={m.userId} />
                   </span>
                   {people.get(m.userId)?.jobTags[0] ? (
                     <span className="block truncate text-xs text-muted-foreground">
@@ -217,17 +218,17 @@ export function ChannelInfo({
                     >
                       •••
                     </summary>
-                    <div className="absolute right-0 z-10 mt-1 grid w-44 gap-1 rounded-md border bg-popover p-1 text-sm shadow-md">
+                    <div className="absolute end-0 z-10 mt-1 grid w-44 gap-1 rounded-md border bg-popover p-1 text-sm shadow-md">
                       <button
                         type="button"
-                        className="rounded px-2 py-1 text-left hover:bg-accent"
+                        className="rounded px-2 py-1 text-start hover:bg-accent"
                         onClick={() => run(() => actions.setAdmin(m.userId, m.role !== "ADMIN"), "Updated")}
                       >
                         {m.role === "ADMIN" ? "Remove admin" : "Make admin"}
                       </button>
                       <button
                         type="button"
-                        className="rounded px-2 py-1 text-left text-destructive hover:bg-accent"
+                        className="rounded px-2 py-1 text-start text-destructive hover:bg-accent"
                         onClick={() => run(() => actions.removeMember(m.userId), `${m.name} removed`)}
                       >
                         Remove from channel

@@ -1,40 +1,83 @@
-import { FILE_QUEUE, getStorage, scanningEnabled, setRealtimePublisher } from "@teamhub/core";
-import { bullConnection, createEmitterPublisher, type FileJobData } from "@teamhub/realtime-bus";
-import { Worker } from "bullmq";
+import {
+  deliverMessageNotifications,
+  FILE_QUEUE,
+  getStorage,
+  NOTIFY_QUEUE,
+  runEmailDigests,
+  scanningEnabled,
+  sendMail,
+  setRealtimePublisher,
+} from "@teamhub/core";
+import {
+  bullConnection,
+  createEmitterPublisher,
+  type FileJobData,
+  type NotifyJobData,
+  onlineUserIds,
+} from "@teamhub/realtime-bus";
+import { Queue, Worker } from "bullmq";
 import { ClamdScanner } from "./clamd";
+import { createWebPushSender } from "./notify";
 import { markFailed, processAttachment } from "./process";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) throw new Error("REDIS_URL is not set");
-const configured = getStorage();
-if (!configured) {
-  // Uploads are off without storage, so there is nothing to process. Exit cleanly (e.g. under `pnpm dev`).
-  console.log("[worker] file storage is not configured (STORAGE_DRIVER / S3_BUCKET / LOCAL_STORAGE_DIR); nothing to do");
-  process.exit(0);
-}
-const storage = configured;
-const scanner = scanningEnabled()
-  ? new ClamdScanner(process.env.CLAMAV_HOST ?? "localhost", Number(process.env.CLAMAV_PORT ?? 3310))
-  : null;
 
 const bus = createEmitterPublisher(redisUrl);
 setRealtimePublisher(bus.publisher);
+const presenceRedis = bullConnection(redisUrl);
+const closers: (() => Promise<unknown>)[] = [];
 
-const worker = new Worker<FileJobData>(FILE_QUEUE, (job) => processAttachment(job.data.attachmentId, { storage, scanner }), {
-  connection: bullConnection(redisUrl),
-  concurrency: Number(process.env.WORKER_CONCURRENCY ?? 4),
-});
-worker.on("completed", (job, result) => console.log(`[worker] ${job.data.attachmentId}: ${String(result)}`));
-worker.on("failed", (job, err) => {
-  console.error(`[worker] ${job?.data.attachmentId} attempt ${job?.attemptsMade}: ${err.message}`);
-  if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) void markFailed(job.data.attachmentId);
-});
-console.log(`[worker] processing "${FILE_QUEUE}" (scanning ${scanner ? "on" : "off"}, storage ${storage.driver})`);
+// ── Notifications: in-app events, Web Push, email digests ──
+const push = createWebPushSender();
+const notifyWorker = new Worker<NotifyJobData>(
+  NOTIFY_QUEUE,
+  async (job) => {
+    if (job.name === "digest") return runEmailDigests(sendMail);
+    return deliverMessageNotifications(job.data.messageId, { push, isOnline: (ids) => onlineUserIds(presenceRedis, ids) });
+  },
+  { connection: bullConnection(redisUrl), concurrency: Number(process.env.NOTIFY_CONCURRENCY ?? 8) },
+);
+notifyWorker.on("failed", (job, err) => console.error(`[worker] notify ${job?.id}: ${err.message}`));
+closers.push(() => notifyWorker.close());
+
+// Digest check every 15 minutes (each person's hourly/daily schedule is tracked in the database).
+const scheduler = new Queue(NOTIFY_QUEUE, { connection: bullConnection(redisUrl) });
+await scheduler.upsertJobScheduler("email-digest", { every: 15 * 60_000 }, { name: "digest", data: { messageId: "" } });
+closers.push(() => scheduler.close());
+console.log(`[worker] notifications on (web push ${push ? "on" : "off: set VAPID keys"})`);
+
+// ── Files: virus scanning and previews (only when file storage is configured) ──
+const storage = getStorage();
+if (storage) {
+  const scanner = scanningEnabled()
+    ? new ClamdScanner(process.env.CLAMAV_HOST ?? "localhost", Number(process.env.CLAMAV_PORT ?? 3310))
+    : null;
+  const fileWorker = new Worker<FileJobData>(
+    FILE_QUEUE,
+    (job) => processAttachment(job.data.attachmentId, { storage, scanner }),
+    {
+      connection: bullConnection(redisUrl),
+      concurrency: Number(process.env.WORKER_CONCURRENCY ?? 4),
+    },
+  );
+  fileWorker.on("completed", (job, result) => console.log(`[worker] ${job.data.attachmentId}: ${String(result)}`));
+  fileWorker.on("failed", (job, err) => {
+    console.error(`[worker] ${job?.data.attachmentId} attempt ${job?.attemptsMade}: ${err.message}`);
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) void markFailed(job.data.attachmentId);
+  });
+  closers.push(() => fileWorker.close());
+  console.log(`[worker] processing "${FILE_QUEUE}" (scanning ${scanner ? "on" : "off"}, storage ${storage.driver})`);
+} else {
+  console.log("[worker] file storage is not configured (STORAGE_DRIVER / S3_BUCKET / LOCAL_STORAGE_DIR): uploads are off");
+}
+console.log("[worker] ready");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
-    await worker.close();
+    await Promise.all(closers.map((c) => c()));
     await bus.close();
+    presenceRedis.disconnect();
     process.exit(0);
   });
 }

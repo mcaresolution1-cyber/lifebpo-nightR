@@ -48,7 +48,7 @@ export default defineConfig({
     },
     {
       command: "pnpm --filter @teamhub/worker start",
-      wait: { stdout: /\[worker\] processing/ },
+      wait: { stdout: /\[worker\] ready/ },
       timeout: 60_000,
       reuseExistingServer: false,
       env,

@@ -18,8 +18,8 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
@@ -28,20 +28,26 @@ import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useConversations } from "@/lib/chat/hooks";
+import { serviceWorker } from "@/lib/notify/push";
+import { useCustomStatus } from "@/lib/notify/status";
 import { cn } from "@/lib/utils";
 import { MemberList } from "./directory-panel";
 import { InviteDialog } from "./invite-dialog";
+import { isTyping, ShortcutsDialog, useShortcutsHelp } from "./shortcuts";
 import type { ShellMember, ShellPermissions, ShellUser, ShellWorkspace } from "./types";
 import { UserMenu } from "./user-menu";
 import { WorkspaceRail } from "./workspace-rail";
+import { useT } from "@/lib/i18n/client";
+import { msg } from "@/lib/i18n/core";
 
 type PanelId = "search" | "files" | "favorites" | "directory";
 
 const TOOLS: { id: PanelId; label: string; icon: typeof SearchIcon; shortcut?: string }[] = [
-  { id: "search", label: "Search", icon: SearchIcon, shortcut: "Ctrl Shift F" },
-  { id: "files", label: "Files", icon: FolderIcon },
-  { id: "favorites", label: "Favorites", icon: StarIcon },
-  { id: "directory", label: "Directory", icon: BookUserIcon },
+  { id: "search", label: msg("Search"), icon: SearchIcon, shortcut: "Ctrl Shift F" },
+  { id: "files", label: msg("Files"), icon: FolderIcon },
+  { id: "favorites", label: msg("Favorites"), icon: StarIcon },
+  { id: "directory", label: msg("Directory"), icon: BookUserIcon },
 ];
 
 export function AppShell({
@@ -65,7 +71,10 @@ export function AppShell({
   conversations: ConversationSummaryDTO[];
   children: ReactNode;
 }) {
+  const t = useT();
   const pathname = usePathname();
+  const router = useRouter();
+  const { data: liveConversations = conversations } = useConversations(conversations);
   // The mobile drawer is open only on the path where it was opened, so navigating closes it.
   const [navOpenAt, setNavOpenAt] = useState<string | null>(null);
   const navOpen = navOpenAt === pathname;
@@ -76,14 +85,47 @@ export function AppShell({
   const canCreateChannel = permissions.createPublicChannel || permissions.createPrivateChannel;
 
   useEffect(() => {
+    useCustomStatus.getState().merge(Object.fromEntries(members.map((m) => [m.userId, m.customStatus])));
+  }, [members]);
+
+  // Installable app and background push: register the service worker once per page load.
+  useEffect(() => {
+    void serviceWorker().catch(() => {});
+  }, []);
+
+  // Sidebar order (pinned first), for moving between chats with the keyboard.
+  const ordered = [...liveConversations.filter((c) => c.pinned), ...liveConversations.filter((c) => !c.pinned)];
+  const currentId = /\/c\/([0-9a-f-]{36})/.exec(pathname)?.[1] ?? null;
+  const go = (step: 1 | -1, unreadOnly: boolean) => {
+    if (!ordered.length) return;
+    const from = ordered.findIndex((c) => c.id === currentId);
+    for (let i = 1; i <= ordered.length; i++) {
+      const c = ordered[(((from + step * i) % ordered.length) + ordered.length) % ordered.length]!;
+      if (c.id === currentId) continue;
+      if (!unreadOnly || c.unread > 0) return router.push(`/w/${current.slug}/c/${c.id}`);
+    }
+  };
+  const goRef = useRef(go);
+  useLayoutEffect(() => {
+    goRef.current = go;
+  });
+
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.altKey && !e.shiftKey && key === "k") {
         e.preventDefault();
         setDialog("start");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      } else if (mod && e.shiftKey && key === "f") {
         e.preventDefault();
         setPanel("search");
+      } else if ((mod && key === "/") || (e.key === "?" && !mod && !e.altKey && !isTyping(e.target))) {
+        e.preventDefault();
+        useShortcutsHelp.getState().setOpen(true);
+      } else if (e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        goRef.current(e.key === "ArrowDown" ? 1 : -1, e.shiftKey);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -93,10 +135,10 @@ export function AppShell({
   const base = `/w/${current.slug}`;
   const currentConversationId = /\/c\/([0-9a-f-]{36})/.exec(pathname)?.[1] ?? null;
   const nav = [
-    { href: base, label: "Home", icon: HomeIcon, exact: true },
-    { href: `${base}/people`, label: "People", icon: UsersIcon },
+    { href: base, label: t("Home"), icon: HomeIcon, exact: true },
+    { href: `${base}/people`, label: t("People"), icon: UsersIcon },
     ...(permissions.manageMembers || permissions.invite
-      ? [{ href: `${base}/admin/members`, label: "Members and invites", icon: ShieldIcon }]
+      ? [{ href: `${base}/admin/members`, label: t("Members and invites"), icon: ShieldIcon }]
       : []),
   ];
 
@@ -106,7 +148,7 @@ export function AppShell({
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded focus:bg-background focus:p-2"
       >
-        Skip to content
+        {t("Skip to content")}
       </a>
 
       {/* Mobile backdrop */}
@@ -116,19 +158,20 @@ export function AppShell({
 
       <div
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex transition-transform md:static md:translate-x-0",
-          navOpen ? "translate-x-0" : "-translate-x-full",
+          "fixed inset-y-0 start-0 z-40 flex transition-transform md:static",
+          // Off-screen on small screens until opened; toward the start edge in either reading direction.
+          !navOpen && "max-md:-translate-x-full max-md:rtl:translate-x-full",
         )}
       >
         <WorkspaceRail workspaces={workspaces} currentSlug={current.slug} canCreate={permissions.createWorkspace} />
-        <aside aria-label="Sidebar" className="flex w-64 flex-col border-r bg-sidebar text-sidebar-foreground">
+        <aside aria-label={t("Sidebar")} className="flex w-64 flex-col border-e bg-sidebar text-sidebar-foreground">
           <div className="flex items-center gap-2 border-b px-3 py-3">
             <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{current.name}</h1>
             <Button
               variant="ghost"
               size="icon-sm"
               className="md:hidden"
-              aria-label="Close menu"
+              aria-label={t("Close menu")}
               onClick={() => setNavOpen(false)}
             >
               <XIcon />
@@ -144,32 +187,32 @@ export function AppShell({
             {permissions.invite ? <InviteDialog slug={current.slug} workspaceName={current.name} roles={inviteRoles} /> : null}
             <div className="flex gap-1">
               <Button variant="outline" size="sm" className="flex-1 justify-start" onClick={() => setDialog("start")}>
-                <SquarePenIcon /> Start a chat
-                <kbd className="ml-auto rounded border bg-muted px-1 font-sans text-[10px] text-muted-foreground">Ctrl K</kbd>
+                <SquarePenIcon /> {t("Start a chat")}
+                <kbd className="ms-auto rounded border bg-muted px-1 font-sans text-[10px] text-muted-foreground">Ctrl K</kbd>
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="icon-sm" aria-label="New">
+                  <Button variant="outline" size="icon-sm" aria-label={t("New")}>
                     <PlusIcon />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => setDialog("start")}>
-                    <SquarePenIcon /> New message
+                    <SquarePenIcon /> {t("New message")}
                   </DropdownMenuItem>
                   {canCreateChannel ? (
                     <DropdownMenuItem onSelect={() => setDialog("channel")}>
-                      <HashIcon /> New channel
+                      <HashIcon /> {t("New channel")}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem onSelect={() => setDialog("browse")}>
-                    <CompassIcon /> Browse channels
+                    <CompassIcon /> {t("Browse channels")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </div>
-          <nav aria-label="Workspace" className="flex-1 overflow-y-auto p-2">
+          <nav aria-label={t("Workspace")} className="flex-1 overflow-y-auto p-2">
             <ul className="mb-3 grid gap-0.5">
               {nav.map((item) => {
                 const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
@@ -196,7 +239,7 @@ export function AppShell({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-2 border-b px-2 py-2 md:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label="Open menu" onClick={() => setNavOpen(true)}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Open menu")} onClick={() => setNavOpen(true)}>
             <MenuIcon />
           </Button>
           <span className="truncate text-sm font-semibold">{current.name}</span>
@@ -208,12 +251,12 @@ export function AppShell({
 
       {panel === "directory" ? (
         <aside
-          aria-label="Directory"
-          className="fixed inset-y-0 right-12 z-30 flex w-[min(22rem,calc(100vw-3rem))] flex-col gap-3 border-l bg-background p-4 shadow-lg lg:static lg:shadow-none"
+          aria-label={t("Directory")}
+          className="fixed inset-y-0 end-12 z-30 flex w-[min(22rem,calc(100vw-3rem))] flex-col gap-3 border-s bg-background p-4 shadow-lg lg:static lg:shadow-none"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Directory</h2>
-            <Button variant="ghost" size="icon-sm" aria-label="Close directory" onClick={() => setPanel(null)}>
+            <h2 className="text-sm font-semibold">{t("Directory")}</h2>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Close directory")} onClick={() => setPanel(null)}>
               <XIcon />
             </Button>
           </div>
@@ -246,18 +289,19 @@ export function AppShell({
         />
       ) : null}
       <BrowseChannelsDialog open={dialog === "browse"} onOpenChange={dialogSetter("browse")} />
+      <ShortcutsDialog />
 
-      <nav aria-label="Tools" className="flex w-12 shrink-0 flex-col items-center gap-1 border-l bg-sidebar py-3">
-        {TOOLS.map((t) => (
-          <Tooltip key={t.id} label={t.shortcut ? `${t.label} (${t.shortcut})` : t.label} side="left">
+      <nav aria-label={t("Tools")} className="flex w-12 shrink-0 flex-col items-center gap-1 border-s bg-sidebar py-3">
+        {TOOLS.map((tool) => (
+          <Tooltip key={tool.id} label={tool.shortcut ? `${t(tool.label)} (${tool.shortcut})` : t(tool.label)} side="left">
             <Button
-              variant={panel === t.id ? "secondary" : "ghost"}
+              variant={panel === tool.id ? "secondary" : "ghost"}
               size="icon"
-              aria-label={t.label}
-              aria-pressed={panel === t.id}
-              onClick={() => setPanel((p) => (p === t.id ? null : t.id))}
+              aria-label={t(tool.label)}
+              aria-pressed={panel === tool.id}
+              onClick={() => setPanel((p) => (p === tool.id ? null : tool.id))}
             >
-              <t.icon />
+              <tool.icon />
             </Button>
           </Tooltip>
         ))}

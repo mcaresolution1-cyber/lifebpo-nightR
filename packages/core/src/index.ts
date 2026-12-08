@@ -18,3 +18,6 @@ export * from "./search";
 export * from "./files/storage";
 export * from "./files/jobs";
 export * from "./files/attachments";
+export * from "./mail";
+export * from "./notify-queue";
+export * from "./notifications";

@@ -242,3 +242,17 @@
 .message-flash {
   animation: message-flash 2.5s ease-out;
 }
+
+/* Urdu: prefer an installed Nastaliq or Naskh face, and give the taller script room to breathe. */
+html[lang="ur"] body {
+  font-family:
+    "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Noto Naskh Arabic", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.75;
+}
+/* Code, email addresses and keyboard keys stay left to right inside Urdu text. */
+html[dir="rtl"] code,
+html[dir="rtl"] pre,
+html[dir="rtl"] kbd {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

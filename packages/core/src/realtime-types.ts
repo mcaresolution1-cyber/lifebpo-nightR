@@ -90,9 +90,46 @@ export interface ConversationSummaryDTO {
   mentions: number;
   pinned: boolean;
   myRole: "ADMIN" | "MEMBER";
+  /** My notification level for this chat. DEFAULT: everything in DMs and groups, mentions only in channels. */
+  notifyLevel: NotifyLevelDTO;
+  /** While muted, only direct @mentions of me notify. */
+  mutedUntil: string | null;
   archived: boolean;
   lastMessage: { body: string; senderId: string | null; senderName: string | null; createdAt: string; deleted: boolean } | null;
   lastMessageAt: string | null;
+}
+
+export type NotifyLevelDTO = "DEFAULT" | "ALL" | "MENTIONS" | "NONE";
+
+export interface CustomStatusDTO {
+  emoji: string | null;
+  text: string | null;
+  /** null: until cleared. */
+  expiresAt: string | null;
+}
+
+/** A notification for one of my devices: shown as a desktop notification / sound when the app is open. */
+export interface NotificationDTO {
+  messageId: string;
+  conversationId: string;
+  threadId: string | null;
+  kind: "mention" | "direct" | "message" | "thread";
+  title: string;
+  body: string;
+  /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
+  url: string;
+}
+
+export interface NotificationPrefsDTO {
+  desktop: boolean;
+  sound: string;
+  dndEnabled: boolean;
+  dndStart: string;
+  dndEnd: string;
+  dndDays: number[];
+  dndUntil: string | null;
+  emailDigest: "OFF" | "HOURLY" | "DAILY";
+  watchUserIds: string[];
 }
 
 export interface ReceiptDTO {
@@ -119,6 +156,12 @@ export interface ServerToClientEvents {
   "attachment:updated": (a: AttachmentDTO) => void;
   /** My favorites changed on another device. */
   "favorites:changed": (p: Record<string, never>) => void;
+  /** Something I should be told about (mention, direct message, thread reply). Not sent during Do Not Disturb. */
+  notification: (n: NotificationDTO) => void;
+  /** A coworker's custom status changed (sent to their workspaces). */
+  "status:changed": (s: { userId: string; status: CustomStatusDTO | null }) => void;
+  /** My notification preferences changed on another device. */
+  "prefs:changed": (p: NotificationPrefsDTO) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;
 }

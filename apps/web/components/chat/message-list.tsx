@@ -12,6 +12,7 @@ import { useChat } from "@/lib/chat/realtime-provider";
 import { useJump, useOutbox } from "@/lib/chat/stores";
 import { dayLabel } from "./format";
 import { type DeliveryState, type DisplayMessage, MessageItem } from "./message-item";
+import { useT } from "@/lib/i18n/client";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 const NEAR_BOTTOM_PX = 120;
@@ -35,6 +36,7 @@ export function MessageList({
   onAtBottomChange: (atBottom: boolean) => void;
   onOpenThread: (rootId: string) => void;
 }) {
+  const t = useT();
   const { myId, flushOutbox } = useChat();
   const { data, isLoading, isError, loadOlder, loadNewer, jumpTo, jumpToLatest, loadingOlder, loadingNewer } = useMessages(
     conversation.id,
@@ -132,7 +134,7 @@ export function MessageList({
       if (cancelled) return;
       useJump.getState().clear();
       if (!ok) {
-        toast.error("That message is no longer available.");
+        toast.error(t("That message is no longer available."));
         return;
       }
       requestAnimationFrame(() => {
@@ -204,9 +206,9 @@ export function MessageList({
     (seq: number) =>
       actions.markUnread.mutate(
         { conversationId: conversation.id, seq },
-        { onSuccess: () => toast.success("Marked as unread"), onError: (e) => toast.error(e.message) },
+        { onSuccess: () => toast.success(t("Marked as unread")), onError: (e) => toast.error(e.message) },
       ),
-    [actions.markUnread, conversation.id],
+    [actions.markUnread, conversation.id, t],
   );
   const onRetry = useCallback(
     (cid: string) => {
@@ -218,9 +220,11 @@ export function MessageList({
   const onDiscard = useCallback((cid: string) => useOutbox.getState().remove(cid), []);
 
   if (isLoading)
-    return <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Loading messages…</div>;
+    return <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{t("Loading messages…")}</div>;
   if (isError)
-    return <div className="flex flex-1 items-center justify-center text-sm text-destructive">Could not load messages.</div>;
+    return (
+      <div className="flex flex-1 items-center justify-center text-sm text-destructive">{t("Could not load messages.")}</div>
+    );
 
   const readOnly = conversation.archived;
 
@@ -246,10 +250,10 @@ export function MessageList({
       >
         <div ref={topSentinel} />
         {data?.hasMore ? (
-          <p className="py-3 text-center text-xs text-muted-foreground">{loadingOlder ? "Loading earlier messages…" : " "}</p>
+          <p className="py-3 text-center text-xs text-muted-foreground">{loadingOlder ? t("Loading earlier messages…") : " "}</p>
         ) : (
           <p className="px-4 pt-6 pb-2 text-center text-sm text-muted-foreground">
-            This is the beginning of {conversation.name}.
+            {t("This is the beginning of {name}.", { name: conversation.name })}
           </p>
         )}
         {messages.map((m, i) => {
@@ -269,22 +273,31 @@ export function MessageList({
           return (
             <Fragment key={m.id}>
               {newDay ? (
-                <div className="sticky top-0 z-[1] flex justify-center py-2" role="separator" aria-label={dayLabel(m.createdAt)}>
+                <div
+                  className="sticky top-0 z-[1] flex justify-center py-2"
+                  role="separator"
+                  aria-label={t(dayLabel(m.createdAt))}
+                >
                   <span className="rounded-full border bg-background px-3 py-0.5 text-xs font-medium text-muted-foreground shadow-xs">
-                    {dayLabel(m.createdAt)}
+                    {t(dayLabel(m.createdAt))}
                   </span>
                 </div>
               ) : null}
               {showDivider ? (
-                <div ref={dividerRef} className="my-1 flex items-center gap-2 px-4" role="separator" aria-label="Unread messages">
+                <div
+                  ref={dividerRef}
+                  className="my-1 flex items-center gap-2 px-4"
+                  role="separator"
+                  aria-label={t("Unread messages")}
+                >
                   <span className="h-px flex-1 bg-destructive/60" />
-                  <span className="text-xs font-semibold text-destructive">Unread messages</span>
+                  <span className="text-xs font-semibold text-destructive">{t("Unread messages")}</span>
                   <span className="h-px flex-1 bg-destructive/60" />
                 </div>
               ) : null}
               <MessageItem
                 m={m}
-                senderName={person?.name ?? (m.senderId ? "Former member" : "TeamHub")}
+                senderName={person?.name ?? (m.senderId ? t("Former member") : "TeamHub")}
                 senderImage={person?.image ?? null}
                 compact={compact}
                 mine={m.senderId === myId}
@@ -301,47 +314,46 @@ export function MessageList({
                 onDiscard={onDiscard}
               />
               {lastMine && m.id === lastMine.id && seenBy.length > 0 ? (
-                <p
-                  className="px-4 pl-15 text-right text-[11px] text-muted-foreground"
-                  title={seenBy.map((s) => s.name).join(", ")}
-                >
-                  Seen by{" "}
-                  {seenBy.length === others.length
-                    ? "everyone"
-                    : seenBy.length <= 3
-                      ? seenBy.map((s) => s.name.split(" ")[0]).join(", ")
-                      : `${seenBy.length} people`}
+                <p className="px-4 ps-15 text-end text-[11px] text-muted-foreground" title={seenBy.map((s) => s.name).join(", ")}>
+                  {t("Seen by {who}", {
+                    who:
+                      seenBy.length === others.length
+                        ? t("everyone")
+                        : seenBy.length <= 3
+                          ? seenBy.map((s) => s.name.split(" ")[0]).join(", ")
+                          : t("{n} people", { n: seenBy.length }),
+                  })}
                 </p>
               ) : null}
             </Fragment>
           );
         })}
         {hasNewer ? (
-          <p className="py-3 text-center text-xs text-muted-foreground">{loadingNewer ? "Loading newer messages…" : " "}</p>
+          <p className="py-3 text-center text-xs text-muted-foreground">{loadingNewer ? t("Loading newer messages…") : " "}</p>
         ) : null}
         <div ref={bottomSentinel} />
       </div>
       {hasNewer ? (
         <Button
           size="sm"
-          className="absolute right-4 bottom-3 rounded-full shadow"
+          className="absolute end-4 bottom-3 rounded-full shadow"
           onClick={async () => {
             await jumpToLatest();
             requestAnimationFrame(() => scrollToBottom());
           }}
         >
-          <ArrowDownIcon /> Jump to latest
+          <ArrowDownIcon /> {t("Jump to latest")}
         </Button>
       ) : showJump ? (
         <Button
           size="sm"
-          className="absolute right-4 bottom-3 rounded-full shadow"
+          className="absolute end-4 bottom-3 rounded-full shadow"
           onClick={() => {
             scrollToBottom(true);
             setShowJump(false);
           }}
         >
-          <ArrowDownIcon /> New messages
+          <ArrowDownIcon /> {t("New messages")}
         </Button>
       ) : null}
     </div>

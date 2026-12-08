@@ -100,7 +100,7 @@ function MentionMenu({ state, onPick }: { state: SuggestState; onPick: (m: Menti
           role="option"
           aria-selected={i === state.index}
           className={cn(
-            "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm",
+            "flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-sm",
             i === state.index ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
           )}
           onMouseDown={(e) => {
@@ -516,7 +516,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       {editor && (toolbar || actions) ? (
         <div className="mt-1 flex items-center gap-1">
           {toolbar ? <Toolbar editor={editor} /> : null}
-          <div className="ml-auto flex items-center gap-0.5">{actions}</div>
+          <div className="ms-auto flex items-center gap-0.5">{actions}</div>
         </div>
       ) : null}
     </div>

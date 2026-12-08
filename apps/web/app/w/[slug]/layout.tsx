@@ -46,7 +46,15 @@ export default async function WorkspaceLayout({ children, params }: { children: 
         current={current}
         user={{ id: user.id, name: user.name, email: user.email, image: user.image ?? null }}
         roleLabel={ROLE_LABEL[actor.role]}
-        members={members.map(({ userId, name, email, image, role, jobTags }) => ({ userId, name, email, image, role, jobTags }))}
+        members={members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
+          userId,
+          name,
+          email,
+          image,
+          role,
+          jobTags,
+          customStatus,
+        }))}
         permissions={{
           invite: can(actor, "member.invite"),
           inviteGuest: can(actor, "member.invite.guest"),

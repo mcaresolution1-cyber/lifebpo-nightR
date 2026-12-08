@@ -45,14 +45,14 @@ export function PeoplePicker({
       <div className="relative">
         <SearchIcon
           aria-hidden
-          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 start-2.5 size-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={label}
           aria-label={label}
-          className="pl-8"
+          className="ps-8"
           autoFocus={autoFocus}
         />
       </div>
@@ -69,7 +69,7 @@ export function PeoplePicker({
               <button
                 type="button"
                 onClick={() => toggle(m.userId)}
-                className={cn("flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent", on && "bg-accent")}
+                className={cn("flex w-full items-center gap-3 px-3 py-2 text-start text-sm hover:bg-accent", on && "bg-accent")}
               >
                 <span className="relative">
                   <UserAvatar name={m.name} image={m.image} className="size-7" />

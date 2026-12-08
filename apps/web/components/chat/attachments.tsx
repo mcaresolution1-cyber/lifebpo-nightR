@@ -61,7 +61,7 @@ export function FileCard({ a, onRemove, progress }: { a: AttachmentDTO; onRemove
   const open = isOpenable(a);
   return (
     <div
-      className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-background p-2 text-left"
+      className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-background p-2 text-start"
       data-testid="attachment"
     >
       <FileTypeIcon mime={a.mime} className="size-8 shrink-0 text-muted-foreground" />
@@ -158,8 +158,9 @@ export function Lightbox({
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col text-white outline-none"
           onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") go(-1);
-            if (e.key === "ArrowRight") go(1);
+            // Arrow keys follow reading direction: "back" points right in right-to-left languages.
+            const back = document.documentElement.dir === "rtl" ? "ArrowRight" : "ArrowLeft";
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(e.key === back ? -1 : 1);
           }}
         >
           {a ? (
@@ -196,24 +197,24 @@ export function Lightbox({
                     <button
                       type="button"
                       aria-label="Previous image"
-                      className="absolute left-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
+                      className="absolute start-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
                       onClick={(e) => {
                         e.stopPropagation();
                         go(-1);
                       }}
                     >
-                      <ChevronLeftIcon className="size-6" />
+                      <ChevronLeftIcon className="size-6 rtl:-scale-x-100" />
                     </button>
                     <button
                       type="button"
                       aria-label="Next image"
-                      className="absolute right-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
+                      className="absolute end-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
                       onClick={(e) => {
                         e.stopPropagation();
                         go(1);
                       }}
                     >
-                      <ChevronRightIcon className="size-6" />
+                      <ChevronRightIcon className="size-6 rtl:-scale-x-100" />
                     </button>
                   </>
                 ) : null}

@@ -21,6 +21,10 @@ model User {
   locale        String   @default("en")
   timezone      String   @default("Asia/Karachi")
   isActive      Boolean  @default(true)
+  /// Custom status ("In a meeting"), shown next to the name until it expires.
+  statusEmoji     String?
+  statusText      String?
+  statusExpiresAt DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -39,6 +43,8 @@ model User {
   teamMemberships         TeamMember[]
   invitesSent             Invite[]             @relation("InviteInviter")
   auditEvents             AuditLog[]
+  notificationPref        NotificationPref?
+  pushSubscriptions       PushSubscription[]
 
   @@map("users")
 }
@@ -303,6 +309,10 @@ model ConversationMember {
   pinnedAt         DateTime?
   /// Hidden from the sidebar until a new message arrives (DMs only).
   hiddenAt         DateTime?
+  /// DEFAULT: every message in DMs and groups, mentions only in channels.
+  notifyLevel      NotifyLevel      @default(DEFAULT)
+  /// Muted chats notify only for direct @mentions of me until this time.
+  mutedUntil       DateTime?
   joinedAt         DateTime         @default(now())
 
   @@id([conversationId, userId])
@@ -473,4 +483,57 @@ model Attachment {
   @@index([uploaderId, messageId])
   @@index([storageKey])
   @@map("attachments")
+}
+
+enum NotifyLevel {
+  DEFAULT
+  ALL
+  MENTIONS
+  NONE
+}
+
+enum DigestFrequency {
+  OFF
+  HOURLY
+  DAILY
+}
+
+/// Notification settings; a missing row means the defaults.
+model NotificationPref {
+  userId       String          @id
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Desktop notifications while the app is open in a browser tab.
+  desktop      Boolean         @default(true)
+  /// Sound name played for notifications ("none" for silence).
+  sound        String          @default("chime")
+  /// Do Not Disturb schedule in the user's timezone, e.g. 22:00 → 07:00 on the listed weekdays (0 = Sunday).
+  dndEnabled   Boolean         @default(false)
+  dndStart     String          @default("22:00")
+  dndEnd       String          @default("07:00")
+  dndDays      Int[]           @default([0, 1, 2, 3, 4, 5, 6])
+  /// Manual "pause notifications until".
+  dndUntil     DateTime?
+  emailDigest  DigestFrequency @default(OFF)
+  digestSentAt DateTime?
+  /// Coworkers whose coming online is announced.
+  watchUserIds String[]        @default([])
+  updatedAt    DateTime        @updatedAt
+
+  @@map("notification_prefs")
+}
+
+/// A browser's Web Push endpoint (one per device/browser).
+model PushSubscription {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }

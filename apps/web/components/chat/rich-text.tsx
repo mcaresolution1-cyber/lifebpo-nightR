@@ -173,13 +173,13 @@ function renderBlocks(blocks: BlockNode[], ctx: Ctx, key = "b"): ReactNode[] {
         );
       case "blockquote":
         return (
-          <blockquote key={k} className="my-1 border-l-4 border-muted-foreground/30 pl-3 text-muted-foreground">
+          <blockquote key={k} className="my-1 border-s-4 border-muted-foreground/30 ps-3 text-muted-foreground">
             {renderBlocks(b.content, ctx, k)}
           </blockquote>
         );
       case "bulletList":
         return (
-          <ul key={k} className="my-1 list-disc pl-6">
+          <ul key={k} className="my-1 list-disc ps-6">
             {b.content.map((li, j) => (
               <li key={`${k}-${j}`}>{renderBlocks(li.content, ctx, `${k}-${j}`)}</li>
             ))}
@@ -187,7 +187,7 @@ function renderBlocks(blocks: BlockNode[], ctx: Ctx, key = "b"): ReactNode[] {
         );
       case "orderedList":
         return (
-          <ol key={k} className="my-1 list-decimal pl-6" start={b.attrs?.start}>
+          <ol key={k} className="my-1 list-decimal ps-6" start={b.attrs?.start}>
             {b.content.map((li, j) => (
               <li key={`${k}-${j}`}>{renderBlocks(li.content, ctx, `${k}-${j}`)}</li>
             ))}

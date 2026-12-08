@@ -87,7 +87,7 @@ export function ForwardDialog({
           ) : null}
         </ul>
         <DialogFooter>
-          <span className="mr-auto self-center text-xs text-muted-foreground">
+          <span className="me-auto self-center text-xs text-muted-foreground">
             {selected.length}/{MAX_TARGETS} selected
           </span>
           <Button variant="ghost" onClick={() => change(false)}>
