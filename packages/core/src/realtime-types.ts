@@ -38,13 +38,37 @@ export interface QuotedDTO {
   deleted: boolean;
 }
 
+export interface PollOptionDTO {
+  id: string;
+  text: string;
+  votes: number;
+  /** Who voted for this option; always empty for anonymous polls. */
+  voterIds: string[];
+}
+
+export interface PollDTO {
+  question: string;
+  multi: boolean;
+  anonymous: boolean;
+  closesAt: string | null;
+  closedAt: string | null;
+  options: PollOptionDTO[];
+  /** Number of people who voted. */
+  voters: number;
+  /**
+   * The viewer's own choices. Null when unknown: messages pushed to a whole conversation carry no viewer,
+   * so for anonymous polls clients keep the value they already had.
+   */
+  myVotes: string[] | null;
+}
+
 export interface MessageDTO {
   id: string;
   conversationId: string;
   seq: number;
   senderId: string | null;
   clientMsgId: string;
-  kind: "TEXT" | "SYSTEM";
+  kind: "TEXT" | "SYSTEM" | "POLL";
   /** Plain text (always present). */
   body: string;
   /** Rich text document, or null when the message is plain text. */
@@ -60,6 +84,7 @@ export interface MessageDTO {
   mentions: MentionSet;
   attachments: AttachmentDTO[];
   pinned: { byId: string; at: string } | null;
+  poll: PollDTO | null;
   editedAt: string | null;
   deletedAt: string | null;
   createdAt: string;
@@ -110,10 +135,11 @@ export interface CustomStatusDTO {
 
 /** A notification for one of my devices: shown as a desktop notification / sound when the app is open. */
 export interface NotificationDTO {
-  messageId: string;
-  conversationId: string;
+  /** The message it is about; null for to-do assignments and reminders without one. */
+  messageId: string | null;
+  conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -130,6 +156,53 @@ export interface NotificationPrefsDTO {
   dndUntil: string | null;
   emailDigest: "OFF" | "HOURLY" | "DAILY";
   watchUserIds: string[];
+}
+
+export type TodoStatusDTO = "TODO" | "IN_PROGRESS" | "DONE";
+export type TodoPriorityDTO = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+
+export interface TodoDTO {
+  id: string;
+  /** Shared with this conversation's members; null for a personal to-do. */
+  conversationId: string | null;
+  sourceMessageId: string | null;
+  title: string;
+  description: string;
+  assigneeId: string | null;
+  createdById: string;
+  dueAt: string | null;
+  priority: TodoPriorityDTO;
+  status: TodoStatusDTO;
+  position: number;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteSummaryDTO {
+  id: string;
+  conversationId: string;
+  title: string;
+  /** First characters of the text, for lists. */
+  preview: string;
+  createdById: string;
+  updatedById: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReminderDTO {
+  id: string;
+  /** Posted in this conversation when due; null for a personal reminder. */
+  conversationId: string | null;
+  messageId: string | null;
+  text: string;
+  repeat: "NONE" | "DAILY" | "WEEKDAYS" | "WEEKLY" | "MONTHLY";
+  timezone: string;
+  /** Null once a one-time reminder was delivered. */
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  createdAt: string;
 }
 
 export interface ReceiptDTO {
@@ -162,6 +235,17 @@ export interface ServerToClientEvents {
   "status:changed": (s: { userId: string; status: CustomStatusDTO | null }) => void;
   /** My notification preferences changed on another device. */
   "prefs:changed": (p: NotificationPrefsDTO) => void;
+  /** A to-do was created or changed (to its conversation, or to the people a personal one belongs to). */
+  "todo:changed": (p: { todo: TodoDTO }) => void;
+  "todo:deleted": (p: { id: string; conversationId: string | null }) => void;
+  /** A note was created, renamed or deleted in a conversation: refetch its list. */
+  "note:changed": (p: { conversationId: string; noteId: string; deleted?: boolean }) => void;
+  /** Edits to an open note (Yjs update, base64), from another editor. */
+  "note:update": (p: { noteId: string; update: string }) => void;
+  /** Who has the note open right now. */
+  "note:editors": (p: { noteId: string; userIds: string[] }) => void;
+  /** My reminders changed (created, delivered, deleted) on any device. */
+  "reminders:changed": (p: Record<string, never>) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;
 }
@@ -191,6 +275,11 @@ export interface ClientToServerEvents {
   "presence:set": (input: { state: Exclude<PresenceState, "offline"> }) => void;
   "presence:query": (input: { userIds: string[] }, ack: Ack<Record<string, PresenceState>>) => void;
   sync: (input: { conversations: { id: string; afterSeq: number }[] }, ack: Ack<MessageDTO[]>) => void;
+  /** Open a note for editing: joins its room and returns the whole document (Yjs state, base64). */
+  "note:open": (input: { noteId: string }, ack: Ack<{ state: string }>) => void;
+  "note:close": (input: { noteId: string }) => void;
+  /** Saves and shares an edit (Yjs update, base64). */
+  "note:update": (input: { noteId: string; update: string }, ack: Ack<null>) => void;
 }
 
 export const MAX_MESSAGE_LENGTH = 10_000;
@@ -199,3 +288,4 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const conversationRoom = (id: string) => `conv:${id}`;
 export const userRoom = (id: string) => `user:${id}`;
 export const workspaceRoom = (id: string) => `ws:${id}`;
+export const noteRoom = (id: string) => `note:${id}`;

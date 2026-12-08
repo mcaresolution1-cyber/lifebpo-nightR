@@ -18,7 +18,7 @@ import { showDesktopNotification } from "@/lib/notify/desktop";
 import { playSound } from "@/lib/notify/sounds";
 import { useCustomStatus } from "@/lib/notify/status";
 import { api, ApiError } from "./api-client";
-import { applyMessageToList, applyReceipt, setMyReadSeq, upsertMessages } from "./cache";
+import { applyMessageToList, applyReceipt, setCacheUser, setMyReadSeq, upsertMessages } from "./cache";
 import { keys, type MessagesCache } from "./keys";
 import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
 
@@ -120,6 +120,7 @@ function ChatProviderInner({
       transports: ["websocket", "polling"],
     }),
   );
+  setCacheUser(myId);
   const t = useT();
   const { data: prefs } = useQuery({
     queryKey: keys.prefs(slug),
@@ -195,8 +196,11 @@ function ChatProviderInner({
   // The server already applied mute, notification level and Do Not Disturb; here we only decide how to alert.
   function notify(n: NotificationDTO) {
     const p = prefsRef.current;
-    const lookingAtIt = viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
-    if (lookingAtIt || !claimOnce(n.messageId)) return;
+    // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder";
+    const lookingAtIt =
+      aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
+    if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
     if (!p || p.sound !== "none") playSound(p?.sound ?? "chime");
     if (document.visibilityState === "visible") {
       toast(n.title, {
@@ -206,7 +210,7 @@ function ChatProviderInner({
     }
     // In the background or behind another window: a system notification as well, if wanted.
     if (p?.desktop && (document.visibilityState !== "visible" || !document.hasFocus())) {
-      void showDesktopNotification({ title: n.title, body: n.body, tag: n.conversationId, url: n.url }, (url) =>
+      void showDesktopNotification({ title: n.title, body: n.body, tag: n.conversationId ?? n.kind, url: n.url }, (url) =>
         router.push(url),
       );
     }
@@ -327,6 +331,10 @@ function ChatProviderInner({
     s.on("status:changed", ({ userId, status }) => useCustomStatus.getState().merge({ [userId]: status }));
     s.on("prefs:changed", (p) => qc.setQueryData(keys.prefs(slug), p));
     s.on("notification", (n) => notifyRef.current(n));
+    s.on("todo:changed", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
+    s.on("todo:deleted", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
+    s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
+    s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
 
     s.on("conversation:changed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });

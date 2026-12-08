@@ -13,20 +13,20 @@ datasource db {
 // ───────────────────────── Auth (Better Auth core tables) ─────────────────────────
 
 model User {
-  id            String   @id
-  name          String
-  email         String   @unique
-  emailVerified Boolean  @default(false)
-  image         String?
-  locale        String   @default("en")
-  timezone      String   @default("Asia/Karachi")
-  isActive      Boolean  @default(true)
+  id              String    @id
+  name            String
+  email           String    @unique
+  emailVerified   Boolean   @default(false)
+  image           String?
+  locale          String    @default("en")
+  timezone        String    @default("Asia/Karachi")
+  isActive        Boolean   @default(true)
   /// Custom status ("In a meeting"), shown next to the name until it expires.
   statusEmoji     String?
   statusText      String?
   statusExpiresAt DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   sessions                Session[]
   conversationMemberships ConversationMember[]
@@ -132,6 +132,8 @@ model Workspace {
   grants        PermissionGrant[]
   auditEvents   AuditLog[]
   conversations Conversation[]
+  todos         Todo[]
+  reminders     Reminder[]
 
   @@map("workspaces")
 }
@@ -290,6 +292,9 @@ model Conversation {
   messages    Message[]
   pins        Pin[]
   attachments Attachment[]
+  todos       Todo[]
+  notes       Note[]
+  reminders   Reminder[]
 
   @@unique([workspaceId, dmKey])
   @@index([workspaceId, kind])
@@ -323,6 +328,7 @@ model ConversationMember {
 enum MessageKind {
   TEXT
   SYSTEM
+  POLL
 }
 
 model Message {
@@ -366,6 +372,9 @@ model Message {
   favorites     Favorite[]
   subscriptions ThreadSubscription[]
   attachments   Attachment[]
+  poll          Poll?
+  todos         Todo[]
+  reminders     Reminder[]
 
   @@unique([conversationId, seq])
   @@unique([conversationId, senderId, clientMsgId])
@@ -536,4 +545,174 @@ model PushSubscription {
 
   @@index([userId])
   @@map("push_subscriptions")
+}
+
+// ───────────────────────── Phase 5: polls, to-dos, notes, reminders ─────────────────────────
+
+/// A poll is a message of kind POLL; the message body holds the question for previews and search.
+model Poll {
+  messageId String       @id @db.Uuid
+  message   Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  question  String
+  multi     Boolean      @default(false)
+  /// Anonymous polls never reveal who voted for what, not even to the poll's author.
+  anonymous Boolean      @default(false)
+  closesAt  DateTime?
+  closedAt  DateTime?
+  options   PollOption[]
+  votes     PollVote[]
+
+  @@map("polls")
+}
+
+model PollOption {
+  id       String     @id @default(uuid(7)) @db.Uuid
+  pollId   String     @db.Uuid
+  poll     Poll       @relation(fields: [pollId], references: [messageId], onDelete: Cascade)
+  position Int
+  text     String
+  votes    PollVote[]
+
+  @@unique([pollId, position])
+  @@map("poll_options")
+}
+
+model PollVote {
+  pollId    String     @db.Uuid
+  poll      Poll       @relation(fields: [pollId], references: [messageId], onDelete: Cascade)
+  optionId  String     @db.Uuid
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  userId    String
+  createdAt DateTime   @default(now())
+
+  @@id([optionId, userId])
+  @@index([pollId, userId])
+  @@map("poll_votes")
+}
+
+enum TodoStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum TodoPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+/// A to-do is shared with a conversation's members, or personal (no conversation: its creator and assignee only).
+model Todo {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  workspaceId     String        @db.Uuid
+  workspace       Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversationId  String?       @db.Uuid
+  conversation    Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// The message this to-do was created from.
+  sourceMessageId String?       @db.Uuid
+  sourceMessage   Message?      @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  title           String
+  description     String        @default("")
+  assigneeId      String?
+  createdById     String
+  dueAt           DateTime?
+  priority        TodoPriority  @default(MEDIUM)
+  status          TodoStatus    @default(TODO)
+  /// Order within a Kanban column (smaller first).
+  position        Float         @default(0)
+  completedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([workspaceId, assigneeId, status])
+  @@index([workspaceId, createdById])
+  @@index([conversationId, status])
+  @@map("todos")
+}
+
+/// A collaborative document attached to a conversation. `state` is the Yjs document; recent edits are
+/// appended to NoteUpdate and merged into `state` from time to time.
+model Note {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  conversationId String        @db.Uuid
+  conversation   Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  title          String
+  state          Bytes         @default("")
+  /// Plain-text preview, refreshed when edits are merged.
+  text           String        @default("")
+  createdById    String
+  updatedById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  updates        NoteUpdate[]
+  versions       NoteVersion[]
+
+  @@index([conversationId, updatedAt])
+  @@map("notes")
+}
+
+model NoteUpdate {
+  id        BigInt   @id @default(autoincrement())
+  noteId    String   @db.Uuid
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  data      Bytes
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([noteId, id])
+  @@map("note_updates")
+}
+
+model NoteVersion {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  noteId    String   @db.Uuid
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  title     String
+  /// Document as editor JSON (for viewing and restoring) and plain text.
+  content   Json
+  text      String
+  /// Who saved it; null for automatic versions.
+  authorId  String?
+  createdAt DateTime @default(now())
+
+  @@index([noteId, createdAt])
+  @@map("note_versions")
+}
+
+enum ReminderRepeat {
+  NONE
+  DAILY
+  WEEKDAYS
+  WEEKLY
+  MONTHLY
+}
+
+/// Personal reminders (no conversation) arrive as a notification and in "message myself";
+/// channel reminders are posted in the conversation.
+model Reminder {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  workspaceId    String         @db.Uuid
+  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId         String
+  conversationId String?        @db.Uuid
+  conversation   Conversation?  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// "Remind me about this message".
+  messageId      String?        @db.Uuid
+  message        Message?       @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  text           String
+  repeat         ReminderRepeat @default(NONE)
+  /// Recurring reminders keep their local time of day in this time zone.
+  timezone       String
+  /// First delivery: monthly reminders keep its day of the month.
+  firstRunAt     DateTime
+  /// Next delivery; null once a one-time reminder has been delivered.
+  nextRunAt      DateTime?
+  lastRunAt      DateTime?
+  createdAt      DateTime       @default(now())
+
+  @@index([nextRunAt])
+  @@index([workspaceId, userId])
+  @@map("reminders")
 }

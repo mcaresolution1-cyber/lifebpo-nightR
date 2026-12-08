@@ -2,7 +2,10 @@ import { createServer, type Server as HttpServer } from "node:http";
 import { createAdapter } from "@socket.io/redis-adapter";
 import {
   type Actor,
+  appendNoteUpdate,
   type ClientToServerEvents,
+  getNoteState,
+  noteRoom,
   conversationRoom,
   DomainError,
   listConversationIdsForUser,
@@ -27,6 +30,8 @@ import { HEARTBEAT_MS, Presence } from "./presence";
 interface SocketData {
   identity: SocketIdentity;
   workspaceIds: string[];
+  /** Notes open on this socket: note id → its conversation id. */
+  openNotes: Map<string, string>;
 }
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 
@@ -42,6 +47,7 @@ export interface RealtimeOptions {
 const RATE_LIMITS: Record<string, { max: number; perMs: number }> = {
   "message:send": { max: 30, perMs: 10_000 },
   "typing:set": { max: 40, perMs: 10_000 },
+  "note:update": { max: 100, perMs: 10_000 },
   default: { max: 120, perMs: 10_000 },
 };
 
@@ -83,9 +89,33 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
     connectionStateRecovery: undefined,
     pingInterval: 20_000,
     pingTimeout: 20_000,
-    maxHttpBufferSize: 64 * 1024,
+    // Note edits can be larger than chat messages (pasting a long document).
+    maxHttpBufferSize: 512 * 1024,
   });
   setRealtimePublisher(createServerPublisher(io));
+
+  /** Everyone (user ids) with a note open, across all realtime nodes. */
+  async function noteEditors(noteId: string) {
+    const sockets = await io.in(noteRoom(noteId)).fetchSockets();
+    return [...new Set(sockets.map((s) => s.data.identity.userId))];
+  }
+  async function announceEditors(noteId: string) {
+    io.to(noteRoom(noteId)).emit("note:editors", { noteId, userIds: await noteEditors(noteId) });
+  }
+  function closeNote(socket: AppSocket, noteId: string) {
+    if (!socket.data.openNotes.delete(noteId)) return;
+    void socket.leave(noteRoom(noteId));
+    void announceEditors(noteId).catch(() => {});
+  }
+
+  // Removed from a conversation (on any node): its notes stop reaching this socket at once.
+  io.of("/").adapter.on("leave-room", (room: string, socketId: string) => {
+    if (!room.startsWith("conv:")) return;
+    const socket = io.of("/").sockets.get(socketId) as AppSocket | undefined;
+    if (!socket?.data.openNotes) return;
+    const conversationId = room.slice("conv:".length);
+    for (const [noteId, conv] of socket.data.openNotes) if (conv === conversationId) closeNote(socket, noteId);
+  });
 
   // Conversation → workspace, cached briefly (conversations never move workspace).
   const convWorkspace = new Map<string, string>();
@@ -96,6 +126,13 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
     const c = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { workspaceId: true } });
     if (c) convWorkspace.set(conversationId, c.workspaceId);
     return c?.workspaceId ?? null;
+  }
+
+  async function noteConversation(noteId: string): Promise<string> {
+    if (!z.string().uuid().safeParse(noteId).success) throw new DomainError("Note not found.", "NOT_FOUND");
+    const n = await prisma.note.findUnique({ where: { id: noteId }, select: { conversationId: true } });
+    if (!n) throw new DomainError("Note not found.", "NOT_FOUND");
+    return n.conversationId;
   }
 
   async function actorFor(socket: AppSocket, conversationId: string): Promise<Actor> {
@@ -124,6 +161,7 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
       if (!identity) return next(new Error("unauthorized"));
       socket.data.identity = identity;
       socket.data.workspaceIds = await activeWorkspaceIds(identity.userId);
+      socket.data.openNotes = new Map();
       next();
     } catch (e) {
       console.error("[realtime] auth error", e);
@@ -242,7 +280,42 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
       }),
     );
 
+    // ── Collaborative notes: Yjs edits relayed between editors and stored as they arrive ──
+    socket.on(
+      "note:open",
+      guard("note:open", async (input, ack) => {
+        if (typeof ack !== "function") return;
+        const noteId = String(input?.noteId ?? "");
+        const conversationId = await noteConversation(noteId);
+        const actor = await actorFor(socket, conversationId);
+        const { state } = await getNoteState(actor, noteId);
+        socket.data.openNotes.set(noteId, conversationId);
+        await socket.join(noteRoom(noteId));
+        ack({ ok: true, data: { state } });
+        await announceEditors(noteId);
+      }),
+    );
+
+    socket.on(
+      "note:close",
+      guard("note:close", (input) => closeNote(socket, String(input?.noteId ?? ""))),
+    );
+
+    socket.on(
+      "note:update",
+      guard("note:update", async (input, ack) => {
+        const noteId = String(input?.noteId ?? "");
+        const conversationId = socket.data.openNotes.get(noteId);
+        if (!conversationId) throw new DomainError("Open the note first.", "INVALID");
+        // Membership is checked again on every edit (appendNoteUpdate → loadNote).
+        await appendNoteUpdate(await actorFor(socket, conversationId), noteId, input.update);
+        socket.to(noteRoom(noteId)).emit("note:update", { noteId, update: input.update });
+        if (typeof ack === "function") ack({ ok: true, data: null });
+      }),
+    );
+
     socket.on("disconnect", () => {
+      for (const noteId of [...socket.data.openNotes.keys()]) void announceEditors(noteId).catch(() => {});
       clearInterval(heartbeat);
       clearInterval(sessionCheck);
       setTimeout(async () => {

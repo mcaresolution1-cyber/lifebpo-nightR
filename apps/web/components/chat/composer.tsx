@@ -2,7 +2,7 @@
 
 import { docToPlainText, type RichDoc } from "@teamhub/core/content";
 import { type AttachmentDTO, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "@teamhub/core/realtime-types";
-import { PaperclipIcon, QuoteIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { BarChart3Icon, PaperclipIcon, QuoteIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { typingKey, useComposerFocus, useQuote, useUploadStatus } from "@/lib/ch
 import { discardUploaded, type UploadHandle, uploadFile } from "@/lib/chat/uploads";
 import { FileCard } from "./attachments";
 import { EmojiPicker } from "./emoji-picker";
+import { PollDialog } from "./poll";
 import { type Mentionable, MessageEditor, type MessageEditorHandle } from "./message-editor";
 import { useT } from "@/lib/i18n/client";
 
@@ -68,6 +69,7 @@ export function Composer({
   const t = useT();
   const { socket, slug, names, myId, perms, uploadsEnabled } = useChat();
   const send = useSendMessage(conversationId);
+  const [pollOpen, setPollOpen] = useState(false);
   const key = typingKey(conversationId, threadId);
   const { data: members } = useMembers(conversationId);
   const quote = useQuote((s) => s.byKey[key]);
@@ -195,6 +197,7 @@ export function Composer({
         addFiles(Array.from(e.dataTransfer.files));
       }}
     >
+      {pollOpen ? <PollDialog conversationId={conversationId} open onOpenChange={setPollOpen} /> : null}
       <div className="rounded-lg border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
         {quote ? (
           <div
@@ -272,6 +275,17 @@ export function Composer({
           actions={
             <>
               <EmojiPicker align="end" onPick={(e) => editor.current?.insertText(e)} label={t("Insert emoji")} />
+              {!threadId ? (
+                <button
+                  type="button"
+                  aria-label={t("Create a poll")}
+                  title={t("Create a poll")}
+                  className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => setPollOpen(true)}
+                >
+                  <BarChart3Icon className="size-4" />
+                </button>
+              ) : null}
               {uploadsEnabled ? (
                 <>
                   <button

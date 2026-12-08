@@ -21,3 +21,7 @@ export * from "./files/attachments";
 export * from "./mail";
 export * from "./notify-queue";
 export * from "./notifications";
+export * from "./polls";
+export * from "./todos";
+export * from "./notes";
+export * from "./reminders";

@@ -8,42 +8,48 @@ The design (architecture, data model, socket events, permission matrix and deliv
 
 ## Status
 
-**Phases 1–4 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
+**Phases 1–5 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
 administration, audit log, realtime chat (channels, direct and group messages, presence, unread counts and read
 receipts), rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites), and
 notifications and preferences (custom status, Do Not Disturb, sounds, desktop and push alerts, per-chat mute, email
-digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, installable app).
+digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, installable app), and team tools
+(polls, to-dos with list and board views, collaborative notes with version history, reminders).
 
-| Works now                                                                                        | Comes later                                           |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Sign in with a company email + password (Google sign-in optional)                                | GIF search (needs a GIF provider API key)             |
-| Invite-only sign-up from emailed links, 7-day expiry, revoke                                     | Incoming-call ringer (with calls, Phase 6)            |
-| Password reset and change (signs out other devices)                                              | To-dos, notes, reminders, polls (Phase 5)             |
-| Workspaces, workspace switcher with unread badges                                                | Calls and screen share (Phase 6)                      |
-| Roles (Owner → Guest) with a default permission matrix                                           | Admin console, retention, hardening (Phase 7)         |
-| Members admin: change role, job titles, deactivate, sign out everywhere (live)                   | Workflows, integrations, operations modules (Phase 8) |
-| Public, private and announcement channels; browse and join; channel admins; archive              |                                                       |
-| Direct messages, group chats (up to 20), notes to yourself; pin and close chats                  |                                                       |
-| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"       |                                                       |
-| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)             |                                                       |
-| Messages queue while offline and send on reconnect (no duplicates)                               |                                                       |
-| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout     |                                                       |
-| Append-only, hash-chained audit log                                                              |                                                       |
-| Rich text: bold, italic, underline, strike, colors, links, lists, quotes, code with highlighting |                                                       |
-| @mentions with suggestions; @channel / @all limited by role; mentions highlighted and counted    |                                                       |
-| Emoji reactions (who reacted), emoji picker with search and recents                              |                                                       |
-| Threads with live reply counts and thread typing; reply with quote; forward; copy link           |                                                       |
-| Pin messages, favorites, drafts kept per chat, jump to any message from links and results        |                                                       |
-| Files: paste, drop or attach; virus scan (ClamAV); image previews and lightbox; download         |                                                       |
-| Search panel: messages (by person, conversation, dates), files, people, channels                 |                                                       |
-| Files panel (shared / pinned, by type, per chat or everywhere) and Favorites panel               |                                                       |
-| Custom status with emoji and auto-clear; shown in the directory, chat headers and messages       |                                                       |
-| In-app alerts with sounds (synthesized, no audio files); desktop notifications; Web Push         |                                                       |
-| Per-chat level (all / mentions only / nothing) and mute for a while or until unmuted             |                                                       |
-| Do Not Disturb schedule (days and hours, your time zone) and "pause notifications" for a while   |                                                       |
-| "Tell me when they're online" alerts for chosen coworkers; hourly or daily email digests         |                                                       |
-| English and Urdu (right-to-left); time zone; keyboard shortcuts with a help overlay (Ctrl /)     |                                                       |
-| Connection check page with a copyable report; installable app (PWA) with an offline page         |                                                       |
+| Works now                                                                                         | Comes later                                           |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Sign in with a company email + password (Google sign-in optional)                                 | GIF search (needs a GIF provider API key)             |
+| Invite-only sign-up from emailed links, 7-day expiry, revoke                                      | Incoming-call ringer (with calls, Phase 6)            |
+| Password reset and change (signs out other devices)                                               | Live cursors in notes                                 |
+| Workspaces, workspace switcher with unread badges                                                 | Calls and screen share (Phase 6)                      |
+| Roles (Owner → Guest) with a default permission matrix                                            | Admin console, retention, hardening (Phase 7)         |
+| Members admin: change role, job titles, deactivate, sign out everywhere (live)                    | Workflows, integrations, operations modules (Phase 8) |
+| Public, private and announcement channels; browse and join; channel admins; archive               |                                                       |
+| Direct messages, group chats (up to 20), notes to yourself; pin and close chats                   |                                                       |
+| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"        |                                                       |
+| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)              |                                                       |
+| Messages queue while offline and send on reconnect (no duplicates)                                |                                                       |
+| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout      |                                                       |
+| Append-only, hash-chained audit log                                                               |                                                       |
+| Rich text: bold, italic, underline, strike, colors, links, lists, quotes, code with highlighting  |                                                       |
+| @mentions with suggestions; @channel / @all limited by role; mentions highlighted and counted     |                                                       |
+| Emoji reactions (who reacted), emoji picker with search and recents                               |                                                       |
+| Threads with live reply counts and thread typing; reply with quote; forward; copy link            |                                                       |
+| Pin messages, favorites, drafts kept per chat, jump to any message from links and results         |                                                       |
+| Files: paste, drop or attach; virus scan (ClamAV); image previews and lightbox; download          |                                                       |
+| Search panel: messages (by person, conversation, dates), files, people, channels                  |                                                       |
+| Files panel (shared / pinned, by type, per chat or everywhere) and Favorites panel                |                                                       |
+| Custom status with emoji and auto-clear; shown in the directory, chat headers and messages        |                                                       |
+| In-app alerts with sounds (synthesized, no audio files); desktop notifications; Web Push          |                                                       |
+| Per-chat level (all / mentions only / nothing) and mute for a while or until unmuted              |                                                       |
+| Do Not Disturb schedule (days and hours, your time zone) and "pause notifications" for a while    |                                                       |
+| "Tell me when they're online" alerts for chosen coworkers; hourly or daily email digests          |                                                       |
+| English and Urdu (right-to-left); time zone; keyboard shortcuts with a help overlay (Ctrl /)      |                                                       |
+| Connection check page with a copyable report; installable app (PWA) with an offline page          |                                                       |
+| Polls: single or multiple choice, anonymous option, closing time, live results, close early       |                                                       |
+| To-dos per chat and "My to-dos": assignee, due date, priority, status; from a message; board view |                                                       |
+| To-do report download (CSV, safe to open in spreadsheets)                                         |                                                       |
+| Notes: shared documents per chat, edited live by several people, saved versions and restore       |                                                       |
+| Reminders: one-time or repeating (daily, weekdays, weekly, monthly); about a message; in a chat   |                                                       |
 
 Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
 tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
@@ -51,6 +57,14 @@ needs VAPID keys in `.env` (see below); without them everything else still works
 chat, settings and help screens; admin screens and sign-in pages are still English. Interface strings are keyed by
 their English text, so anything not yet translated shows in English, and a test fails if a translated screen is
 missing an Urdu entry.
+
+Team tools: polls are messages, so they can be searched, pinned, reacted to and discussed in threads. Anonymous polls
+never reveal who voted for what, not even to the poll's author. To-dos in a chat are shared with its members;
+personal to-dos are visible only to their creator and assignee; assignees get an alert. Notes are Yjs documents
+synced over the realtime service; edits are stored as they arrive and merged in the background, with an automatic
+version every 30 minutes of editing as well as versions you save. Reminders are delivered by the worker (checked
+every 20 seconds) as an alert plus a note in "message myself", or posted in the chat for everyone; repeating
+reminders keep their local time across daylight-saving changes.
 
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7). GIF search is not

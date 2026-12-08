@@ -471,7 +471,7 @@ async function unreadCounts(userId: string, workspaceId: string, conversationId?
     JOIN "conversations" c ON c."id" = cm."conversationId"
     LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
       AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
-      AND m."kind" = 'TEXT' AND m."senderId" IS DISTINCT FROM cm."userId"
+      AND m."kind" IN ('TEXT', 'POLL') AND m."senderId" IS DISTINCT FROM cm."userId"
     WHERE cm."userId" = ${userId} AND c."workspaceId" = ${workspaceId}::uuid
       AND (${conversationId ?? null}::uuid IS NULL OR cm."conversationId" = ${conversationId ?? null}::uuid)
     GROUP BY cm."conversationId"`;
@@ -589,7 +589,7 @@ export async function unreadTotalsForUser(userId: string): Promise<Record<string
     JOIN "workspace_members" wm ON wm."workspaceId" = w."id" AND wm."userId" = cm."userId" AND wm."status" = 'ACTIVE'
     LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
       AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
-      AND m."kind" = 'TEXT' AND m."senderId" IS DISTINCT FROM cm."userId"
+      AND m."kind" IN ('TEXT', 'POLL') AND m."senderId" IS DISTINCT FROM cm."userId"
     WHERE cm."userId" = ${userId}
       AND (cm."hiddenAt" IS NULL OR c."lastMessageAt" > cm."hiddenAt")
       -- Muted and silenced chats do not add to the workspace badge.

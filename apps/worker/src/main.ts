@@ -3,6 +3,7 @@ import {
   FILE_QUEUE,
   getStorage,
   NOTIFY_QUEUE,
+  runDueReminders,
   runEmailDigests,
   scanningEnabled,
   sendMail,
@@ -33,8 +34,10 @@ const push = createWebPushSender();
 const notifyWorker = new Worker<NotifyJobData>(
   NOTIFY_QUEUE,
   async (job) => {
+    const deps = { push, isOnline: (ids: string[]) => onlineUserIds(presenceRedis, ids) };
     if (job.name === "digest") return runEmailDigests(sendMail);
-    return deliverMessageNotifications(job.data.messageId, { push, isOnline: (ids) => onlineUserIds(presenceRedis, ids) });
+    if (job.name === "reminders") return runDueReminders(deps);
+    return deliverMessageNotifications(job.data.messageId, deps);
   },
   { connection: bullConnection(redisUrl), concurrency: Number(process.env.NOTIFY_CONCURRENCY ?? 8) },
 );
@@ -44,8 +47,10 @@ closers.push(() => notifyWorker.close());
 // Digest check every 15 minutes (each person's hourly/daily schedule is tracked in the database).
 const scheduler = new Queue(NOTIFY_QUEUE, { connection: bullConnection(redisUrl) });
 await scheduler.upsertJobScheduler("email-digest", { every: 15 * 60_000 }, { name: "digest", data: { messageId: "" } });
+// Reminders: due ones are checked every 20 seconds (several workers may run this safely).
+await scheduler.upsertJobScheduler("reminders", { every: 20_000 }, { name: "reminders", data: { messageId: "" } });
 closers.push(() => scheduler.close());
-console.log(`[worker] notifications on (web push ${push ? "on" : "off: set VAPID keys"})`);
+console.log(`[worker] notifications and reminders on (web push ${push ? "on" : "off: set VAPID keys"})`);
 
 // ── Files: virus scanning and previews (only when file storage is configured) ──
 const storage = getStorage();

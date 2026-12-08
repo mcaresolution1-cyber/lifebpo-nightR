@@ -7,6 +7,24 @@ import { type ConversationMemberDTO, keys, type MessagesCache, type ThreadCache 
 const bySeq = (a: MessageDTO, b: MessageDTO) => a.seq - b.seq;
 
 /**
+ * Poll results pushed to a whole conversation do not say what I voted in anonymous polls (myVotes is null):
+ * keep what we knew. In open polls my choices can be read from the voter lists.
+ */
+function withMyVotes(next: MessageDTO, prev: MessageDTO | undefined, myId: string | undefined): MessageDTO {
+  if (!next.poll || next.poll.myVotes !== null) return next;
+  const known = prev?.poll?.myVotes ?? null;
+  const derived =
+    !next.poll.anonymous && myId ? next.poll.options.filter((o) => o.voterIds.includes(myId)).map((o) => o.id) : known;
+  return { ...next, poll: { ...next.poll, myVotes: derived } };
+}
+
+let currentUserId: string | undefined;
+/** Set once by the realtime provider, so cached polls can show my own votes. */
+export function setCacheUser(id: string) {
+  currentUserId = id;
+}
+
+/**
  * Inserts or replaces messages in the caches they belong to: thread replies go to their thread,
  * everything else to the conversation timeline. Duplicates are replaced, order is by seq.
  */
@@ -21,12 +39,14 @@ export function upsertMessages(qc: QueryClient, conversationId: string, incoming
       const byId = new Map(prev.messages.map((m) => [m.id, m]));
       // Viewing an older window (after a jump): only update what is shown, newer messages load on scroll.
       const maxSeq = prev.hasNewer ? (prev.messages.at(-1)?.seq ?? 0) : Number.POSITIVE_INFINITY;
-      for (const m of roots) if (byId.has(m.id) || m.seq <= maxSeq) byId.set(m.id, m);
+      for (const m of roots) if (byId.has(m.id) || m.seq <= maxSeq) byId.set(m.id, withMyVotes(m, byId.get(m.id), currentUserId));
       return { ...prev, messages: [...byId.values()].sort(bySeq) };
     });
     // Thread roots are also shown at the top of their thread panel.
     for (const m of roots) {
-      qc.setQueryData<ThreadCache>(keys.thread(m.id), (prev) => (prev ? { ...prev, root: m } : prev));
+      qc.setQueryData<ThreadCache>(keys.thread(m.id), (prev) =>
+        prev ? { ...prev, root: withMyVotes(m, prev.root, currentUserId) } : prev,
+      );
     }
   }
   const byThread = new Map<string, MessageDTO[]>();
@@ -67,7 +87,7 @@ export function applyMessageToList(
       if (m.parentId) return { ...c, lastSeq: Math.max(c.lastSeq, m.seq), lastMessageAt: m.createdAt };
       if (m.seq < c.lastSeq) return c;
       const mine = m.senderId === opts.myId;
-      const counts = !mine && !opts.viewing && m.kind === "TEXT";
+      const counts = !mine && !opts.viewing && m.kind !== "SYSTEM";
       return {
         ...c,
         lastSeq: m.seq,

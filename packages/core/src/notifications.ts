@@ -310,7 +310,7 @@ export async function planMessageNotifications(messageId: string, now = new Date
       },
     },
   });
-  if (!msg || msg.kind !== "TEXT" || msg.deletedAt || !msg.senderId) return [];
+  if (!msg || msg.kind === "SYSTEM" || msg.deletedAt || !msg.senderId) return [];
   const conv = msg.conversation;
   const active = new Set(
     (
@@ -394,11 +394,36 @@ export type PushSender = (target: PushTarget, payload: string) => Promise<"ok" |
  * Delivers a new message's notifications: an in-app event to every open device, and Web Push to people with
  * no device connected (`isOnline` says who is).
  */
+export interface DeliveryDeps {
+  push?: PushSender | null;
+  isOnline?: (userIds: string[]) => Promise<Set<string>>;
+}
+
 export async function deliverMessageNotifications(
   messageId: string,
-  deps: { push?: PushSender | null; isOnline?: (userIds: string[]) => Promise<Set<string>> } = {},
+  deps: DeliveryDeps = {},
 ): Promise<{ notified: number; pushed: number }> {
-  const plan = await planMessageNotifications(messageId);
+  return deliverNotifications(await planMessageNotifications(messageId), deps);
+}
+
+/**
+ * Notifies one person (to-do assignments, reminders) unless they are deactivated or in Do Not Disturb.
+ * With `deps.push`, people with no device connected get a Web Push message.
+ */
+export async function notifyUser(userId: string, notification: NotificationDTO, deps: DeliveryDeps = {}, now = new Date()) {
+  const u = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { isActive: true, timezone: true, notificationPref: true },
+  });
+  if (!u?.isActive || isDndActive(toPrefsDTO(u.notificationPref), u.timezone, now)) return { notified: 0, pushed: 0 };
+  return deliverNotifications([{ userId, notification }], deps);
+}
+
+/** Sends planned notifications: an in-app event to every open device, and Web Push to people with none connected. */
+export async function deliverNotifications(
+  plan: PlannedNotification[],
+  deps: DeliveryDeps = {},
+): Promise<{ notified: number; pushed: number }> {
   for (const p of plan) realtime().toUsers([p.userId], "notification", p.notification);
   if (!deps.push || plan.length === 0) return { notified: plan.length, pushed: 0 };
 
@@ -523,7 +548,7 @@ async function digestItems(userId: string, since: Date, now: Date, appUrl: strin
       where: {
         conversationId: c.id,
         parentId: null,
-        kind: "TEXT",
+        kind: { in: ["TEXT", "POLL"] },
         deletedAt: null,
         senderId: { not: userId },
         seq: { gt: m.lastReadSeq },

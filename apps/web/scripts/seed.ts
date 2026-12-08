@@ -6,7 +6,16 @@
 import "./load-env";
 import { randomUUID } from "node:crypto";
 import { faker } from "@faker-js/faker";
-import { createChannel, getAllowedDomains, loadActorById, ROLES, sendMessage } from "@teamhub/core";
+import {
+  createChannel,
+  createNote,
+  createPoll,
+  createTodo,
+  getAllowedDomains,
+  loadActorById,
+  ROLES,
+  sendMessage,
+} from "@teamhub/core";
 import { prisma, type Role } from "@teamhub/db";
 import { hashPassword } from "better-auth/crypto";
 
@@ -104,6 +113,22 @@ async function main() {
     const actor = await loadActorById(a.userId, ws.id);
     await sendMessage(actor, { conversationId: general.id, clientMsgId: randomUUID(), body: faker.lorem.sentence() });
   }
+
+  // A poll, shared to-dos and a note in #general (fake content).
+  await createPoll(ownerActor, general.id, {
+    clientMsgId: randomUUID(),
+    question: "Which day suits the team training?",
+    options: ["Tuesday", "Wednesday", "Thursday"],
+  });
+  for (const [title, priority] of [
+    ["Update the shift roster for next week", "HIGH"],
+    ["Share the new call script with the floor", "MEDIUM"],
+    ["Order headsets for new joiners", "LOW"],
+  ] as const) {
+    const assignee = faker.helpers.arrayElement(staff);
+    await createTodo(ownerActor, { conversationId: general.id, title, priority, assigneeId: assignee.userId });
+  }
+  await createNote(ownerActor, general.id, { title: "Team handbook" });
 
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
   for (const role of ROLES) {

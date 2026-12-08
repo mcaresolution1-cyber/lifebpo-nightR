@@ -13,6 +13,11 @@ export const keys = {
   search: (slug: string, params: Record<string, string>) => ["search", slug, params] as const,
   unreadTotals: () => ["unread-totals"] as const,
   prefs: (slug: string) => ["prefs", slug] as const,
+  /** scope: a conversation id, or "mine". */
+  todos: (slug: string, scope: string) => ["todos", slug, scope] as const,
+  notes: (conversationId: string) => ["notes", conversationId] as const,
+  noteVersions: (noteId: string) => ["note-versions", noteId] as const,
+  reminders: (slug: string) => ["reminders", slug] as const,
 };
 
 /** A contiguous window of the main timeline. `hasNewer` is true after jumping to an older message. */

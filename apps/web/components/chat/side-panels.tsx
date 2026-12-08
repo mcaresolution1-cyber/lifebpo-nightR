@@ -64,18 +64,40 @@ function useConversationName() {
     byId.get(c.id)?.name ?? (c.kind === "CHANNEL" ? (c.name ?? "channel") : (c.name ?? "Direct message"));
 }
 
-export function PanelFrame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function PanelFrame({
+  title,
+  onClose,
+  children,
+  wide,
+  testId,
+  actions,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** Kanban boards and the note editor need more room. */
+  wide?: boolean;
+  /** Stable test id (titles are translated). */
+  testId?: string;
+  actions?: ReactNode;
+}) {
   return (
     <aside
       aria-label={title}
-      className="fixed inset-y-0 end-12 z-30 flex w-[min(24rem,calc(100vw-3rem))] flex-col border-s bg-background shadow-lg lg:static lg:shadow-none"
-      data-testid={`panel-${title.toLowerCase()}`}
+      className={cn(
+        "fixed inset-y-0 end-12 z-30 flex flex-col border-s bg-background shadow-lg lg:static lg:shadow-none",
+        wide ? "w-[min(48rem,calc(100vw-3rem))]" : "w-[min(24rem,calc(100vw-3rem))]",
+      )}
+      data-testid={`panel-${testId ?? title.toLowerCase()}`}
     >
       <div className="flex items-center justify-between border-b px-4 py-2.5">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <Button variant="ghost" size="icon-sm" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>
-          <XIcon />
-        </Button>
+        <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2>
+        <div className="flex items-center gap-0.5">
+          {actions}
+          <Button variant="ghost" size="icon-sm" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>
+            <XIcon />
+          </Button>
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">{children}</div>
     </aside>

@@ -3,7 +3,10 @@
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
 import {
+  BellRingIcon,
   BookUserIcon,
+  ListTodoIcon,
+  NotebookPenIcon,
   CompassIcon,
   FolderIcon,
   HashIcon,
@@ -18,12 +21,15 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
+import { NotesPanel } from "@/components/chat/notes";
+import { RemindersPanel } from "@/components/chat/reminders";
 import { FavoritesPanel, FilesPanel, SearchPanel } from "@/components/chat/side-panels";
+import { TodosPanel } from "@/components/chat/todos";
 import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -41,11 +47,14 @@ import { WorkspaceRail } from "./workspace-rail";
 import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 
-type PanelId = "search" | "files" | "favorites" | "directory";
+type PanelId = "search" | "files" | "favorites" | "directory" | "todos" | "notes" | "reminders";
 
 const TOOLS: { id: PanelId; label: string; icon: typeof SearchIcon; shortcut?: string }[] = [
   { id: "search", label: msg("Search"), icon: SearchIcon, shortcut: "Ctrl Shift F" },
   { id: "files", label: msg("Files"), icon: FolderIcon },
+  { id: "todos", label: msg("To-dos"), icon: ListTodoIcon },
+  { id: "notes", label: msg("Notes"), icon: NotebookPenIcon },
+  { id: "reminders", label: msg("Reminders"), icon: BellRingIcon },
   { id: "favorites", label: msg("Favorites"), icon: StarIcon },
   { id: "directory", label: msg("Directory"), icon: BookUserIcon },
 ];
@@ -80,6 +89,14 @@ export function AppShell({
   const navOpen = navOpenAt === pathname;
   const setNavOpen = (open: boolean) => setNavOpenAt(open ? pathname : null);
   const [panel, setPanel] = useState<PanelId | null>(null);
+  // Links from notifications: ?todo=<id> opens the to-do list, ?panel=<id> any tool.
+  const searchParams = useSearchParams();
+  const linkedPanel = searchParams.get("todo") ? "todos" : searchParams.get("panel");
+  const [openedLink, setOpenedLink] = useState<string | null>(null);
+  if (linkedPanel && TOOLS.some((x) => x.id === linkedPanel) && openedLink !== searchParams.toString()) {
+    setOpenedLink(searchParams.toString());
+    setPanel(linkedPanel as PanelId);
+  }
   const [dialog, setDialog] = useState<"start" | "channel" | "browse" | null>(null);
   const dialogSetter = (id: "start" | "channel" | "browse") => (open: boolean) => setDialog(open ? id : null);
   const canCreateChannel = permissions.createPublicChannel || permissions.createPrivateChannel;
@@ -274,6 +291,20 @@ export function AppShell({
         />
       ) : null}
       {panel === "favorites" ? <FavoritesPanel onClose={() => setPanel(null)} /> : null}
+      {panel === "todos" ? (
+        <TodosPanel
+          key={currentConversationId ?? "mine"}
+          currentConversationId={currentConversationId}
+          initialScope={searchParams.get("todo") && !currentConversationId ? "mine" : undefined}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
+      {panel === "notes" ? (
+        <NotesPanel key={currentConversationId ?? "none"} conversationId={currentConversationId} onClose={() => setPanel(null)} />
+      ) : null}
+      {panel === "reminders" ? (
+        <RemindersPanel currentConversationId={currentConversationId} onClose={() => setPanel(null)} />
+      ) : null}
 
       <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
       {canCreateChannel ? (
