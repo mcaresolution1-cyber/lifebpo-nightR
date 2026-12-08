@@ -67,7 +67,13 @@ jobs:
         env:
           E2E_LIVEKIT_URL: ws://localhost:7880
       - name: Backup and restore drill (on the database the end-to-end tests filled)
-        run: infra/backup/test-restore.sh
+        # Use the client tools that match the server, as the backup container does; newer
+        # pg_dump writes settings (transaction_timeout) that a 16 server rejects on restore.
+        run: |
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pg_dump --version
+          infra/backup/test-restore.sh
         env:
           PGHOST: localhost
           PGUSER: teamhub
