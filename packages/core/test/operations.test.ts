@@ -146,7 +146,11 @@ describe("lead personal data", () => {
     expect(enc).not.toContain("1990");
     expect(encryptField("1990-04-01")).not.toBe(enc);
     expect(decryptField(enc)).toBe("1990-04-01");
-    expect(() => decryptField(enc.replace(/.$/, (c) => (c === "A" ? "B" : "A")))).toThrow();
+    // Flip one bit of the ciphertext itself (changing the last base64 character can touch only padding bits).
+    const [v, iv, tag, data] = enc.split(".") as [string, string, string, string];
+    const bytes = Buffer.from(data, "base64url");
+    bytes[0] = (bytes[0] ?? 0) ^ 1;
+    expect(() => decryptField([v, iv, tag, bytes.toString("base64url")].join("."))).toThrow();
     expect(normalizePhone("+1 (555) 010-2030")).toBe("+15550102030");
     expect(normalizePhone("0300 1234567")).toBe("03001234567");
     expect(normalizePhone("call me")).toBeNull();
