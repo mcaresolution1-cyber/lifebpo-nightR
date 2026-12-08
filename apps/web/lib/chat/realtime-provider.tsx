@@ -23,6 +23,12 @@ import { applyMessageToList, applyReceipt, setCacheUser, setMyReadSeq, upsertMes
 import { keys, type MessagesCache } from "./keys";
 import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
 
+export interface DrivePickerConfig {
+  apiKey: string;
+  clientId: string;
+  appId: string;
+}
+
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface ChatContext {
@@ -39,6 +45,10 @@ interface ChatContext {
   uploadsEnabled: boolean;
   /** False when no call server is configured: the call buttons are hidden. */
   callsEnabled: boolean;
+  /** Bot accounts in this workspace (their messages carry a "Bot" label). */
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
 }
 
 export interface ChatPermissions {
@@ -84,6 +94,9 @@ export function ChatProvider(props: {
   perms: ChatPermissions;
   uploadsEnabled: boolean;
   callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -104,6 +117,8 @@ function ChatProviderInner({
   perms,
   uploadsEnabled,
   callsEnabled,
+  botIds,
+  drivePicker,
   children,
 }: {
   slug: string;
@@ -113,6 +128,9 @@ function ChatProviderInner({
   perms: ChatPermissions;
   uploadsEnabled: boolean;
   callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -447,7 +465,18 @@ function ChatProviderInner({
 
   return (
     <Ctx.Provider
-      value={{ socket, slug, myId, names, perms, uploadsEnabled, callsEnabled, flushOutbox: () => flushRef.current() }}
+      value={{
+        socket,
+        slug,
+        myId,
+        names,
+        perms,
+        uploadsEnabled,
+        callsEnabled,
+        botIds,
+        drivePicker,
+        flushOutbox: () => flushRef.current(),
+      }}
     >
       {children}
     </Ctx.Provider>

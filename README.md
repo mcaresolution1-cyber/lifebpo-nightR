@@ -23,7 +23,7 @@ calls with screen sharing, and the admin console with security controls and back
 | Password reset and change (signs out other devices)                                                | Live cursors in notes                     |
 | Workspaces, workspace switcher with unread badges                                                  |                                           |
 | Roles (Owner → Guest) with a default permission matrix                                             |                                           |
-| Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Integrations, assistant (Phase 8)         |
+| Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Assistant (Phase 8)                       |
 | Public, private and announcement channels; browse and join; channel admins; archive                |                                           |
 | Direct messages, group chats (up to 20), notes to yourself; pin and close chats                    |                                           |
 | Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"         |                                           |
@@ -69,6 +69,8 @@ calls with screen sharing, and the admin console with security controls and back
 | Number check: internal do-not-call list plus an optional lookup service; result and time saved     |                                           |
 | Leaderboards per team and campaign (leads created, conversions) with team and per-person targets   |                                           |
 | Workflows: request forms with ordered approval steps; My tasks and My processes; starter forms     |                                           |
+| Bots: API token, incoming webhooks, signed outgoing events, custom and built-in slash commands     |                                           |
+| Google Drive picker in the composer (optional; shares links to the chosen files)                   |                                           |
 
 Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
 tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
@@ -118,6 +120,17 @@ their own request, and rejecting needs a reason. A request keeps the form and st
 workflow never changes requests already in flight. Approvers get an alert and find the request under "My tasks"; the
 requester follows it under "My processes". "Add starter workflows" adds leave, IT support, expense claim and hiring
 request forms to adjust.
+
+Integrations: admins add bots under Admin console → Integrations. A bot has its own name and posts with a "Bot"
+label, but it is not a workspace member: it never signs in, is not counted in headcount, and works only in the
+channels an admin added it to (public ones, or private ones that admin is in; members see a note when it joins).
+Other systems post through its API token (`Authorization: Bearer thb_…`, see the page for the endpoints) or an
+incoming webhook URL per channel. If the bot has an outgoing URL, new messages in its channels are POSTed there
+by the worker (retried 5 times) and its slash commands are answered from there within 5 seconds. Every request is
+signed (`X-TeamHub-Signature`, HMAC-SHA256 of timestamp and body). Outgoing URLs must be public https addresses;
+private-network addresses are refused when connecting. Built-in commands: `/help`, `/todo`, `/status`, `/mute`,
+`/unmute`. Tokens are stored hashed and shown once. The Google Drive picker appears when `GOOGLE_PICKER_API_KEY`
+and `GOOGLE_PICKER_APP_ID` are set (see `.env.example`); it shares links, and Drive keeps its own permissions.
 
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory. GIF search is not

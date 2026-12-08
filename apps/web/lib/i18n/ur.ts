@@ -846,4 +846,12 @@ export const ur: Record<string, string> = {
   commented: "نے تبصرہ کیا",
   rejected: "نے مسترد کیا",
   "sent the request": "نے درخواست بھیجی",
+  // Integrations
+  Bot: "بوٹ",
+  Commands: "کمانڈز",
+  "Could not open Google Drive.": "گوگل ڈرائیو نہیں کھل سکی۔",
+  Dismiss: "ہٹائیں",
+  "Only you can see this": "یہ صرف آپ دیکھ سکتے ہیں",
+  "Share from Google Drive": "گوگل ڈرائیو سے شیئر کریں",
+  "That command did not work.": "یہ کمانڈ کام نہیں کی۔",
 };

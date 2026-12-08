@@ -125,7 +125,7 @@ teamhub/
 
 **Workflows & integrations**
 - `WorkflowTemplate` (form fields json, approval steps json), `WorkflowRequest` (snapshot of fields and steps, answers, status, current step), `WorkflowAction` (submitted / approved / rejected / commented / cancelled, with step and comment)
-- `Bot`, `IncomingWebhook` (tokenHash, conversationId), `OutgoingWebhook` (url, secret, events), `SlashCommand`
+- `Bot` (its own `User` with `isBot`, never a workspace member; tokenHash, outgoingUrl, signingSecret, events), `IncomingWebhook` (tokenHash, conversationId), `SlashCommand`, `WebhookDelivery` (recent outgoing requests and their outcome)
 
 **Notifications & presence**
 - `PushSubscription` userId, endpoint, keys; `NotificationPref` userId, sound, desktop, emailDigest, dndSchedule json, coworkerOnlineWatch[]

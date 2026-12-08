@@ -15,6 +15,7 @@ export function adminSections(actor: Actor): AdminSection[] {
   if (can(actor, "analytics.view")) s.push({ slug: "analytics", label: "Analytics" });
   if (can(actor, "audit.view")) s.push({ slug: "audit", label: "Audit log" });
   if (can(actor, "workspace.manage")) s.push({ slug: "workflows", label: "Workflows" });
+  if (can(actor, "workspace.manage")) s.push({ slug: "integrations", label: "Integrations" });
   if (can(actor, "workspace.manage")) s.push({ slug: "security", label: "Security" });
   return s;
 }

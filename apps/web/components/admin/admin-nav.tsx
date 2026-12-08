@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export function AdminNav({ slug, sections }: { slug: string; sections: AdminSection[] }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="Admin console" className="flex shrink-0 gap-1 overflow-x-auto border-b px-4 py-2">
+    <nav aria-label="Admin console" className="flex shrink-0 flex-wrap gap-1 border-b px-4 py-2">
       {sections.map((s) => {
         const href = `/w/${slug}/admin/${s.slug}`;
         const active = pathname.startsWith(href);

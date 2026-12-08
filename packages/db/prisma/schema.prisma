@@ -21,6 +21,8 @@ model User {
   locale          String    @default("en")
   timezone        String    @default("Asia/Karachi")
   isActive        Boolean   @default(true)
+  /// Integration accounts: post through the bot API and webhooks, never sign in, never workspace members.
+  isBot           Boolean   @default(false)
   /// Custom status ("In a meeting"), shown next to the name until it expires.
   statusEmoji     String?
   statusText      String?
@@ -52,6 +54,8 @@ model User {
   leadEvents              LeadEvent[]
   requests                WorkflowRequest[]
   workflowActions         WorkflowAction[]
+  bot                     Bot?                 @relation("BotUser")
+  botsCreated             Bot[]                @relation("BotCreator")
 
   @@map("users")
 }
@@ -152,6 +156,8 @@ model Workspace {
   targets       Target[]
   dncEntries    DncEntry[]
   workflows     WorkflowTemplate[]
+  bots          Bot[]
+  slashCommands SlashCommand[]
   requests      WorkflowRequest[]
 
   @@map("workspaces")
@@ -317,15 +323,16 @@ model Conversation {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  members     ConversationMember[]
-  messages    Message[]
-  pins        Pin[]
-  attachments Attachment[]
-  todos       Todo[]
-  leads       Lead[]
-  notes       Note[]
-  reminders   Reminder[]
-  calls       Call[]
+  members       ConversationMember[]
+  incomingHooks IncomingWebhook[]
+  messages      Message[]
+  pins          Pin[]
+  attachments   Attachment[]
+  todos         Todo[]
+  leads         Lead[]
+  notes         Note[]
+  reminders     Reminder[]
+  calls         Call[]
 
   @@unique([workspaceId, dmKey])
   @@index([workspaceId, kind])
@@ -1084,4 +1091,95 @@ model WorkflowAction {
   @@index([requestId, createdAt])
   @@index([actorId])
   @@map("workflow_actions")
+}
+
+// ── Integrations ─────────────────────────────────────────────────────────────────────────────────────
+
+/// A bot posts as its own user in the channels it was added to (API token, incoming webhooks) and can
+/// receive signed events and slash commands at its outgoing URL.
+model Bot {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  workspaceId   String   @db.Uuid
+  userId        String   @unique
+  description   String   @default("")
+  active        Boolean  @default(true)
+  /// SHA-256 of the API token; the token itself is shown once.
+  tokenHash     String?  @unique
+  tokenHint     String?
+  outgoingUrl   String?
+  /// HMAC key for X-TeamHub-Signature on outgoing requests (needed in clear to sign).
+  signingSecret String
+  /// Events sent to the outgoing URL, e.g. "message.created".
+  events        String[] @default([])
+  createdById   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user       User              @relation("BotUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy  User              @relation("BotCreator", fields: [createdById], references: [id])
+  hooks      IncomingWebhook[]
+  commands   SlashCommand[]
+  deliveries WebhookDelivery[]
+
+  @@index([workspaceId])
+  @@map("bots")
+}
+
+model IncomingWebhook {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  botId          String    @db.Uuid
+  conversationId String    @db.Uuid
+  tokenHash      String    @unique
+  tokenHint      String
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime?
+
+  bot          Bot          @relation(fields: [botId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([botId])
+  @@map("incoming_webhooks")
+}
+
+/// "/command text" typed in any chat is sent to the bot's outgoing URL, which answers with the reply.
+model SlashCommand {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  botId       String   @db.Uuid
+  command     String
+  description String   @default("")
+  usage       String   @default("")
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  bot       Bot       @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, command])
+  @@map("slash_commands")
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+/// Recent outgoing requests, for the admin page; older ones are pruned.
+model WebhookDelivery {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  botId       String         @db.Uuid
+  event       String
+  status      DeliveryStatus @default(PENDING)
+  attempts    Int            @default(0)
+  statusCode  Int?
+  error       String?
+  payload     Json
+  createdAt   DateTime       @default(now())
+  deliveredAt DateTime?
+
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@index([botId, createdAt])
+  @@map("webhook_deliveries")
 }
