@@ -161,8 +161,10 @@ Open https://codespaces.new/mcaresolution1-cyber/lifebpo-nightR?ref=claude/teamh
 minutes; watch the terminal). TeamHub then opens on forwarded port 3000. Sign in as `owner1@acme.test` or
 `agent1@acme.test` with password `Demo-Password-123`. The link works only for you until you make port 3000
 public (Ports tab → right-click → Port visibility → Public); then anyone with the link can open it. If the page
-does not open, run `bash infra/demo/codespace.sh` in the codespace terminal. Stop or delete the codespace when
-done: it uses your free Codespaces hours. The demo leaves out virus scanning and calls. Never put real data in it.
+does not open, run `bash infra/demo/codespace.sh` in the codespace terminal. To get your own admin login, run
+`bash infra/demo/add-admin.sh you@yourcompany.com "Your Company"` in the codespace terminal: it allows your email
+domain, creates a workspace with you as Owner and prints a one-time link where you set your password. Stop or delete
+the codespace when done: it uses your free Codespaces hours. The demo leaves out virus scanning and calls. Never put real data in it.
 
 ## Run with Docker Compose
 
