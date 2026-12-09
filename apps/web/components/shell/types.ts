@@ -33,5 +33,14 @@ export interface ShellPermissions {
   createWorkspace: boolean;
   createPublicChannel: boolean;
   createPrivateChannel: boolean;
+  /** Group chats with several people; one-to-one messages are open to everyone. */
+  startGroup: boolean;
   postAnnouncements: boolean;
+  /** Operations pages: shifts and attendance, team leaderboards. */
+  attendance: boolean;
+  leaderboard: boolean;
+  /** Request forms with approval steps. */
+  workflows: boolean;
+  /** First admin console page I may open, or null. */
+  adminHref: string | null;
 }

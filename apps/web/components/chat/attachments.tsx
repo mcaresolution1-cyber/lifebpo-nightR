@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useState } from "react";
+import { useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { fileUrl, isOpenable, isPreviewableImage } from "@/lib/chat/uploads";
 import { cn } from "@/lib/utils";
@@ -58,7 +59,8 @@ export function ScanBadge({ a }: { a: AttachmentDTO }) {
 /** A non-image file (or an image still being checked) as a card with a download button. */
 export function FileCard({ a, onRemove, progress }: { a: AttachmentDTO; onRemove?: () => void; progress?: number }) {
   const { slug } = useChat();
-  const open = isOpenable(a);
+  const restricted = useRestrictions(a.conversationId).download;
+  const open = isOpenable(a) && !restricted;
   return (
     <div
       className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-background p-2 text-start"
@@ -147,6 +149,7 @@ export function Lightbox({
 }) {
   const { slug } = useChat();
   const a = index !== null ? images[index] : undefined;
+  const restricted = useRestrictions(images[0]?.conversationId).download;
   const go = (d: number) => {
     if (index === null || images.length < 2) return;
     onIndex((index + d + images.length) % images.length);
@@ -172,14 +175,16 @@ export function Lightbox({
                   {images.length > 1 ? `${(index ?? 0) + 1} / ${images.length} · ` : ""}
                   {fileSize(a.size)}
                 </span>
-                <a
-                  href={fileUrl(slug, a.id, { download: true })}
-                  className="rounded-md p-2 hover:bg-white/10"
-                  aria-label="Download"
-                  title="Download"
-                >
-                  <DownloadIcon className="size-5" />
-                </a>
+                {restricted ? null : (
+                  <a
+                    href={fileUrl(slug, a.id, { download: true })}
+                    className="rounded-md p-2 hover:bg-white/10"
+                    aria-label="Download"
+                    title="Download"
+                  >
+                    <DownloadIcon className="size-5" />
+                  </a>
+                )}
                 <DialogPrimitive.Close className="rounded-md p-2 hover:bg-white/10" aria-label="Close">
                   <XIcon className="size-5" />
                 </DialogPrimitive.Close>

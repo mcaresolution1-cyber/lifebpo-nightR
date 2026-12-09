@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { Prisma, prisma } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
+import { personInScope } from "./scope";
+import { findSensitive } from "./sensitive";
 import {
   ContentError,
   docToPlainText,
@@ -13,7 +15,7 @@ import {
   type RichDoc,
   sanitizeDoc,
 } from "./content";
-import { type Actor, can, scopeOf } from "./context";
+import { type Actor, can } from "./context";
 import { loadMembership, nextSeq } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
@@ -200,6 +202,23 @@ export async function sendMessage(actor: Actor, input: SendMessagePayload): Prom
   const { message, parent } = result;
   realtime().toConversation(conversationId, "message:new", message);
   queueMessageNotifications(message.id);
+  // The composer warned about sensitive numbers and the sender went ahead: record that (not the content).
+  const sensitive = findSensitive(body);
+  if (sensitive.length) {
+    await prisma
+      .$transaction((tx) =>
+        appendAudit(tx, {
+          workspaceId: actor.workspaceId,
+          actorId: actor.userId,
+          action: "message.sensitive_posted",
+          targetType: "message",
+          targetId: message.id,
+          ip: actor.ip,
+          meta: { conversationId, kinds: sensitive },
+        }),
+      )
+      .catch((e: unknown) => console.error("[messages] audit failed:", e));
+  }
   if (parent) realtime().toConversation(conversationId, "message:updated", parent);
   else {
     realtime().toConversation(conversationId, "receipt:updated", {
@@ -259,8 +278,8 @@ export async function editMessage(
 export async function deleteMessage(actor: Actor, messageId: string): Promise<MessageDTO> {
   const { msg } = await loadMessage(actor, messageId);
   const own = msg.senderId === actor.userId;
-  // Department-scoped moderation needs department data on conversations (Phase 7); until then only "all" scope moderates.
-  const moderator = scopeOf(actor, "message.delete.any") === "all";
+  // Moderators reach people within their scope (an HOD: people in their departments).
+  const moderator = !own && msg.senderId !== null && (await personInScope(actor, "message.delete.any", msg.senderId));
   if (msg.kind === "SYSTEM" || (!own && !moderator)) throw forbidden("You can only delete your own messages.");
   if (msg.deletedAt) return loadDTO(messageId);
   await prisma.$transaction(async (tx) => {
@@ -389,8 +408,9 @@ export async function forwardMessage(
     throw invalid(`You can forward to at most ${MAX_FORWARD_TARGETS} conversations at once.`);
   if (typeof input.clientMsgId !== "string" || !/^[A-Za-z0-9:_-]{8,64}$/.test(input.clientMsgId))
     throw invalid("Invalid request.");
-  const { msg } = await loadMessage(actor, input.messageId);
+  const { msg, me: source } = await loadMessage(actor, input.messageId);
   if (msg.deletedAt || msg.kind !== "TEXT") throw invalid("You cannot forward this message.");
+  if (source.conversation.restrictForward) throw forbidden("Forwarding is turned off in this channel.");
   const files = await prisma.attachment.findMany({
     where: { messageId: msg.id, scanStatus: { in: ["CLEAN", "SKIPPED"] } },
     orderBy: { createdAt: "asc" },

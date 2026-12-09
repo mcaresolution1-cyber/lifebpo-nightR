@@ -165,3 +165,16 @@ export const useComposerFocus = create<{ key: string | null; at: number; request
   at: 0,
   request: (key) => set({ key, at: Date.now() }),
 }));
+
+/** Puts text into a composer (the assistant's "Use in message"). */
+export const useComposerFill = create<{
+  key: string | null;
+  text: string;
+  at: number;
+  fill: (key: string, text: string) => void;
+}>((set) => ({
+  key: null,
+  text: "",
+  at: 0,
+  fill: (key, text) => set({ key, text, at: Date.now() }),
+}));

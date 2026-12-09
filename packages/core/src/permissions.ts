@@ -32,8 +32,11 @@ export type Scope = "all" | "dept" | "teams" | "team" | "assigned" | "self" | "n
 
 export const PERMISSIONS = {
   "channel.create.public": "Create public channels",
-  "channel.create.private": "Create private channels",
-  "dm.start": "Start DMs and group chats",
+  "channel.create.private": "Create private groups (private channels)",
+  "channel.members.add": "Add people to public channels they are in",
+  "channel.manage.any": "Manage every channel and private group (admin console)",
+  "dm.start": "Start one-to-one messages",
+  "group.create": "Start group chats with several people",
   "announcement.post": "Post in announcement channels",
   "mention.channel": "Use @channel",
   "mention.all": "Use @all",
@@ -46,9 +49,8 @@ export const PERMISSIONS = {
   "data.export": "Export messages and data",
   "headcount.view": "View the headcount directory",
   "headcount.export": "Export the headcount directory",
-  "lead.pii.view": "View unmasked lead personal data",
-  "lead.manage": "Manage leads and move stages",
   "attendance.manage": "Manage shifts and attendance",
+  "targets.manage": "Set team targets",
   "analytics.view": "View analytics",
   "audit.view": "View the audit log and retention settings",
   "integrations.manage": "Manage integrations and bots",
@@ -70,8 +72,11 @@ const row = (o: Scope, a: Scope, h: Scope, m: Scope, tl: Scope, ag: Scope, g: Sc
 /** Default permission matrix (see docs/TEAMHUB_PLAN.md §5). Workspaces may override per role. */
 export const DEFAULT_MATRIX: Record<Permission, Row> = {
   "channel.create.public": row("all", "all", "all", "all", "all", "none", "none"),
-  "channel.create.private": row("all", "all", "all", "all", "all", "all", "none"),
+  "channel.create.private": row("all", "all", "all", "all", "all", "none", "none"),
+  "channel.members.add": row("all", "all", "all", "all", "all", "none", "none"),
+  "channel.manage.any": row("all", "all", "none", "none", "none", "none", "none"),
   "dm.start": row("all", "all", "all", "all", "all", "all", "assigned"),
+  "group.create": row("all", "all", "all", "all", "all", "none", "none"),
   "announcement.post": row("all", "all", "all", "none", "none", "none", "none"),
   "mention.channel": row("all", "all", "all", "all", "all", "none", "none"),
   "mention.all": row("all", "all", "all", "none", "none", "none", "none"),
@@ -84,16 +89,15 @@ export const DEFAULT_MATRIX: Record<Permission, Row> = {
   "data.export": row("all", "all", "none", "none", "none", "none", "none"),
   "headcount.view": row("all", "all", "dept", "teams", "team", "none", "none"),
   "headcount.export": row("all", "all", "dept", "none", "none", "none", "none"),
-  "lead.pii.view": row("all", "all", "all", "all", "none", "assigned", "none"),
-  "lead.manage": row("all", "all", "all", "all", "all", "assigned", "none"),
   "attendance.manage": row("all", "all", "all", "all", "team", "self", "none"),
+  "targets.manage": row("all", "all", "dept", "teams", "team", "none", "none"),
   "analytics.view": row("all", "all", "dept", "teams", "none", "none", "none"),
   "audit.view": row("all", "all", "none", "none", "none", "none", "none"),
   "integrations.manage": row("all", "all", "none", "none", "none", "none", "none"),
 };
 
 /** Permissions the Owner always keeps, so a workspace can never lock itself out. */
-const OWNER_LOCKED: ReadonlySet<Permission> = new Set(["permissions.manage", "member.manage", "workspace.manage"]);
+export const OWNER_LOCKED: ReadonlySet<Permission> = new Set(["permissions.manage", "member.manage", "workspace.manage"]);
 
 export interface Grant {
   role: Role;

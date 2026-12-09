@@ -97,10 +97,12 @@ test("custom status, live notifications and per-chat mute", async ({ browser }) 
 test("notification preferences are saved", async ({ browser }) => {
   const p = await userPage(browser, "agent12@acme.test");
   await p.goto("/w/demo/settings");
-  await p.getByLabel("Sound", { exact: true }).selectOption("pop");
-  await p.getByLabel("Email me about unread messages").selectOption("DAILY");
+  // The switch flipping proves the page is hydrated; then wait for each save so a reload cannot outrun it.
   await p.getByRole("switch", { name: "Pause notifications on a schedule" }).click();
   await expect(p.getByRole("switch", { name: "Pause notifications on a schedule" })).toHaveAttribute("aria-checked", "true");
+  const saved = () => p.waitForResponse((r) => r.url().endsWith("/me/prefs") && r.request().method() === "PATCH" && r.ok());
+  await Promise.all([saved(), p.getByLabel("Sound", { exact: true }).selectOption("pop")]);
+  await Promise.all([saved(), p.getByLabel("Email me about unread messages").selectOption("DAILY")]);
   await p.getByRole("button", { name: "Sat", exact: true }).click();
   await p.getByLabel("Choose a coworker").selectOption({ index: 1 });
   await p.getByRole("button", { name: "Add", exact: true }).click();

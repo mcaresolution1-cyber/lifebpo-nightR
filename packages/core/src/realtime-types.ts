@@ -120,6 +120,12 @@ export interface ConversationSummaryDTO {
   /** While muted, only direct @mentions of me notify. */
   mutedUntil: string | null;
   archived: boolean;
+  /** Files can be previewed but not downloaded. */
+  restrictDownload: boolean;
+  /** Messages cannot be forwarded out of this chat. */
+  restrictForward: boolean;
+  /** Messages here are deleted after this many days (null: the workspace's setting). */
+  retentionDays: number | null;
   lastMessage: { body: string; senderId: string | null; senderName: string | null; createdAt: string; deleted: boolean } | null;
   lastMessageAt: string | null;
 }
@@ -139,7 +145,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -233,6 +239,8 @@ export interface ReceiptDTO {
 }
 
 /** Server → client events. */
+export type OpsArea = "attendance" | "targets" | "workflows";
+
 export interface ServerToClientEvents {
   "message:new": (m: MessageDTO) => void;
   "message:updated": (m: MessageDTO) => void;
@@ -245,6 +253,8 @@ export interface ServerToClientEvents {
   /** I was removed from (or left) a conversation. */
   "conversation:removed": (c: { conversationId: string }) => void;
   "session:revoked": () => void;
+  /** Some of my sessions were signed out: each tab checks whether it is still signed in. */
+  "session:check": () => void;
   /** One of my unsent uploads finished processing (scan result, thumbnail). */
   "attachment:updated": (a: AttachmentDTO) => void;
   /** My favorites changed on another device. */
@@ -272,6 +282,8 @@ export interface ServerToClientEvents {
   "call:ring": (p: { call: CallDTO; fromName: string; title: string }) => void;
   /** Someone declined my call. */
   "call:declined": (p: { callId: string; userId: string }) => void;
+  /** Attendance, targets or results changed in this workspace: refetch (the API applies each person's access). */
+  "ops:changed": (p: { area: OpsArea }) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;
 }
