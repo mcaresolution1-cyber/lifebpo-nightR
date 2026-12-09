@@ -112,11 +112,15 @@ async function setup() {
 
 type Env = Awaited<ReturnType<typeof setup>>;
 
-function fullForm(env: Env) {
+// Each application needs its own phone number too (one application per phone number).
+let phoneSerial = 0;
+const nextPhone = () => `(555) 2${String(phoneSerial++ % 100).padStart(2, "0")}-2030`;
+
+function fullForm(env: Env, phone = nextPhone()) {
   return {
     customer: {
       fullName: "Jane Example",
-      phone: "(555) 010-2030",
+      phone,
       email: "jane@example.test",
       birthState: "TX",
       address: "1 Test Street",
@@ -377,16 +381,38 @@ describe("CRM leads: the permission table", () => {
     await saveLead(env.leader.crm, id, { version: first.version, form: fullForm(env) });
   });
 
-  it("submit lists missing fields; a phone already used is flagged", async () => {
+  it("submit lists missing fields", async () => {
     const env = await setup();
     const { id } = await createLead(env.closer.crm);
     await expect(submitLead(env.closer.crm, id, { version: 1 })).rejects.toThrow(/DNC screenshot.*Full legal name/);
-    await submitted(env);
-    const { id: second } = await createLead(env.closer2.crm);
-    const r = await saveLead(env.closer2.crm, second, { version: 1, form: fullForm(env), secrets: { ssn: nextSsn() } });
-    expect(r.duplicate).toEqual({ phone: true, ssn: null });
     expect(validRouting("011000015")).toBe(true);
     expect(validRouting("011000016")).toBe(false);
+  });
+
+  it("one application per phone number: a number already in the CRM is refused, however it is typed", async () => {
+    const env = await setup();
+    const { id: first } = await createLead(env.closer.crm);
+    await saveLead(env.closer.crm, first, { version: 1, form: fullForm(env, "(555) 010-2030") });
+    const { id: second } = await createLead(env.closer2.crm);
+    const r = await saveLead(env.closer2.crm, second, {
+      version: 1,
+      form: fullForm(env, "+1 555-010-2030"),
+      secrets: { ...SECRETS, ssn: nextSsn() },
+    });
+    expect(r.duplicate).toEqual({ phone: first, ssn: null });
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { id: second } });
+    expect(lead).toMatchObject({ phoneIndex: null, phoneLast4: null, clientName: "Jane Example" });
+    expect((lead.details as { customer: { phone: string } }).customer.phone).toBe("");
+    const { version } = await uploadDnc(env.closer2.crm, second, Readable.from(PNG));
+    await expect(submitLead(env.closer2.crm, second, { version })).rejects.toThrow(/Phone number/);
+    // A different number goes through, and re-saving the lead's own number is not a duplicate.
+    const ok = await saveLead(env.closer2.crm, second, { version, form: fullForm(env, "(555) 010-2031") });
+    const again = await saveLead(env.closer2.crm, second, { version: ok.version, form: fullForm(env, "555.010.2031") });
+    expect([ok.duplicate.phone, again.duplicate.phone]).toEqual([null, null]);
+    await submitLead(env.closer2.crm, second, { version: again.version });
+    // The database refuses a second copy even if the check is skipped.
+    const { phoneIndex } = await prisma.lead.findUniqueOrThrow({ where: { id: first } });
+    await expect(prisma.lead.update({ where: { id: second }, data: { phoneIndex } })).rejects.toMatchObject({ code: "P2002" });
   });
 
   it("one application per SSN: a SSN already in the CRM is refused, whoever has it", async () => {

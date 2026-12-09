@@ -1252,7 +1252,7 @@ model Lead {
   phoneLast4          String?
   routingLast4        String?
   accountLast4        String?
-  /// Keyed hashes for duplicate warnings; they reveal nothing without the key.
+  /// Keyed hashes that keep each phone number and SSN to one application; they reveal nothing without the key.
   phoneIndex          String?
   ssnIndex            String?
   carrierId           String?     @db.Uuid
@@ -1288,7 +1288,8 @@ model Lead {
   @@index([workspaceId, writerId])
   @@index([workspaceId, teamId])
   @@index([workspaceId, creditDay])
-  @@index([workspaceId, phoneIndex])
+  /// One application per phone number in a workspace (NULLs do not clash).
+  @@unique([workspaceId, phoneIndex])
   /// One application per SSN in a workspace (NULLs, i.e. no SSN yet, do not clash).
   @@unique([workspaceId, ssnIndex])
   @@map("leads")
