@@ -56,3 +56,5 @@ export * from "./crm/form";
 export * from "./crm/leads";
 export * from "./crm/types";
 export * from "./job-titles";
+export * from "./monitoring";
+export * from "./monitoring-types";

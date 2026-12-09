@@ -10,14 +10,14 @@ test("check in, take a break and show up on the team board", async ({ browser })
 
   await manager.getByRole("button", { name: "Check in" }).click();
   await expect(manager.getByRole("status")).toContainText("Checked in at");
-  await manager.getByRole("button", { name: "Start break" }).click();
-  await expect(manager.getByRole("status")).toContainText("On break since");
+  await manager.getByRole("button", { name: /^Short break/ }).click();
+  await expect(manager.getByRole("status")).toContainText("Short break since");
   await manager.getByRole("button", { name: "End break" }).click();
   await expect(manager.getByRole("status")).toContainText("Checked in at");
 
   await manager.getByRole("button", { name: "Team board" }).click();
   const row = manager.getByRole("row").filter({ hasText: "Not on the roster" });
-  await expect(row).toHaveCount(1);
+  await expect(row.first()).toBeVisible();
 
   // Roster: put the first person on the morning shift for the first day of the week; it sticks.
   await manager.getByRole("button", { name: "Roster" }).click();

@@ -18,6 +18,8 @@ import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 import { clockToMinutes, Empty, minutesToClock, type Option, PageHeader, Tabs, useZonedFormat } from "./common";
 import { Page } from "@/components/ui/page";
+import { useSearchParams } from "next/navigation";
+import { MonitoringSettings, MyActivity, TeamActivity } from "./monitoring";
 
 const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   late: msg("Late"),
@@ -26,39 +28,66 @@ const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   left_early: msg("Left early"),
   on_break: msg("On break"),
   not_rostered: msg("Not on the roster"),
+  idle: msg("Idle"),
+  not_sharing: msg("Screen not shared"),
 };
 
-type Tab = "me" | "today" | "roster" | "shifts";
+type Tab = "me" | "activity" | "today" | "team-activity" | "roster" | "shifts" | "monitoring";
+const TABS: Tab[] = ["me", "activity", "today", "team-activity", "roster", "shifts", "monitoring"];
 
 export function AttendancePage({
   slug,
   canManage,
   canEditShifts,
+  isOwner,
   teams,
 }: {
   slug: string;
   canManage: boolean;
   canEditShifts: boolean;
+  isOwner: boolean;
   teams: Option[];
 }) {
   const t = useT();
-  const [tab, setTab] = useState<Tab>("me");
   const tabs: { value: Tab; label: string }[] = [
     { value: "me", label: t("My shift") },
+    { value: "activity", label: t("My Activity") },
     ...(canManage
       ? ([
           { value: "today", label: t("Team board") },
+          { value: "team-activity", label: t("Team activity") },
           { value: "roster", label: t("Roster") },
         ] as const)
       : []),
     ...(canEditShifts ? ([{ value: "shifts", label: t("Shifts") }] as const) : []),
+    ...(canEditShifts || isOwner ? ([{ value: "monitoring", label: t("Breaks and monitoring") }] as const) : []),
   ];
+  const asked = useSearchParams().get("tab") as Tab | null;
+  const [tab, setTab] = useState<Tab>(() =>
+    asked && TABS.includes(asked) && tabs.some((x) => x.value === asked) ? asked : "me",
+  );
+  const me = useQuery({
+    queryKey: keys.ops(slug, "attendance", "me"),
+    queryFn: () => api<MyShiftDTO>(`/api/w/${slug}/attendance/me`),
+  });
   return (
     <Page size="wide">
-      <PageHeader title={t("Attendance")} description={t("Check in and out, take breaks and plan shifts.")} />
+      <PageHeader
+        title={t("Attendance")}
+        description={t("Check in and out, take breaks, plan shifts and see your own activity.")}
+      />
       {tabs.length > 1 ? <Tabs value={tab} onChange={setTab} tabs={tabs} label={t("Attendance sections")} /> : null}
       {tab === "me" ? <MyShift slug={slug} /> : null}
+      {tab === "activity" ? <MyActivity slug={slug} /> : null}
       {tab === "today" ? <TeamBoard slug={slug} teams={teams} /> : null}
+      {tab === "team-activity" ? (
+        me.data ? (
+          <TeamActivity slug={slug} teams={teams} timeZone={me.data.timeZone} />
+        ) : (
+          <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+        )
+      ) : null}
+      {tab === "monitoring" ? <MonitoringSettings slug={slug} isOwner={isOwner} /> : null}
       {tab === "roster" ? <Roster slug={slug} teams={teams} /> : null}
       {tab === "shifts" ? <Shifts slug={slug} /> : null}
     </Page>
@@ -92,16 +121,19 @@ function MyShift({ slug }: { slug: string }) {
     queryFn: () => api<AttendanceDTO[]>(`/api/w/${slug}/attendance/history`),
   });
   const act = useMutation({
-    mutationFn: (action: string) => api<MyShiftDTO>(`/api/w/${slug}/attendance/me`, { method: "POST", body: { action } }),
+    mutationFn: (v: string | { action: string; breakTypeId: string }) =>
+      api<MyShiftDTO>(`/api/w/${slug}/attendance/me`, { method: "POST", body: typeof v === "string" ? { action: v } : v }),
     onSuccess: (data) => {
       qc.setQueryData(keys.ops(slug, "attendance", "me"), data);
       void qc.invalidateQueries({ queryKey: keys.ops(slug, "attendance", "history") });
+      // Capture starts or stops with the shift and breaks.
+      void qc.invalidateQueries({ queryKey: keys.ops(slug, "monitoring") });
     },
     onError: (e) => toast.error((e as Error).message),
   });
   const f = useZonedFormat(me.data?.timeZone ?? "UTC");
   if (!me.data) return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
-  const { shift, attendance: a, breakAllowance } = me.data;
+  const { shift, attendance: a, breakAllowance, breakTypes } = me.data;
   const checkedIn = !!a && !a.checkOutAt;
   const onBreak = checkedIn && !!a.onBreakSince;
   const breakUsed = a
@@ -126,7 +158,11 @@ function MyShift({ slug }: { slug: string }) {
             ) : a.checkOutAt ? (
               <p className="text-lg font-semibold">{t("Checked out at {time}", { time: f.time(a.checkOutAt) })}</p>
             ) : onBreak ? (
-              <p className="text-lg font-semibold">{t("On break since {time}", { time: f.time(a.onBreakSince) })}</p>
+              <p className="text-lg font-semibold">
+                {a.currentBreak?.typeName
+                  ? t("{type} since {time}", { type: a.currentBreak.typeName, time: f.time(a.onBreakSince) })
+                  : t("On break since {time}", { time: f.time(a.onBreakSince) })}
+              </p>
             ) : (
               <p className="text-lg font-semibold">{t("Checked in at {time}", { time: f.time(a.checkInAt) })}</p>
             )}
@@ -147,6 +183,12 @@ function MyShift({ slug }: { slug: string }) {
                 {t("Breaks: {used} of {allowed} minutes", { used: breakUsed, allowed: breakAllowance })}
               </p>
             ) : null}
+            {onBreak && a.currentBreak ? <BreakTimer current={a.currentBreak} now={now} /> : null}
+            {a && a.overLimitBreaks > 0 ? (
+              <p className="text-sm font-medium text-red-700 dark:text-red-400">
+                {t("{n} breaks went over their limit today.", { n: a.overLimitBreaks })}
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
             {!checkedIn && !a?.checkOutAt ? (
@@ -156,13 +198,25 @@ function MyShift({ slug }: { slug: string }) {
             ) : null}
             {checkedIn ? (
               <>
-                <Button
-                  variant="secondary"
-                  onClick={() => act.mutate(onBreak ? "break_end" : "break_start")}
-                  disabled={act.isPending}
-                >
-                  <CoffeeIcon /> {onBreak ? t("End break") : t("Start break")}
-                </Button>
+                {onBreak ? (
+                  <Button variant="secondary" onClick={() => act.mutate("break_end")} disabled={act.isPending}>
+                    <CoffeeIcon /> {t("End break")}
+                  </Button>
+                ) : (
+                  breakTypes.map((b) => (
+                    <Button
+                      key={b.id}
+                      variant="secondary"
+                      onClick={() => act.mutate({ action: "break_start", breakTypeId: b.id })}
+                      disabled={act.isPending}
+                    >
+                      <CoffeeIcon /> {b.name}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {t("{n} min", { n: b.maxMinutes })} · {b.paid ? t("Paid") : t("Unpaid")}
+                      </span>
+                    </Button>
+                  ))
+                )}
                 <ConfirmButton
                   label={
                     <>
@@ -223,6 +277,24 @@ function MyShift({ slug }: { slug: string }) {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function BreakTimer({ current, now }: { current: NonNullable<AttendanceDTO["currentBreak"]>; now: number }) {
+  const t = useT();
+  const used = Math.max(0, Math.floor((now - Date.parse(current.since)) / 60_000));
+  const over = current.maxMinutes !== null && used > current.maxMinutes;
+  return (
+    <p className={over ? "text-sm font-medium text-red-700 dark:text-red-400" : "text-sm text-muted-foreground"}>
+      {current.maxMinutes !== null
+        ? t("{used} of {max} minutes ({paid})", {
+            used,
+            max: current.maxMinutes,
+            paid: current.paid ? t("paid") : t("unpaid"),
+          })
+        : t("{used} minutes", { used })}
+      {over ? ` · ${t("Over the limit")}` : ""}
+    </p>
   );
 }
 

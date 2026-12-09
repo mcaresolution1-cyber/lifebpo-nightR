@@ -17,6 +17,7 @@ import { adminSections } from "@/lib/admin-sections";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { ChatProvider } from "@/lib/chat/realtime-provider";
+import { MonitoringProvider } from "@/components/ops/monitoring";
 import { requireActor, requireUser } from "@/lib/session";
 
 export default async function WorkspaceLayout({ children, params }: { children: ReactNode; params: Promise<{ slug: string }> }) {
@@ -59,40 +60,42 @@ export default async function WorkspaceLayout({ children, params }: { children: 
       assistant={assistant}
       drivePicker={g.apiKey && g.clientId && g.appId ? { apiKey: g.apiKey, clientId: g.clientId, appId: g.appId } : null}
     >
-      <AppShell
-        workspaces={workspaces}
-        current={current}
-        user={{ id: user.id, name: user.name, email: user.email, image: user.image ?? null }}
-        roleLabel={ROLE_LABEL[actor.role]}
-        members={members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
-          userId,
-          name,
-          email,
-          image,
-          role,
-          jobTags,
-          customStatus,
-        }))}
-        permissions={{
-          invite: can(actor, "member.invite"),
-          inviteGuest: can(actor, "member.invite.guest"),
-          manageMembers: can(actor, "member.manage"),
-          createWorkspace: workspaces.some((w) => w.role === "OWNER"),
-          createPublicChannel: can(actor, "channel.create.public"),
-          createPrivateChannel: can(actor, "channel.create.private"),
-          startGroup: can(actor, "group.create"),
-          postAnnouncements: can(actor, "announcement.post"),
-          attendance: can(actor, "attendance.manage"),
-          leaderboard: actor.role !== "GUEST",
-          workflows: actor.role !== "GUEST",
-          crm,
-          adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
-        }}
-        conversations={conversations}
-        inviteRoles={inviteRoles}
-      >
-        {children}
-      </AppShell>
+      <MonitoringProvider slug={slug}>
+        <AppShell
+          workspaces={workspaces}
+          current={current}
+          user={{ id: user.id, name: user.name, email: user.email, image: user.image ?? null }}
+          roleLabel={ROLE_LABEL[actor.role]}
+          members={members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
+            userId,
+            name,
+            email,
+            image,
+            role,
+            jobTags,
+            customStatus,
+          }))}
+          permissions={{
+            invite: can(actor, "member.invite"),
+            inviteGuest: can(actor, "member.invite.guest"),
+            manageMembers: can(actor, "member.manage"),
+            createWorkspace: workspaces.some((w) => w.role === "OWNER"),
+            createPublicChannel: can(actor, "channel.create.public"),
+            createPrivateChannel: can(actor, "channel.create.private"),
+            startGroup: can(actor, "group.create"),
+            postAnnouncements: can(actor, "announcement.post"),
+            attendance: can(actor, "attendance.manage"),
+            leaderboard: actor.role !== "GUEST",
+            workflows: actor.role !== "GUEST",
+            crm,
+            adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
+          }}
+          conversations={conversations}
+          inviteRoles={inviteRoles}
+        >
+          {children}
+        </AppShell>
+      </MonitoringProvider>
     </ChatProvider>
   );
 }
