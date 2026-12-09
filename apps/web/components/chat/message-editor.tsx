@@ -291,7 +291,12 @@ function Toolbar({ editor }: { editor: Editor }) {
   });
   const run = (fn: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => fn(editor.chain().focus()).run();
   return (
-    <div className="flex flex-wrap items-center gap-0.5" role="toolbar" aria-label="Formatting">
+    <div
+      // One row that scrolls sideways on narrow screens instead of wrapping under the text.
+      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0"
+      role="toolbar"
+      aria-label="Formatting"
+    >
       <ToolButton label="Bold (Ctrl+B)" active={s.bold} onClick={() => run((c) => c.toggleBold())}>
         <BoldIcon className="size-4" />
       </ToolButton>
@@ -516,7 +521,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       {editor && (toolbar || actions) ? (
         <div className="mt-1 flex items-center gap-1">
           {toolbar ? <Toolbar editor={editor} /> : null}
-          <div className="ms-auto flex items-center gap-0.5">{actions}</div>
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">{actions}</div>
         </div>
       ) : null}
     </div>

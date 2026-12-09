@@ -1,17 +1,17 @@
-import { Prisma, prisma, type TargetMetric, type TargetPeriod } from "@teamhub/db";
+import { prisma, type TargetMetric, type TargetPeriod } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
 import { type Actor, scopeOf } from "./context";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
-import { addDays, localDay, periodEnd, periodStart, zonedInstant } from "./zoned";
+import { addDays, localDay, periodEnd, periodStart } from "./zoned";
 
 /**
- * Team targets and leaderboards. Leads count for the person who created them; conversions count for the person
- * the lead was assigned to when it was converted. Periods follow the workspace's time zone (weeks start Monday).
+ * Team targets and leaderboards. Team leads enter each person's daily results (sales and transfers); the board adds
+ * them up over a day, week or month. Periods follow the workspace's time zone (weeks start Monday).
  */
 
-export const TARGET_METRICS = ["LEADS_CREATED", "LEADS_CONVERTED"] as const;
+export const TARGET_METRICS = ["SALES", "TRANSFERS"] as const;
 export const TARGET_PERIODS = ["DAY", "WEEK", "MONTH"] as const;
 
 export interface BoardTeamDTO {
@@ -39,12 +39,23 @@ export interface LeaderboardDTO {
   to: string;
   target: TargetDTO | null;
   total: number;
-  rows: { userId: string; name: string; value: number; rank: number }[];
+  /** Same people, previous period. While the period is still running, only its first days (as many as have passed). */
+  previousTotal: number;
+  /** True when the comparison covers only the days so far. */
+  partial: boolean;
+  rows: { userId: string; name: string; image: string | null; value: number; previous: number; rank: number }[];
 }
 
-/** Teams whose board the actor can open: teams they are in, or every team for workspace-wide lead or target managers. */
+export interface ScoreSheetDTO {
+  teamId: string;
+  metric: TargetMetric;
+  day: string;
+  rows: { userId: string; name: string; value: number | null }[];
+}
+
+/** Teams whose board the actor can open: teams they are in, or every team for workspace-wide target managers. */
 async function visibleTeams(actor: Actor): Promise<BoardTeamDTO[]> {
-  const everything = scopeOf(actor, "targets.manage") === "all" || scopeOf(actor, "lead.manage") === "all";
+  const everything = scopeOf(actor, "targets.manage") === "all";
   const teams = await prisma.team.findMany({
     where: { workspaceId: actor.workspaceId, ...(everything ? {} : { members: { some: { userId: actor.userId } } }) },
     include: { members: { where: { userId: actor.userId }, select: { userId: true } } },
@@ -55,13 +66,15 @@ async function visibleTeams(actor: Actor): Promise<BoardTeamDTO[]> {
     id: t.id,
     name: t.name,
     kind: t.kind,
-    // Workspace-wide managers set any team's targets; others only those of teams they belong to.
+    // Workspace-wide managers set any team's targets and results; others only those of teams they belong to.
     canSetTargets: targetScope === "all" || (["dept", "teams", "team"].includes(targetScope) && t.members.length > 0),
   }));
 }
 
+/** Campaigns first: they are where results are counted. */
 export async function leaderboardTeams(actor: Actor): Promise<BoardTeamDTO[]> {
-  return visibleTeams(actor);
+  const order = { CAMPAIGN: 0, DEPARTMENT: 1, LOCATION: 2 } as const;
+  return (await visibleTeams(actor)).sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name));
 }
 
 const toTargetDTO = (t: {
@@ -137,11 +150,39 @@ export async function setTarget(actor: Actor, input: unknown): Promise<TargetDTO
 
 const boardQuery = z.object({
   teamId: z.string().uuid(),
-  metric: z.enum(TARGET_METRICS).default("LEADS_CONVERTED"),
+  metric: z.enum(TARGET_METRICS).default("SALES"),
   period: z.enum(TARGET_PERIODS).default("DAY"),
   /** 0 = current period, 1 = the one before, … */
   back: z.number().int().min(0).max(24).default(0),
 });
+
+async function workspaceZone(workspaceId: string) {
+  const { timeZone } = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { timeZone: true } });
+  return timeZone;
+}
+
+/** Active workspace members of a team, by name. */
+async function teamPeople(actor: Actor, teamId: string) {
+  const members = await prisma.teamMember.findMany({
+    where: { teamId, user: { isActive: true, memberships: { some: { workspaceId: actor.workspaceId, status: "ACTIVE" } } } },
+    select: { userId: true, user: { select: { name: true, image: true } } },
+  });
+  return members
+    .map((m) => ({ userId: m.userId, name: m.user.name, image: m.user.image }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function sums(teamId: string, metric: TargetMetric, userIds: string[], from: string, to: string) {
+  if (!userIds.length) return new Map<string, number>();
+  const rows = await prisma.score.groupBy({
+    by: ["userId"],
+    where: { teamId, metric, userId: { in: userIds }, day: { gte: dayDate(from), lt: dayDate(to) } },
+    _sum: { value: true },
+  });
+  return new Map(rows.map((r) => [r.userId, r._sum.value ?? 0]));
+}
+
+const dayDate = (day: string) => new Date(`${day}T00:00:00Z`);
 
 export async function leaderboard(actor: Actor, input: unknown, now = new Date()): Promise<LeaderboardDTO> {
   const q = boardQuery.safeParse(input);
@@ -149,37 +190,29 @@ export async function leaderboard(actor: Actor, input: unknown, now = new Date()
   const { teamId, metric, period, back } = q.data;
   const team = (await visibleTeams(actor)).find((t) => t.id === teamId);
   if (!team) throw notFound("Team not found.");
-  const { timeZone: tz } = await prisma.workspace.findUniqueOrThrow({
-    where: { id: actor.workspaceId },
-    select: { timeZone: true },
-  });
+  const tz = await workspaceZone(actor.workspaceId);
 
   let from = periodStart(period, localDay(tz, now));
   for (let i = 0; i < back; i++) from = periodStart(period, addDays(from, -1));
   const to = periodEnd(period, from);
-  const since = zonedInstant(tz, from, 0);
-  const until = zonedInstant(tz, to, 0);
+  const prevFrom = periodStart(period, addDays(from, -1));
+  // A running week or month is compared with the same number of days at the start of the one before.
+  const today = localDay(tz, now);
+  const partial = back === 0 && period !== "DAY" && addDays(today, 1) < to;
+  const daysSoFar = Math.round((dayDate(today).getTime() - dayDate(from).getTime()) / 86_400_000) + 1;
+  const prevTo = partial ? (addDays(prevFrom, daysSoFar) < from ? addDays(prevFrom, daysSoFar) : from) : from;
 
-  const members = await prisma.teamMember.findMany({
-    where: { teamId, user: { isActive: true, memberships: { some: { workspaceId: actor.workspaceId, status: "ACTIVE" } } } },
-    select: { userId: true, user: { select: { name: true } } },
-  });
-  const ids = members.map((m) => m.userId);
-  const column = metric === "LEADS_CREATED" ? Prisma.sql`"createdById"` : Prisma.sql`"convertedById"`;
-  const at = metric === "LEADS_CREATED" ? Prisma.sql`"createdAt"` : Prisma.sql`"convertedAt"`;
-  const counts = ids.length
-    ? await prisma.$queryRaw<{ userId: string; n: bigint }[]>`
-        SELECT ${column} AS "userId", COUNT(*) AS n FROM "leads"
-        WHERE "workspaceId" = ${actor.workspaceId}::uuid AND ${column} IN (${Prisma.join(ids)})
-          AND ${at} >= ${since} AND ${at} < ${until}
-        GROUP BY 1`
-    : [];
-  const byUser = new Map(counts.map((c) => [c.userId, Number(c.n)]));
-  const sorted = members
-    .map((m) => ({ userId: m.userId, name: m.user.name, value: byUser.get(m.userId) ?? 0 }))
+  const people = await teamPeople(actor, teamId);
+  const ids = people.map((p) => p.userId);
+  const [current, previous] = await Promise.all([
+    sums(teamId, metric, ids, from, to),
+    sums(teamId, metric, ids, prevFrom, prevTo),
+  ]);
+  const sorted = people
+    .map((p) => ({ ...p, value: current.get(p.userId) ?? 0, previous: previous.get(p.userId) ?? 0 }))
     .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
   // Ties share a rank (1, 2, 2, 4).
-  const rows = sorted.map((r, i) => ({ ...r, rank: sorted.findIndex((x) => x.value === r.value) + 1 || i + 1 }));
+  const rows = sorted.map((r) => ({ ...r, rank: sorted.findIndex((x) => x.value === r.value) + 1 }));
   const target = await prisma.target.findUnique({ where: { teamId_metric_period: { teamId, metric, period } } });
   return {
     team,
@@ -189,6 +222,98 @@ export async function leaderboard(actor: Actor, input: unknown, now = new Date()
     to,
     target: target ? toTargetDTO(target) : null,
     total: rows.reduce((s, r) => s + r.value, 0),
+    previousTotal: rows.reduce((s, r) => s + r.previous, 0),
+    partial,
     rows,
   };
+}
+
+const sheetQuery = z.object({
+  teamId: z.string().uuid(),
+  metric: z.enum(TARGET_METRICS),
+  day: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a day.")
+    .optional(),
+});
+
+/** One day's results for every person in a team, for the team lead to fill in. */
+export async function scoreSheet(actor: Actor, input: unknown, now = new Date()): Promise<ScoreSheetDTO> {
+  const q = sheetQuery.safeParse(input);
+  if (!q.success) throw invalid(q.error.issues[0]?.message ?? "Choose a team.");
+  const team = (await visibleTeams(actor)).find((t) => t.id === q.data.teamId);
+  if (!team) throw notFound("Team not found.");
+  if (!team.canSetTargets) throw forbidden("You cannot enter results for this team.");
+  const day = q.data.day ?? localDay(await workspaceZone(actor.workspaceId), now);
+  const people = await teamPeople(actor, team.id);
+  const saved = await prisma.score.findMany({
+    where: { teamId: team.id, metric: q.data.metric, day: dayDate(day) },
+    select: { userId: true, value: true },
+  });
+  const byUser = new Map(saved.map((s) => [s.userId, s.value]));
+  return {
+    teamId: team.id,
+    metric: q.data.metric,
+    day,
+    rows: people.map((p) => ({ userId: p.userId, name: p.name, value: byUser.get(p.userId) ?? null })),
+  };
+}
+
+const scoresInput = z.object({
+  teamId: z.string().uuid(),
+  metric: z.enum(TARGET_METRICS),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a day."),
+  /** null clears a person's result for the day. */
+  entries: z
+    .array(z.object({ userId: z.string().min(1), value: z.number().int().min(0).max(100_000).nullable() }))
+    .min(1)
+    .max(500),
+});
+
+export async function saveScores(actor: Actor, input: unknown, now = new Date()): Promise<ScoreSheetDTO> {
+  const parsed = scoresInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Enter the results.");
+  const d = parsed.data;
+  const team = (await visibleTeams(actor)).find((t) => t.id === d.teamId);
+  if (!team) throw notFound("Team not found.");
+  if (!team.canSetTargets) throw forbidden("You cannot enter results for this team.");
+  const tz = await workspaceZone(actor.workspaceId);
+  const today = localDay(tz, now);
+  if (d.day > today) throw invalid("Results can't be entered for a future day.");
+  if (d.day < addDays(today, -62)) throw invalid("Results older than two months can't be changed.");
+  const members = new Set((await teamPeople(actor, team.id)).map((p) => p.userId));
+  const stranger = d.entries.find((e) => !members.has(e.userId));
+  if (stranger) throw invalid("Results can only be entered for people in this team.");
+
+  const day = dayDate(d.day);
+  await prisma.$transaction(async (tx) => {
+    for (const e of d.entries) {
+      const key = { teamId_userId_metric_day: { teamId: team.id, userId: e.userId, metric: d.metric, day } };
+      if (e.value === null) await tx.score.deleteMany({ where: key.teamId_userId_metric_day });
+      else
+        await tx.score.upsert({
+          where: key,
+          create: {
+            workspaceId: actor.workspaceId,
+            teamId: team.id,
+            userId: e.userId,
+            metric: d.metric,
+            day,
+            value: e.value,
+            updatedById: actor.userId,
+          },
+          update: { value: e.value, updatedById: actor.userId },
+        });
+    }
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "scores.entered",
+      targetType: "team",
+      targetId: team.id,
+      meta: { metric: d.metric, day: d.day, people: d.entries.length },
+    });
+  });
+  realtime().toWorkspaces([actor.workspaceId], "ops:changed", { area: "targets" });
+  return scoreSheet(actor, { teamId: team.id, metric: d.metric, day: d.day }, now);
 }

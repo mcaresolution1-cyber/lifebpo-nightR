@@ -17,6 +17,7 @@ import { keys } from "@/lib/chat/keys";
 import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 import { clockToMinutes, Empty, minutesToClock, type Option, PageHeader, Tabs, useZonedFormat } from "./common";
+import { Page } from "@/components/ui/page";
 
 const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   late: msg("Late"),
@@ -53,14 +54,14 @@ export function AttendancePage({
     ...(canEditShifts ? ([{ value: "shifts", label: t("Shifts") }] as const) : []),
   ];
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-4 md:p-6">
-      <PageHeader title={t("Attendance")} />
+    <Page size="wide">
+      <PageHeader title={t("Attendance")} description={t("Check in and out, take breaks and plan shifts.")} />
       {tabs.length > 1 ? <Tabs value={tab} onChange={setTab} tabs={tabs} label={t("Attendance sections")} /> : null}
       {tab === "me" ? <MyShift slug={slug} /> : null}
       {tab === "today" ? <TeamBoard slug={slug} teams={teams} /> : null}
       {tab === "roster" ? <Roster slug={slug} teams={teams} /> : null}
       {tab === "shifts" ? <Shifts slug={slug} /> : null}
-    </div>
+    </Page>
   );
 }
 

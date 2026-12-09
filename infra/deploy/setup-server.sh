@@ -157,12 +157,6 @@ else
   fi
 fi
 
-# Lead personal data is encrypted with this key. Added to older installs too; never replaced (old data needs it).
-if [[ -z $(get_env LEAD_ENCRYPTION_KEY) ]]; then
-  set_env LEAD_ENCRYPTION_KEY "$(openssl rand -base64 32)"
-  warn "Back up LEAD_ENCRYPTION_KEY from .env somewhere safe: lead phone numbers, birth dates and addresses cannot be read without it."
-fi
-
 # ── 5. Build and start ─────────────────────────────────────────────────────────────
 say "Building and starting TeamHub (the first build takes 5–15 minutes)"
 docker compose up -d --build

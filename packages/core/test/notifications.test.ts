@@ -20,6 +20,7 @@ import {
   setNotifyQueue,
   setRealtimePublisher,
   unreadTotalsForUser,
+  getNotificationPrefs,
   updateNotificationPrefs,
 } from "../src/index";
 import { addMember, makeWorkspace } from "./helpers";
@@ -193,6 +194,12 @@ describe("who gets notified", () => {
 });
 
 describe("preferences and status", () => {
+  it("keeps both of two first-time preference saves made at once", async () => {
+    const { b } = await setup();
+    await Promise.all([updateNotificationPrefs(b, { sound: "pop" }), updateNotificationPrefs(b, { emailDigest: "DAILY" })]);
+    expect(await getNotificationPrefs(b.userId)).toMatchObject({ sound: "pop", emailDigest: "DAILY" });
+  });
+
   it("validates preferences, keeps watched coworkers to the workspace, and syncs devices", async () => {
     const { a, b } = await setup();
     const other = await makeWorkspace();
