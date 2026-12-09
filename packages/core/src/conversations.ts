@@ -3,7 +3,12 @@ import { z } from "zod";
 import { type Actor, assertCan, can, scopeOf } from "./context";
 import { conflict, forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
+import { messageInclude, toMessageDTO } from "./message-dto";
 import type { ConversationSummaryDTO, MessageDTO } from "./realtime-types";
+import { dropFromCall } from "./calls";
+import { appendAudit } from "./audit";
+
+export { toMessageDTO } from "./message-dto";
 
 type Tx = Prisma.TransactionClient;
 
@@ -20,34 +25,6 @@ export async function nextSeq(tx: Tx, conversationId: string): Promise<number> {
   const seq = rows[0]?.lastSeq;
   if (seq === undefined) throw notFound("Conversation not found.");
   return seq;
-}
-
-export function toMessageDTO(m: {
-  id: string;
-  conversationId: string;
-  seq: number;
-  senderId: string | null;
-  clientMsgId: string;
-  kind: "TEXT" | "SYSTEM";
-  body: string;
-  meta: Prisma.JsonValue | null;
-  editedAt: Date | null;
-  deletedAt: Date | null;
-  createdAt: Date;
-}): MessageDTO {
-  return {
-    id: m.id,
-    conversationId: m.conversationId,
-    seq: m.seq,
-    senderId: m.senderId,
-    clientMsgId: m.clientMsgId,
-    kind: m.kind,
-    body: m.deletedAt ? "" : m.body,
-    meta: m.deletedAt ? null : ((m.meta as Record<string, unknown> | null) ?? null),
-    editedAt: m.editedAt?.toISOString() ?? null,
-    deletedAt: m.deletedAt?.toISOString() ?? null,
-    createdAt: m.createdAt.toISOString(),
-  };
 }
 
 /** Writes a system message ("Ali created the channel") inside a transaction and returns it. */
@@ -69,6 +46,7 @@ export async function appendSystemMessage(
       body,
       meta: meta as Prisma.InputJsonValue,
     },
+    include: messageInclude,
   });
   await tx.conversationMember.updateMany({
     where: { conversationId, userId: actorId, lastReadSeq: { lt: seq } },
@@ -101,7 +79,57 @@ export async function loadMembership(actor: Actor, conversationId: string) {
 }
 
 function isChannelAdmin(actor: Actor, member: { role: "ADMIN" | "MEMBER" }) {
-  return member.role === "ADMIN" || can(actor, "member.manage");
+  return member.role === "ADMIN" || can(actor, "member.manage") || can(actor, "channel.manage.any");
+}
+
+/**
+ * A channel the actor belongs to, or any channel in the workspace for people who manage every channel (from the admin
+ * console). `isMember` tells the two apart, so changes made from outside are written to the audit log.
+ */
+async function loadChannelAccess(actor: Actor, conversationId: string, notChannel = "This works only in channels.") {
+  if (!z.string().uuid().safeParse(conversationId).success) throw notFound("Channel not found.");
+  const member = await prisma.conversationMember.findUnique({
+    where: { conversationId_userId: { conversationId, userId: actor.userId } },
+    include: { conversation: true },
+  });
+  if (member && member.conversation.workspaceId === actor.workspaceId) {
+    if (member.conversation.kind !== "CHANNEL") throw invalid(notChannel);
+    return { ...member, isMember: true };
+  }
+  if (can(actor, "channel.manage.any")) {
+    const conversation = await prisma.conversation.findFirst({
+      where: { id: conversationId, workspaceId: actor.workspaceId, kind: "CHANNEL" },
+    });
+    if (conversation) return { conversation, role: "ADMIN" as const, isMember: false };
+  }
+  throw notFound("Channel not found.");
+}
+
+/** Who may add people: channel admins always; in public channels, also members allowed to add people. */
+function canAddPeople(actor: Actor, access: { role: "ADMIN" | "MEMBER"; conversation: { visibility: "PUBLIC" | "PRIVATE" } }) {
+  if (isChannelAdmin(actor, access)) return true;
+  return access.conversation.visibility === "PUBLIC" && can(actor, "channel.members.add");
+}
+
+async function auditChannel(
+  actor: Actor,
+  access: { isMember: boolean },
+  conversationId: string,
+  action: string,
+  meta: Record<string, unknown>,
+) {
+  // Members' own changes show in the channel; changes made from the admin console are also audited.
+  if (access.isMember) return;
+  await prisma.$transaction((tx) =>
+    appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action,
+      targetType: "conversation",
+      targetId: conversationId,
+      meta,
+    }),
+  );
 }
 
 // ───────────────────────── channels ─────────────────────────
@@ -118,6 +146,10 @@ export const channelInput = z.object({
   category: z.enum(["PROJECT", "DEPARTMENT", "INTEREST", "OTHER"]).default("OTHER"),
   isAnnouncement: z.boolean().default(false),
   memberIds: z.array(z.string().min(1)).max(MAX_CHANNEL_INVITE).default([]),
+  /** Members who also become channel admins (they can add and remove people). */
+  adminIds: z.array(z.string().min(1)).max(50).default([]),
+  /** Only people who manage every channel may create one without joining it; it then needs another admin. */
+  joinAsAdmin: z.boolean().default(true),
 });
 export type ChannelInput = z.input<typeof channelInput>;
 
@@ -142,7 +174,10 @@ export async function createChannel(actor: Actor, input: ChannelInput) {
   assertCan(actor, data.visibility === "PUBLIC" ? "channel.create.public" : "channel.create.private");
   if (data.isAnnouncement) assertCan(actor, "announcement.post");
 
-  const memberIds = [...new Set(data.memberIds.filter((id) => id !== actor.userId))];
+  if (!data.joinAsAdmin) assertCan(actor, "channel.manage.any");
+  const adminIds = new Set(data.adminIds.filter((id) => id !== actor.userId));
+  const memberIds = [...new Set([...data.memberIds, ...adminIds].filter((id) => id !== actor.userId))];
+  if (!data.joinAsAdmin && adminIds.size === 0) throw invalid("Choose at least one channel admin.");
   await assertActiveWorkspaceMembers(actor.workspaceId, memberIds);
   await assertChannelNameFree(actor.workspaceId, data.name);
   const creatorName = await userName(actor.userId);
@@ -159,15 +194,27 @@ export async function createChannel(actor: Actor, input: ChannelInput) {
         isAnnouncement: data.isAnnouncement,
         createdById: actor.userId,
         members: {
-          create: [{ userId: actor.userId, role: "ADMIN" }, ...memberIds.map((userId) => ({ userId, role: "MEMBER" as const }))],
+          create: [
+            ...(data.joinAsAdmin ? [{ userId: actor.userId, role: "ADMIN" as const }] : []),
+            ...memberIds.map((userId) => ({ userId, role: adminIds.has(userId) ? ("ADMIN" as const) : ("MEMBER" as const) })),
+          ],
         },
       },
     });
     await appendSystemMessage(tx, created.id, actor.userId, `${creatorName} created this channel.`, { type: "created" });
+    if (!data.joinAsAdmin)
+      await appendAudit(tx, {
+        workspaceId: actor.workspaceId,
+        actorId: actor.userId,
+        action: "channel.created",
+        targetType: "conversation",
+        targetId: created.id,
+        meta: { name: data.name, visibility: data.visibility, members: memberIds.length },
+      });
     return created;
   });
 
-  const everyone = [actor.userId, ...memberIds];
+  const everyone = data.joinAsAdmin ? [actor.userId, ...memberIds] : memberIds;
   realtime().joinConversation(everyone, conv.id);
   realtime().toUsers(everyone, "conversation:changed", { conversationId: conv.id });
   return conv;
@@ -211,12 +258,19 @@ export async function joinChannel(actor: Actor, conversationId: string) {
 }
 
 export async function addChannelMembers(actor: Actor, conversationId: string, userIds: string[]) {
-  const me = await loadMembership(actor, conversationId);
+  const me = await loadChannelAccess(
+    actor,
+    conversationId,
+    "People can only be added to channels. Start a new group chat instead.",
+  );
   const conv = me.conversation;
-  if (conv.kind !== "CHANNEL") throw invalid("People can only be added to channels. Start a new group chat instead.");
   if (conv.archivedAt) throw invalid("This channel is archived.");
-  if (conv.visibility === "PRIVATE" && !isChannelAdmin(actor, me))
-    throw forbidden("Only channel admins can add people to a private channel.");
+  if (!canAddPeople(actor, me))
+    throw forbidden(
+      conv.visibility === "PRIVATE"
+        ? "Only channel admins can add people to a private channel."
+        : "You are not allowed to add people to channels.",
+    );
   const ids = [...new Set(userIds)].slice(0, MAX_CHANNEL_INVITE);
   await assertActiveWorkspaceMembers(actor.workspaceId, ids);
   const existing = await prisma.conversationMember.findMany({
@@ -241,12 +295,12 @@ export async function addChannelMembers(actor: Actor, conversationId: string, us
   realtime().joinConversation(fresh, conversationId);
   realtime().toConversation(conversationId, "message:new", message);
   realtime().toUsers(fresh, "conversation:changed", { conversationId });
+  await auditChannel(actor, me, conversationId, "channel.members_added", { userIds: fresh });
 }
 
 export async function removeChannelMember(actor: Actor, conversationId: string, userId: string) {
   if (userId === actor.userId) return leaveConversation(actor, conversationId);
-  const me = await loadMembership(actor, conversationId);
-  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channel members can be removed.");
+  const me = await loadChannelAccess(actor, conversationId, "Only channel members can be removed.");
   if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can remove people.");
   const target = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId } } });
   if (!target) throw notFound("That person is not in this channel.");
@@ -259,8 +313,10 @@ export async function removeChannelMember(actor: Actor, conversationId: string, 
     });
   });
   realtime().leaveConversation([userId], conversationId);
+  dropFromCall(conversationId, userId);
   realtime().toUsers([userId], "conversation:removed", { conversationId });
   realtime().toConversation(conversationId, "message:new", message);
+  await auditChannel(actor, me, conversationId, "channel.member_removed", { userId });
 }
 
 export async function leaveConversation(actor: Actor, conversationId: string) {
@@ -285,13 +341,13 @@ export async function leaveConversation(actor: Actor, conversationId: string) {
     return appendSystemMessage(tx, conversationId, actor.userId, `${name} left.`, { type: "left" });
   });
   realtime().leaveConversation([actor.userId], conversationId);
+  dropFromCall(conversationId, actor.userId);
   realtime().toUsers([actor.userId], "conversation:removed", { conversationId });
   realtime().toConversation(conversationId, "message:new", message);
 }
 
 export async function setChannelAdmin(actor: Actor, conversationId: string, userId: string, admin: boolean) {
-  const me = await loadMembership(actor, conversationId);
-  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channels have admins.");
+  const me = await loadChannelAccess(actor, conversationId, "Only channels have admins.");
   if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can change admins.");
   const target = await prisma.conversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId } } });
   if (!target) throw notFound("That person is not in this channel.");
@@ -304,6 +360,7 @@ export async function setChannelAdmin(actor: Actor, conversationId: string, user
     data: { role: admin ? "ADMIN" : "MEMBER" },
   });
   realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+  await auditChannel(actor, me, conversationId, "channel.admin_changed", { userId, admin });
 }
 
 export const channelUpdateInput = channelInput.pick({ name: true, purpose: true }).partial();
@@ -350,8 +407,7 @@ export async function updateChannel(actor: Actor, conversationId: string, input:
 }
 
 export async function setChannelArchived(actor: Actor, conversationId: string, archived: boolean) {
-  const me = await loadMembership(actor, conversationId);
-  if (me.conversation.kind !== "CHANNEL") throw invalid("Only channels can be archived.");
+  const me = await loadChannelAccess(actor, conversationId, "Only channels can be archived.");
   if (!isChannelAdmin(actor, me)) throw forbidden("Only channel admins can archive the channel.");
   if (!archived && me.conversation.name) await assertChannelNameFree(actor.workspaceId, me.conversation.name, conversationId);
   const actorName = await userName(actor.userId);
@@ -368,6 +424,7 @@ export async function setChannelArchived(actor: Actor, conversationId: string, a
   });
   realtime().toConversation(conversationId, "message:new", message);
   realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+  await auditChannel(actor, me, conversationId, archived ? "channel.archived" : "channel.unarchived", {});
 }
 
 // ───────────────────────── direct messages ─────────────────────────
@@ -382,6 +439,7 @@ export async function openDirectConversation(actor: Actor, userIds: string[]) {
     throw invalid(`Group chats can have at most ${MAX_GROUP_DM} people. Create a channel instead.`);
   if (others.length > 0) {
     assertCan(actor, "dm.start");
+    if (others.length > 1) assertCan(actor, "group.create");
     await assertActiveWorkspaceMembers(actor.workspaceId, others);
     if (scopeOf(actor, "dm.start") === "assigned") {
       // Guests may only message people they already share a channel with.
@@ -465,6 +523,7 @@ const summaryInclude = (userId: string) =>
           include: { user: { select: { id: true, name: true, image: true } } },
         },
         messages: {
+          where: { parentId: null },
           orderBy: { seq: "desc" },
           take: 1,
           include: { sender: { select: { name: true } } },
@@ -475,7 +534,33 @@ const summaryInclude = (userId: string) =>
 
 type MemberWithSummary = Prisma.ConversationMemberGetPayload<{ include: ReturnType<typeof summaryInclude> }>;
 
-function toSummary(row: MemberWithSummary, actorName: string): ConversationSummaryDTO {
+type Counts = Map<string, { unread: number; mentions: number }>;
+
+/**
+ * Unread counts per conversation for one user: top-level text messages after their read position that
+ * someone else sent. Thread replies and system messages are not counted. `mentions` counts the ones
+ * that mention the user, @channel or @all.
+ */
+async function unreadCounts(userId: string, workspaceId: string, conversationId?: string): Promise<Counts> {
+  const rows = await prisma.$queryRaw<{ id: string; unread: bigint; mentions: bigint }[]>`
+    SELECT cm."conversationId"::text AS id,
+      COUNT(m."id") AS unread,
+      COUNT(m."id") FILTER (WHERE EXISTS (
+        SELECT 1 FROM "mentions" mn
+        WHERE mn."messageId" = m."id" AND (mn."userId" = ${userId} OR mn."kind" IN ('CHANNEL', 'ALL'))
+      )) AS mentions
+    FROM "conversation_members" cm
+    JOIN "conversations" c ON c."id" = cm."conversationId"
+    LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
+      AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
+      AND m."kind" IN ('TEXT', 'POLL') AND m."senderId" IS DISTINCT FROM cm."userId"
+    WHERE cm."userId" = ${userId} AND c."workspaceId" = ${workspaceId}::uuid
+      AND (${conversationId ?? null}::uuid IS NULL OR cm."conversationId" = ${conversationId ?? null}::uuid)
+    GROUP BY cm."conversationId"`;
+  return new Map(rows.map((r) => [r.id, { unread: Number(r.unread), mentions: Number(r.mentions) }]));
+}
+
+function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): ConversationSummaryDTO {
   const c = row.conversation;
   const participants = c.kind === "CHANNEL" ? [] : c.members.map((m) => m.user);
   const name =
@@ -497,10 +582,16 @@ function toSummary(row: MemberWithSummary, actorName: string): ConversationSumma
     participants,
     lastSeq: c.lastSeq,
     lastReadSeq: row.lastReadSeq,
-    unread: Math.max(0, c.lastSeq - row.lastReadSeq),
+    unread: counts.get(c.id)?.unread ?? 0,
+    mentions: counts.get(c.id)?.mentions ?? 0,
     pinned: row.pinnedAt !== null,
     myRole: row.role,
+    notifyLevel: row.notifyLevel,
+    mutedUntil: row.mutedUntil?.toISOString() ?? null,
     archived: c.archivedAt !== null,
+    restrictDownload: c.restrictDownload,
+    restrictForward: c.restrictForward,
+    retentionDays: c.retentionDays,
     lastMessage: last
       ? {
           body: last.deletedAt ? "" : last.body,
@@ -516,33 +607,38 @@ function toSummary(row: MemberWithSummary, actorName: string): ConversationSumma
 
 /** Sidebar list: every conversation the actor belongs to, newest activity first. Hidden DMs reappear on new messages. */
 export async function listMyConversations(actor: Actor): Promise<ConversationSummaryDTO[]> {
-  const [rows, actorName] = await Promise.all([
+  const [rows, actorName, counts] = await Promise.all([
     prisma.conversationMember.findMany({
       where: { userId: actor.userId, conversation: { workspaceId: actor.workspaceId } },
       include: summaryInclude(actor.userId),
     }),
     userName(actor.userId),
+    unreadCounts(actor.userId, actor.workspaceId),
   ]);
   return rows
     .filter((r) => !r.hiddenAt || (r.conversation.lastMessageAt && r.conversation.lastMessageAt > r.hiddenAt))
-    .map((r) => toSummary(r, actorName))
+    .map((r) => toSummary(r, actorName, counts))
     .sort((a, b) => (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
 }
 
 export async function getConversationSummary(actor: Actor, conversationId: string): Promise<ConversationSummaryDTO> {
   await loadMembership(actor, conversationId);
-  const [row, actorName] = await Promise.all([
+  const [row, actorName, counts] = await Promise.all([
     prisma.conversationMember.findUniqueOrThrow({
       where: { conversationId_userId: { conversationId, userId: actor.userId } },
       include: summaryInclude(actor.userId),
     }),
     userName(actor.userId),
+    unreadCounts(actor.userId, actor.workspaceId, conversationId),
   ]);
-  return toSummary(row, actorName);
+  return toSummary(row, actorName, counts);
 }
 
 export async function listConversationMembers(actor: Actor, conversationId: string) {
-  await loadMembership(actor, conversationId);
+  // People who manage every channel can see a channel's members from the admin console without joining it.
+  await loadMembership(actor, conversationId).catch((e) =>
+    can(actor, "channel.manage.any") ? loadChannelAccess(actor, conversationId) : Promise.reject(e),
+  );
   const rows = await prisma.conversationMember.findMany({
     where: { conversationId },
     include: { user: { select: { id: true, name: true, image: true, email: true } } },
@@ -560,27 +656,91 @@ export async function listConversationMembers(actor: Actor, conversationId: stri
 }
 
 /** Ids of every conversation the user belongs to in workspaces where they are active (for socket room joins). */
-export async function listConversationIdsForUser(userId: string): Promise<string[]> {
+export async function listConversationIdsForUser(userId: string, onlyWorkspaceIds?: string[]): Promise<string[]> {
   const rows = await prisma.conversationMember.findMany({
     where: {
       userId,
-      conversation: { workspace: { members: { some: { userId, status: "ACTIVE" } } } },
+      conversation: {
+        workspace: { members: { some: { userId, status: "ACTIVE" } } },
+        ...(onlyWorkspaceIds ? { workspaceId: { in: onlyWorkspaceIds } } : {}),
+      },
     },
     select: { conversationId: true },
   });
   return rows.map((r) => r.conversationId);
 }
 
-/** Unread message totals per active workspace, for the workspace switcher badges. */
+/** Unread message totals per active workspace, for the workspace switcher badges (same rules as `unreadCounts`). */
 export async function unreadTotalsForUser(userId: string): Promise<Record<string, number>> {
   const rows = await prisma.$queryRaw<{ slug: string; unread: bigint }[]>`
-    SELECT w."slug", COALESCE(SUM(GREATEST(c."lastSeq" - cm."lastReadSeq", 0)), 0) AS unread
+    SELECT w."slug", COUNT(m."id") AS unread
     FROM "conversation_members" cm
     JOIN "conversations" c ON c."id" = cm."conversationId"
     JOIN "workspaces" w ON w."id" = c."workspaceId"
     JOIN "workspace_members" wm ON wm."workspaceId" = w."id" AND wm."userId" = cm."userId" AND wm."status" = 'ACTIVE'
+    LEFT JOIN "messages" m ON m."conversationId" = cm."conversationId"
+      AND m."seq" > cm."lastReadSeq" AND m."parentId" IS NULL AND m."deletedAt" IS NULL
+      AND m."kind" IN ('TEXT', 'POLL') AND m."senderId" IS DISTINCT FROM cm."userId"
     WHERE cm."userId" = ${userId}
       AND (cm."hiddenAt" IS NULL OR c."lastMessageAt" > cm."hiddenAt")
+      -- Muted and silenced chats do not add to the workspace badge.
+      AND (cm."mutedUntil" IS NULL OR cm."mutedUntil" <= now()) AND cm."notifyLevel" <> 'NONE'
     GROUP BY w."slug"`;
   return Object.fromEntries(rows.map((r) => [r.slug, Number(r.unread)]));
+}
+
+// ───────────────────────── admin console ─────────────────────────
+
+export interface AdminChannelDTO {
+  id: string;
+  name: string;
+  purpose: string | null;
+  visibility: "PUBLIC" | "PRIVATE";
+  category: string | null;
+  isAnnouncement: boolean;
+  archived: boolean;
+  memberCount: number;
+  adminNames: string[];
+  createdBy: string | null;
+  createdAt: string;
+  isMember: boolean;
+}
+
+/** Every channel and private group in the workspace, for people who manage them all. Never includes messages. */
+export async function adminListChannels(actor: Actor): Promise<AdminChannelDTO[]> {
+  assertCan(actor, "channel.manage.any");
+  const rows = await prisma.conversation.findMany({
+    where: { workspaceId: actor.workspaceId, kind: "CHANNEL" },
+    select: {
+      id: true,
+      name: true,
+      purpose: true,
+      visibility: true,
+      category: true,
+      isAnnouncement: true,
+      archivedAt: true,
+      createdAt: true,
+      createdBy: { select: { name: true } },
+      members: {
+        where: { OR: [{ role: "ADMIN" }, { userId: actor.userId }] },
+        select: { userId: true, role: true, user: { select: { name: true } } },
+      },
+      _count: { select: { members: true } },
+    },
+    orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { name: "asc" }],
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name ?? "",
+    purpose: r.purpose,
+    visibility: r.visibility,
+    category: r.category,
+    isAnnouncement: r.isAnnouncement,
+    archived: !!r.archivedAt,
+    memberCount: r._count.members,
+    adminNames: r.members.filter((m) => m.role === "ADMIN").map((m) => m.user.name),
+    createdBy: r.createdBy?.name ?? null,
+    createdAt: r.createdAt.toISOString(),
+    isMember: r.members.some((m) => m.userId === actor.userId),
+  }));
 }

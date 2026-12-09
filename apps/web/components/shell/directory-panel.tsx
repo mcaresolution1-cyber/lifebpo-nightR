@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquareIcon, SearchIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { StatusBadge } from "@/components/chat/custom-status";
 import { PRESENCE_LABEL, PresenceDot, usePresenceOf } from "@/components/chat/presence-dot";
 import { UserAvatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -15,8 +16,10 @@ import { useChat } from "@/lib/chat/realtime-provider";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import type { ShellMember } from "./types";
+import { useT } from "@/lib/i18n/client";
 
 export function MemberList({ members, autoFocus = false }: { members: ShellMember[]; autoFocus?: boolean }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -35,32 +38,35 @@ export function MemberList({ members, autoFocus = false }: { members: ShellMembe
       <div className="relative">
         <SearchIcon
           aria-hidden
-          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 start-2.5 size-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search name, email, role or title"
-          aria-label="Search people"
-          className="pl-8"
+          placeholder={t("Search name, email, role or title")}
+          aria-label={t("Search people")}
+          className="ps-8"
           autoFocus={autoFocus}
         />
       </div>
       <p className="text-xs text-muted-foreground" aria-live="polite">
-        {filtered.length} of {members.length} people
+        {t("{n} of {total} people", { n: filtered.length, total: members.length })}
       </p>
       <ul className="-mx-2 min-h-0 flex-1 overflow-y-auto">
         {filtered.map((m) => (
           <MemberRow key={m.userId} m={m} />
         ))}
-        {filtered.length === 0 ? <li className="px-2 py-6 text-center text-sm text-muted-foreground">No one matches.</li> : null}
+        {filtered.length === 0 ? (
+          <li className="px-2 py-6 text-center text-sm text-muted-foreground">{t("No one matches.")}</li>
+        ) : null}
       </ul>
     </div>
   );
 }
 
 function MemberRow({ m }: { m: ShellMember }) {
+  const t = useT();
   const { slug, myId } = useChat();
   const router = useRouter();
   const qc = useQueryClient();
@@ -77,7 +83,7 @@ function MemberRow({ m }: { m: ShellMember }) {
       await qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       router.push(`/w/${slug}/c/${conv.id}`);
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not open the chat.");
+      window.alert(e instanceof Error ? e.message : t("Could not open the chat."));
     } finally {
       setBusy(false);
     }
@@ -90,17 +96,20 @@ function MemberRow({ m }: { m: ShellMember }) {
         <PresenceDot userId={m.userId} overlay />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{m.name}</p>
+        <p className="flex items-center gap-1 text-sm font-medium">
+          <span className="truncate">{m.name}</span>
+          <StatusBadge userId={m.userId} withText />
+        </p>
         <p className="truncate text-xs text-muted-foreground">
-          <span className="sr-only">{PRESENCE_LABEL[presence]} · </span>
+          <span className="sr-only">{t(PRESENCE_LABEL[presence])} · </span>
           {m.email}
         </p>
       </div>
       <div className="flex flex-col items-end gap-1">
-        <Badge variant={m.role === "OWNER" || m.role === "ADMIN" ? "default" : "secondary"}>{ROLE_LABEL[m.role]}</Badge>
+        <Badge variant={m.role === "OWNER" || m.role === "ADMIN" ? "default" : "secondary"}>{t(ROLE_LABEL[m.role])}</Badge>
         {m.jobTags[0] ? <span className="text-[11px] text-muted-foreground">{m.jobTags.join(", ")}</span> : null}
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`Message ${m.name}`} onClick={message} disabled={busy}>
+      <Button variant="ghost" size="icon-sm" aria-label={t("Message {name}", { name: m.name })} onClick={message} disabled={busy}>
         <MessageSquareIcon />
       </Button>
     </li>

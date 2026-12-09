@@ -1,0 +1,29 @@
+{
+  "name": "@teamhub/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../web/.env.local src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@teamhub/core": "workspace:*",
+    "@teamhub/db": "workspace:*",
+    "@teamhub/realtime-bus": "workspace:*",
+    "bullmq": "^6.7.13",
+    "ioredis": "^6.1.1",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.15",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/web-push": "^3.6.4",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

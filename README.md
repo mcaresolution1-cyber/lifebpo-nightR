@@ -8,28 +8,142 @@ The design (architecture, data model, socket events, permission matrix and deliv
 
 ## Status
 
-**Phases 1 and 2 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
-administration, audit log, and realtime chat (channels, direct and group messages, presence, unread counts and read
-receipts).
+**Phases 1–7 of 8 are done:** company-email sign-in, invite-only accounts, workspaces, roles, member
+administration, audit log, realtime chat (channels, direct and group messages, presence, unread counts and read
+receipts), rich messaging (formatting, mentions, reactions, threads, files, search, pins and favorites), and
+notifications and preferences (custom status, Do Not Disturb, sounds, desktop and push alerts, per-chat mute, email
+digests, Urdu with right-to-left layout, keyboard shortcuts, connection check, installable app), and team tools
+(polls, to-dos with list and board views, collaborative notes with version history, reminders), voice and video
+calls with screen sharing, and the admin console with security controls and backups.
 
-| Works now                                                                                    | Comes later                                           |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Sign in with a company email + password (Google sign-in optional)                            | Rich text, mentions, threads, files, search (Phase 3) |
-| Invite-only sign-up from emailed links, 7-day expiry, revoke                                 | Notifications, PWA, Urdu/RTL (Phase 4)                |
-| Password reset and change (signs out other devices)                                          | To-dos, notes, reminders, polls (Phase 5)             |
-| Workspaces, workspace switcher with unread badges                                            | Calls and screen share (Phase 6)                      |
-| Roles (Owner → Guest) with a default permission matrix                                       | Admin console, retention, hardening (Phase 7)         |
-| Members admin: change role, job titles, deactivate, sign out everywhere (live)               | Workflows, integrations, operations modules (Phase 8) |
-| Public, private and announcement channels; browse and join; channel admins; archive          |                                                       |
-| Direct messages, group chats (up to 20), notes to yourself; pin and close chats              |                                                       |
-| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"   |                                                       |
-| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)         |                                                       |
-| Messages queue while offline and send on reconnect (no duplicates)                           |                                                       |
-| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout |                                                       |
-| Append-only, hash-chained audit log                                                          |                                                       |
+| Works now                                                                                          | Comes later                               |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Sign in with a company email + password (Google sign-in optional)                                  | GIF search (needs a GIF provider API key) |
+| Invite-only sign-up from emailed links, 7-day expiry, revoke                                       | Call recording                            |
+| Password reset and change (signs out other devices)                                                | Live cursors in notes                     |
+| Workspaces, workspace switcher with unread badges                                                  |                                           |
+| Roles (Owner → Guest) with a default permission matrix                                             |                                           |
+| Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Assistant (Phase 8)                       |
+| Public, private and announcement channels; browse and join; channel admins; archive                |                                           |
+| Direct messages, group chats (up to 20), notes to yourself; pin and close chats                    |                                           |
+| Admin console: create channels and private groups, choose members and group admins                 |                                           |
+| Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"         |                                           |
+| Unread counts and divider, mark as unread, online / away / busy presence (auto-away)               |                                           |
+| Messages queue while offline and send on reconnect (no duplicates)                                 |                                           |
+| People directory with presence and "Message" buttons, light/dark/system theme, mobile layout       |                                           |
+| Append-only, hash-chained audit log                                                                |                                           |
+| Rich text: bold, italic, underline, strike, colors, links, lists, quotes, code with highlighting   |                                           |
+| @mentions with suggestions; @channel / @all limited by role; mentions highlighted and counted      |                                           |
+| Emoji reactions (who reacted), emoji picker with search and recents                                |                                           |
+| Threads with live reply counts and thread typing; reply with quote; forward; copy link             |                                           |
+| Pin messages, favorites, drafts kept per chat, jump to any message from links and results          |                                           |
+| Files: paste, drop or attach; virus scan (ClamAV); image previews and lightbox; download           |                                           |
+| Search panel: messages (by person, conversation, dates), files, people, channels                   |                                           |
+| Files panel (shared / pinned, by type, per chat or everywhere) and Favorites panel                 |                                           |
+| Custom status with emoji and auto-clear; shown in the directory, chat headers and messages         |                                           |
+| In-app alerts with sounds (synthesized, no audio files); desktop notifications; Web Push           |                                           |
+| Per-chat level (all / mentions only / nothing) and mute for a while or until unmuted               |                                           |
+| Do Not Disturb schedule (days and hours, your time zone) and "pause notifications" for a while     |                                           |
+| "Tell me when they're online" alerts for chosen coworkers; hourly or daily email digests           |                                           |
+| English and Urdu (right-to-left); time zone; keyboard shortcuts with a help overlay (Ctrl /)       |                                           |
+| Connection check page with a copyable report; installable app (PWA) with an offline page           |                                           |
+| Polls: single or multiple choice, anonymous option, closing time, live results, close early        |                                           |
+| To-dos per chat and "My to-dos": assignee, due date, priority, status; from a message; board view  |                                           |
+| To-do report download (CSV, safe to open in spreadsheets)                                          |                                           |
+| Notes: shared documents per chat, edited live by several people, saved versions and restore        |                                           |
+| Reminders: one-time or repeating (daily, weekdays, weekly, monthly); about a message; in a chat    |                                           |
+| Voice and video calls in any chat; screen sharing; ringing with accept / decline; missed calls     |                                           |
+| Calls stay connected while you move between chats; call cards show duration; join from a banner    |                                           |
+| Admin console: members, bulk import from CSV, teams (department / campaign / site / squad)         |                                           |
+| Permission matrix editor: per role, with scopes (own team, department, everyone); reset to default |                                           |
+| Headcount with filters and CSV export; analytics (active people, messages, to-do completion)       |                                           |
+| Audit log viewer with filters, CSV export and a tamper check of the hash chain                     |                                           |
+| Message retention (workspace and per channel); per-channel no-download and no-forward switches     |                                           |
+| Approved networks (IP allowlist); warning before posting card, CNIC or SSN numbers                 |                                           |
+| Signed-in devices in Settings, sign out one or all others; API write rate limits (shared, Redis)   |                                           |
+| Nightly database and file backups with checksums; tested restore script                            |                                           |
+| Attendance: check in and out, breaks, late / absent / long-break / early-leave flags, team board   |                                           |
+| Shifts (overnight shifts supported) and a weekly roster; attendance CSV export                     |                                           |
+| Leaderboards per team: sales and transfers entered by team leads, team and per-person targets      |                                           |
+| Workflows: request forms with ordered approval steps; My tasks and My processes; starter forms     |                                           |
+| Bots: API token, incoming webhooks, signed outgoing events, custom and built-in slash commands     |                                           |
+| Google Drive picker in the composer (optional; shares links to the chosen files)                   |                                           |
 
-Known limits in this phase: long message histories are paged (50 at a time) but not yet virtualized; socket rate
-limits are per connection, in memory; moderation is workspace-wide (department-scoped moderation is Phase 7).
+Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
+tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
+needs VAPID keys in `.env` (see below); without them everything else still works. Urdu covers the app's navigation,
+chat, settings and help screens; admin screens and sign-in pages are still English. Interface strings are keyed by
+their English text, so anything not yet translated shows in English, and a test fails if a translated screen is
+missing an Urdu entry.
+
+Team tools: polls are messages, so they can be searched, pinned, reacted to and discussed in threads. Anonymous polls
+never reveal who voted for what, not even to the poll's author. To-dos in a chat are shared with its members;
+personal to-dos are visible only to their creator and assignee; assignees get an alert. Notes are Yjs documents
+synced over the realtime service; edits are stored as they arrive and merged in the background, with an automatic
+version every 30 minutes of editing as well as versions you save. Reminders are delivered by the worker (checked
+every 20 seconds) as an alert plus a note in "message myself", or posted in the chat for everyone; repeating
+reminders keep their local time across daylight-saving changes.
+
+Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); TeamHub stores who joined
+and for how long, and gives each person a 10-minute token for that call's room only. Direct and group chats ring
+everyone else; channels show a "Join" banner instead. A direct call nobody answers ends after a minute as a missed
+call. The worker checks the media server every 15 seconds, so people who close the tab are counted as gone and empty
+calls end. Calls need `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env` (the setup script generates them) and,
+on a server, TCP 7881 and UDP 7882 open; without the keys the call buttons are hidden.
+
+Admin and security: the admin console (`/w/<slug>/admin`) shows only the sections your role may use. Permission
+changes apply on the next request; the Owner's own rights cannot be removed. Scoped permissions follow teams: a head of
+department sees and moderates the people in their department teams, a team lead their own teams. Bulk import reads a
+CSV (email, role, location, extension, job titles, department, campaign, site, joined on), shows every row's problems
+before anything is created, and sends invites; the profile is applied when the invite is accepted. Retention deletes
+messages older than the limit every night at 03:15 (Pakistan time) and records how many in the audit log. With approved
+networks set, sign-ins from other addresses see a "network not allowed" page (the Owner is never locked out). Backups
+run daily in the `backup` service; see [infra/deploy/README.md](infra/deploy/README.md) for restore steps.
+
+Operations: shifts are set in the workspace's time zone (Asia/Karachi by default); a shift that ends before it
+starts runs past midnight, and check-ins after midnight count for the shift that started the evening before. Check-in
+opens two hours before a rostered shift; people without a shift that day can still check in. Agents see only their
+own attendance; team leads see and plan their own teams. On the leaderboard, team leads (and managers above them)
+enter each person's sales and transfers for a day, up to two months back; everyone in the team sees the ranking for
+a day, week or month, compared with the period before, and progress toward the team's targets.
+
+Channels and groups: by default agents message one person at a time and chat in the channels they are given; team
+leads and above create private groups, start group chats and add people. Channel admins add and remove people in
+their own channels. Owners and admins see every channel and private group under Admin console → Channels and groups
+(names and members only, never messages), create one for a team without joining it, pick its admins, and add,
+remove or archive; those changes are written to the audit log. Each of these rights can be given to or taken from
+any role in Admin console → Permissions.
+
+Workflows: admins build request forms (Admin console → Workflows) with text, number, date, choice and tick-box
+fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, or the
+requester's team lead (optionally of their department or campaign). Each step needs one approval; nobody approves
+their own request, and rejecting needs a reason. A request keeps the form and steps it was sent with, so editing a
+workflow never changes requests already in flight. Approvers get an alert and find the request under "My tasks"; the
+requester follows it under "My processes". "Add starter workflows" adds leave, IT support, expense claim and hiring
+request forms to adjust.
+
+Integrations: admins add bots under Admin console → Integrations. A bot has its own name and posts with a "Bot"
+label, but it is not a workspace member: it never signs in, is not counted in headcount, and works only in the
+channels an admin added it to (public ones, or private ones that admin is in; members see a note when it joins).
+Other systems post through its API token (`Authorization: Bearer thb_…`, see the page for the endpoints) or an
+incoming webhook URL per channel. If the bot has an outgoing URL, new messages in its channels are POSTed there
+by the worker (retried 5 times) and its slash commands are answered from there within 5 seconds. Every request is
+signed (`X-TeamHub-Signature`, HMAC-SHA256 of timestamp and body). Outgoing URLs must be public https addresses;
+private-network addresses are refused when connecting. Built-in commands: `/help`, `/todo`, `/status`, `/mute`,
+`/unmute`. Tokens are stored hashed and shown once. The Google Drive picker appears when `GOOGLE_PICKER_API_KEY`
+and `GOOGLE_PICKER_APP_ID` are set (see `.env.example`); it shares links, and Drive keeps its own permissions.
+
+AI assistant (optional, off by default): with `ANTHROPIC_API_KEY` set and the switch on under Admin console →
+Integrations, members (not guests) get an Assistant button in each chat to summarize unread messages, draft a reply
+(placed in the message box for them to edit and send) and list action items (which can be added as to-dos). It reads
+only chats the member belongs to, and only when they ask. That chat text is sent to Anthropic's Claude API, with CNIC,
+SSN and card numbers removed first; each use is audited (`assistant.used`, without the text) and limited to 10 a minute
+per person. Check your company's policy before turning it on.
+
+Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
+per connection, in memory. GIF search is not
+included: it needs an API key from a GIF provider and will be added as an optional integration. Search uses PostgreSQL
+full-text search behind a `SearchProvider` interface, so a dedicated engine can replace it later.
 
 ## Sign-in rules
 
@@ -40,14 +154,28 @@ limits are per connection, in memory; moderation is workspace-wide (department-s
 - Deactivating a member removes their access to that workspace on their next request.
 - No two-factor authentication (by decision for this deployment).
 
+## Try it in GitHub Codespaces (temporary test copy)
+
+Open https://codespaces.new/mcaresolution1-cyber/lifebpo-nightR?ref=claude/teamhub-phase-8-assistant (or
+**Code → Codespaces** on a branch that has `.devcontainer`) and create the codespace. On its first start,
+`infra/demo/codespace.sh` installs PostgreSQL and Redis, loads fake demo data and builds the app (about 5–10
+minutes; watch the terminal). TeamHub then opens on forwarded port 3000. Sign in as `owner1@acme.test` or
+`agent1@acme.test` with password `Demo-Password-123`. The link works only for you until you make port 3000
+public (Ports tab → right-click → Port visibility → Public); then anyone with the link can open it. If the page
+does not open, run `bash infra/demo/codespace.sh` in the codespace terminal. To get your own admin login, run
+`bash infra/demo/add-admin.sh you@yourcompany.com "Your Company"` in the codespace terminal: it allows your email
+domain, creates a workspace with you as Owner and prints a one-time link where you set your password. Stop or delete
+the codespace when done: it uses your free Codespaces hours. The demo leaves out virus scanning and calls. Never put real data in it.
+
 ## Run with Docker Compose
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD` and
-`APP_URL`. Then:
+Edit `.env`: set `ALLOWED_EMAIL_DOMAINS`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `POSTGRES_PASSWORD`
+(letters and digits only, e.g. `openssl rand -hex 24`) and `APP_URL`. For a server with a domain, also set
+`SITE_ADDRESS` and `WEB_PORT=80` for automatic HTTPS. Then:
 
 ```bash
 docker compose up -d --build
@@ -58,8 +186,19 @@ docker compose run --rm tools bootstrap-owner --name "Your Company" --slug yourc
 ```
 
 Open http://localhost:3000 (or your `SITE_ADDRESS`). Caddy serves the app and forwards `/socket.io` to the realtime
-service, so browsers use one origin. Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
-`SMTP_URL` points at your real mail relay.
+service, so browsers use one origin. Files are stored in the `files` volume (or S3-compatible storage with
+`STORAGE_DRIVER=s3`), never exposed directly: every download goes through the app's access check. They are scanned by ClamAV before anyone can open them. ClamAV downloads its signatures on first
+start, which takes a few minutes; until then new files show "Checking file…". Set `FILE_SCANNING=off` to skip scanning.
+For push notifications, generate VAPID keys once and put them in `.env` as `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`); keep them, since new keys sign every device out of push.
+For calls and screen sharing, set `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `COMPOSE_PROFILES=calls` (see
+`.env.example`); the call server is reached through Caddy at `/livekit`, with media on TCP 7881 and UDP 7882.
+Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
+`SMTP_URL` points at your real mail relay. Mailpit listens on the server itself only.
+
+**On a fresh server** (Ubuntu, x86-64 or ARM64, e.g. a free Oracle Cloud VM or a VPS), `infra/deploy/setup-server.sh`
+does all of the above: it installs Docker, writes `.env` with generated secrets and push keys, starts the stack and
+creates the owner invite. Step-by-step guide: [infra/deploy/README.md](infra/deploy/README.md).
 
 ## Develop locally
 
@@ -89,7 +228,8 @@ pnpm db:seed
 pnpm dev
 ```
 
-`pnpm dev` starts the web app on :3000 and the realtime service on :3001. The seed creates workspace `demo` with 37
+`pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
+on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker only handles notifications. The seed creates workspace `demo` with 37
 fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hod1`, `manager1`,
 `teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`. Without `SMTP_URL`, emails are printed to the dev
 server log. To see realtime chat, sign in as two people in two browser profiles (or a normal and a private window).
@@ -104,19 +244,21 @@ pnpm lint && pnpm typecheck && pnpm test
 pnpm e2e
 ```
 
-Unit and integration tests use the `teamhub_test` and `teamhub_rt_test` databases and Redis database 15; e2e tests use
-`teamhub_e2e` and Redis database 14, and start both the app and the realtime service. Databases are reset on each run
-(override with `TEST_DATABASE_URL`, `REALTIME_TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `TEST_REDIS_URL`,
-`E2E_REDIS_URL`).
+Unit and integration tests use the `teamhub_test`, `teamhub_rt_test` and `teamhub_worker_test` databases and Redis
+databases 15 and 13; e2e tests use `teamhub_e2e` and Redis database 14, and start the app, the realtime service and the
+worker (files on local disk, scanning off). Databases are reset on each run (override with `TEST_DATABASE_URL`,
+`REALTIME_TEST_DATABASE_URL`, `WORKER_TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `TEST_REDIS_URL`, `E2E_REDIS_URL`). The S3
+storage test runs when `TEST_S3_ENDPOINT` points at an S3 emulator (CI uses moto).
 
 ## Layout
 
 ```
 apps/web               Next.js app (App Router): auth, pages, chat UI, JSON API under /api/w/[slug]
 apps/realtime          Socket.IO service: auth from the session cookie, rooms, presence, typing, receipts
+apps/worker            BullMQ worker: virus scanning, image previews, notification fan-out (Web Push), email digests
 packages/core          Domain services and authorization, shared by every app
 packages/db            Prisma schema, migrations and client
 packages/realtime-bus  Publishes events to sockets from the web app (via Redis) or the socket service
-infra/                 Dockerfile, Caddyfile
+infra/                 Dockerfile, Caddyfile, deploy/ (server setup script and guide)
 docs/           Design plan
 ```

@@ -1,9 +1,9 @@
 import "server-only";
-import { type Actor, DomainError, loadActor } from "@teamhub/core";
+import { type Actor, DomainError, loadActor, RateLimitError, rateLimit, UnauthorizedError } from "@teamhub/core";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
-import { env } from "./env";
+import { isTrustedOrigin } from "./env";
 
 type Ctx<P> = { params: Promise<P> };
 
@@ -13,12 +13,16 @@ function json(status: number, body: unknown) {
 
 const STATUS: Record<DomainError["code"], number> = { FORBIDDEN: 403, NOT_FOUND: 404, INVALID: 400, CONFLICT: 409 };
 
+/** API writes allowed per person per minute (sending, reacting, uploading…); generous for normal use. */
+const WRITES_PER_MINUTE = Number(process.env.API_WRITE_RATE_LIMIT) || 240;
+
 /**
  * Wraps a workspace API route: authenticates the session, loads the caller's membership,
  * blocks cross-site writes, and maps domain errors to HTTP statuses.
  */
 export function workspaceRoute<P extends { slug: string }>(
   handler: (args: { actor: Actor; params: P; request: Request; body: unknown }) => Promise<unknown>,
+  opts: { rawBody?: boolean } = {},
 ) {
   return async (request: Request, ctx: Ctx<P>) => {
     const params = await ctx.params;
@@ -26,13 +30,16 @@ export function workspaceRoute<P extends { slug: string }>(
     if (request.method !== "GET") {
       // CSRF defence: writes must be same-origin JSON requests.
       const origin = h.get("origin");
-      if (origin && origin !== new URL(env.appUrl).origin) return json(403, { error: "Cross-site request blocked." });
-      if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
+      if (origin && !isTrustedOrigin(origin)) return json(403, { error: "Cross-site request blocked." });
+      if (opts.rawBody) {
+        // File uploads: a custom header forces a CORS preflight, so other sites cannot send one.
+        if (!h.get("x-file-name")) return json(400, { error: "Missing file name." });
+      } else if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
     }
     const session = await auth.api.getSession({ headers: h });
     if (!session) return json(401, { error: "Sign in again." });
     let body: unknown = undefined;
-    if (request.method !== "GET") {
+    if (request.method !== "GET" && !opts.rawBody) {
       try {
         body = await request.json();
       } catch {
@@ -42,9 +49,12 @@ export function workspaceRoute<P extends { slug: string }>(
     try {
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
       const actor = await loadActor(session.user.id, params.slug, ip);
+      if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
       const data = await handler({ actor, params, request, body });
+      if (data instanceof Response) return data;
       return json(200, data ?? { ok: true });
     } catch (e) {
+      if (e instanceof RateLimitError) return json(429, { error: e.message });
       if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
       console.error(e);
       return json(500, { error: "Something went wrong." });
@@ -54,4 +64,34 @@ export function workspaceRoute<P extends { slug: string }>(
 
 export function asObject(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+/**
+ * Wraps a route called by other systems with a token (bot API, incoming webhooks): no session or cookies,
+ * so no CSRF check; JSON in and out, 401 for a bad token.
+ */
+export function integrationRoute<P>(handler: (args: { params: P; request: Request; body: unknown }) => Promise<unknown>) {
+  return async (request: Request, ctx: Ctx<P>) => {
+    const params = await ctx.params;
+    let body: unknown = undefined;
+    if (request.method !== "GET") {
+      if (!(request.headers.get("content-type") ?? "").includes("application/json"))
+        return json(415, { error: "Send JSON (Content-Type: application/json)." });
+      try {
+        body = await request.json();
+      } catch {
+        return json(400, { error: "Invalid JSON." });
+      }
+    }
+    try {
+      const data = await handler({ params, request, body });
+      return json(200, data ?? { ok: true });
+    } catch (e) {
+      if (e instanceof UnauthorizedError) return json(401, { error: e.message });
+      if (e instanceof RateLimitError) return json(429, { error: e.message });
+      if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
+      console.error(e);
+      return json(500, { error: "Something went wrong." });
+    }
+  };
 }

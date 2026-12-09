@@ -1,5 +1,5 @@
 import "server-only";
-import { type Actor, DomainError, loadActor } from "@teamhub/core";
+import { type Actor, DomainError, loadActor, NETWORK_BLOCKED } from "@teamhub/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
@@ -26,6 +26,7 @@ export const requireActor = cache(async (workspaceSlug: string): Promise<Actor> 
     return await loadActor(user.id, workspaceSlug, await clientIp());
   } catch (e) {
     if (e instanceof DomainError && e.code === "NOT_FOUND") notFound();
+    if (e instanceof DomainError && e.message === NETWORK_BLOCKED) redirect("/network-blocked");
     throw e;
   }
 });

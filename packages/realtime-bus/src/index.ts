@@ -1,5 +1,13 @@
+export * from "./jobs";
 import { Emitter } from "@socket.io/redis-emitter";
-import { conversationRoom, type RealtimePublisher, type ServerToClientEvents, userRoom } from "@teamhub/core";
+import {
+  conversationRoom,
+  type RateLimiter,
+  type RealtimePublisher,
+  type ServerToClientEvents,
+  userRoom,
+  workspaceRoom,
+} from "@teamhub/core";
 import { Redis } from "ioredis";
 import type { Server } from "socket.io";
 
@@ -17,6 +25,9 @@ export function createEmitterPublisher(redisUrl: string): { publisher: RealtimeP
     },
     toUsers(ids, event, payload) {
       if (ids.length) (emitter.to(ids.map(userRoom)).emit as (e: string, p: unknown) => void)(event, payload);
+    },
+    toWorkspaces(ids, event, payload) {
+      if (ids.length) (emitter.to(ids.map(workspaceRoom)).emit as (e: string, p: unknown) => void)(event, payload);
     },
     joinConversation(ids, conversationId) {
       if (ids.length) emitter.in(ids.map(userRoom)).socketsJoin(conversationRoom(conversationId));
@@ -37,6 +48,9 @@ export function createServerPublisher(io: Server): RealtimePublisher {
     toUsers(ids, event, payload) {
       if (ids.length) (io.to(ids.map(userRoom)).emit as (e: string, p: unknown) => boolean)(event, payload);
     },
+    toWorkspaces(ids, event, payload) {
+      if (ids.length) (io.to(ids.map(workspaceRoom)).emit as (e: string, p: unknown) => boolean)(event, payload);
+    },
     joinConversation(ids, conversationId) {
       if (ids.length) io.in(ids.map(userRoom)).socketsJoin(conversationRoom(conversationId));
     },
@@ -44,4 +58,22 @@ export function createServerPublisher(io: Server): RealtimePublisher {
       if (ids.length) io.in(ids.map(userRoom)).socketsLeave(conversationRoom(conversationId));
     },
   };
+}
+
+/** Fixed-window request counter in Redis, shared by every web instance. */
+export function createRedisRateLimiter(redisUrl: string): { limiter: RateLimiter; close: () => Promise<void> } {
+  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+  redis.on("error", (e) => console.error("[rate-limit] redis error:", e.message));
+  const limiter: RateLimiter = {
+    async hit(key, windowSec) {
+      const k = `rl:${key}:${Math.floor(Date.now() / 1000 / windowSec)}`;
+      const [[, n]] = (await redis
+        .multi()
+        .incr(k)
+        .expire(k, windowSec + 1)
+        .exec()) as [[Error | null, number]];
+      return n;
+    },
+  };
+  return { limiter, close: async () => void (await redis.quit()) };
 }

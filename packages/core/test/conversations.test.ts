@@ -2,6 +2,8 @@ import { prisma } from "@teamhub/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   addChannelMembers,
+  adminListChannels,
+  setChannelAdmin,
   createChannel,
   createRecordingPublisher,
   deleteMessage,
@@ -49,7 +51,10 @@ describe("channels", () => {
   it("enforces who can create public, private and announcement channels", async () => {
     const { owner, a, lead } = await setup();
     await expect(createChannel(a, { name: "agents-public", visibility: "PUBLIC" })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(createChannel(a, { name: "agents-private", visibility: "PRIVATE" })).resolves.toBeTruthy();
+    await expect(createChannel(a, { name: "agents-private", visibility: "PRIVATE" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(createChannel(lead, { name: "leads-private", visibility: "PRIVATE" })).resolves.toBeTruthy();
     await expect(createChannel(lead, { name: "news", isAnnouncement: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(createChannel(owner, { name: "news", isAnnouncement: true })).resolves.toBeTruthy();
     await expect(createChannel(owner, { name: "NEWS" })).rejects.toMatchObject({ code: "CONFLICT" });
@@ -139,7 +144,9 @@ describe("direct messages", () => {
 
   it("creates group chats and a private 'message myself' chat", async () => {
     const { a, b, lead } = await setup();
-    const group = await openDirectConversation(a, [b.userId, lead.userId]);
+    // Agents message one person at a time; team leads and above start group chats.
+    await expect(openDirectConversation(a, [b.userId, lead.userId])).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const group = await openDirectConversation(lead, [a.userId, b.userId]);
     expect(group.kind).toBe("GROUP");
     const self = await openDirectConversation(a, []);
     expect(self.kind).toBe("SELF");
@@ -236,8 +243,8 @@ describe("messages", () => {
     const { ws, owner, a, b } = await setup();
     const ch = await createChannel(owner, { name: "floor", memberIds: [a.userId, b.userId] });
     const m = await sendMessage(a, { conversationId: ch.id, clientMsgId: cid(), body: "typo" });
-    await expect(editMessage(b, m.id, "hacked")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    const edited = await editMessage(a, m.id, "fixed");
+    await expect(editMessage(b, m.id, { body: "hacked" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const edited = await editMessage(a, m.id, { body: "fixed" });
     expect(edited.body).toBe("fixed");
     expect(edited.editedAt).not.toBeNull();
     await expect(deleteMessage(b, m.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -282,5 +289,73 @@ describe("unread totals", () => {
     const { unreadTotalsForUser } = await import("../src/index");
     expect((await unreadTotalsForUser(b.userId))[ws.slug]).toBe(2);
     expect((await unreadTotalsForUser(a.userId))[ws.slug]).toBe(0);
+  });
+});
+
+describe("channel administration", () => {
+  it("only channel admins, or people allowed to, add members; private groups need a channel admin", async () => {
+    const { owner, a, b, lead } = await setup();
+    const pub = await createChannel(owner, { name: "floor", memberIds: [a.userId, lead.userId] });
+    await expect(addChannelMembers(a, pub.id, [b.userId])).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await addChannelMembers(lead, pub.id, [b.userId]);
+    expect((await listConversationMembers(owner, pub.id)).map((m) => m.userId)).toContain(b.userId);
+
+    const priv = await createChannel(owner, { name: "qa-group", visibility: "PRIVATE", memberIds: [lead.userId, a.userId] });
+    await expect(addChannelMembers(lead, priv.id, [b.userId])).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await setChannelAdmin(owner, priv.id, lead.userId, true);
+    await addChannelMembers(lead, priv.id, [b.userId]);
+    // Group chats cannot grow; agents are told to start a new one.
+    const dm = await openDirectConversation(lead, [a.userId, b.userId]);
+    await expect(addChannelMembers(lead, dm.id, [owner.userId])).rejects.toMatchObject({ code: "INVALID" });
+  });
+
+  it("admins create and manage any channel or private group from outside, and it is audited", async () => {
+    const { ws, owner, a, b, lead } = await setup();
+    // A private group for a team, created without the admin joining it, with the team lead as its admin.
+    await expect(
+      createChannel(owner, { name: "night-team", visibility: "PRIVATE", memberIds: [a.userId], joinAsAdmin: false }),
+    ).rejects.toMatchObject({ code: "INVALID" });
+    const group = await createChannel(owner, {
+      name: "night-team",
+      visibility: "PRIVATE",
+      memberIds: [a.userId],
+      adminIds: [lead.userId],
+      joinAsAdmin: false,
+    });
+    const members = await listConversationMembers(owner, group.id);
+    expect(members.map((m) => [m.userId, m.role]).sort()).toEqual(
+      [
+        [a.userId, "MEMBER"],
+        [lead.userId, "ADMIN"],
+      ].sort(),
+    );
+    // Only people who manage every channel may skip joining.
+    await expect(
+      createChannel(lead, { name: "x-team", visibility: "PRIVATE", adminIds: [a.userId], joinAsAdmin: false }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // The owner is not a member, yet sees it in the console and manages its people.
+    const listed = (await adminListChannels(owner)).find((c) => c.id === group.id)!;
+    expect(listed).toMatchObject({ visibility: "PRIVATE", memberCount: 2, isMember: false, adminNames: [expect.any(String)] });
+    await addChannelMembers(owner, group.id, [b.userId]);
+    await setChannelAdmin(owner, group.id, b.userId, true);
+    await removeChannelMember(owner, group.id, a.userId);
+    await setChannelArchived(owner, group.id, true);
+    // Still no messages for an outsider.
+    await expect(listMessages(owner, group.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const actions = (await prisma.auditLog.findMany({ where: { workspaceId: ws.id, targetId: group.id } })).map((l) => l.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        "channel.created",
+        "channel.members_added",
+        "channel.admin_changed",
+        "channel.member_removed",
+        "channel.archived",
+      ]),
+    );
+
+    // Others cannot list every channel, nor see members of a group they are not in.
+    await expect(adminListChannels(lead)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(listConversationMembers(a, group.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

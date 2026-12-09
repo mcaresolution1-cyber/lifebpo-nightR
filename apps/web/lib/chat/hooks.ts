@@ -1,11 +1,12 @@
 "use client";
 
-import type { ConversationSummaryDTO, MessageDTO } from "@teamhub/core/realtime-types";
+import type { RichDoc } from "@teamhub/core/content";
+import type { AttachmentDTO, ConversationSummaryDTO, MessageDTO } from "@teamhub/core/realtime-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { api } from "./api-client";
 import { setMyReadSeq, upsertMessages } from "./cache";
-import { type ConversationMemberDTO, keys, type MessagesCache } from "./keys";
+import { type ConversationMemberDTO, type FavoriteDTO, keys, type MessagesCache, type ThreadCache } from "./keys";
 import { useChat } from "./realtime-provider";
 import { useOutbox } from "./stores";
 
@@ -44,39 +45,126 @@ export function useMessages(id: string) {
     queryFn: () => api<MessagesCache>(`/api/w/${slug}/conversations/${id}/messages`),
     staleTime: Number.POSITIVE_INFINITY, // kept fresh by socket events and reconnect sync
   });
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loading, setLoading] = useState<"older" | "newer" | null>(null);
+  const base = `/api/w/${slug}/conversations/${id}/messages`;
+
   const loadOlder = useCallback(async () => {
     const current = qc.getQueryData<MessagesCache>(keys.messages(id));
     const first = current?.messages[0];
-    if (!current || !current.hasMore || !first || loadingOlder) return;
-    setLoadingOlder(true);
+    if (!current || !current.hasMore || !first || loading) return;
+    setLoading("older");
     try {
-      const page = await api<MessagesCache>(`/api/w/${slug}/conversations/${id}/messages?before=${first.seq}`);
+      const page = await api<MessagesCache>(`${base}?before=${first.seq}`);
       qc.setQueryData<MessagesCache>(keys.messages(id), (prev) => {
         if (!prev) return prev;
         const seen = new Set(prev.messages.map((m) => m.id));
-        return { hasMore: page.hasMore, messages: [...page.messages.filter((m) => !seen.has(m.id)), ...prev.messages] };
+        return { ...prev, hasMore: page.hasMore, messages: [...page.messages.filter((m) => !seen.has(m.id)), ...prev.messages] };
       });
     } finally {
-      setLoadingOlder(false);
+      setLoading(null);
     }
-  }, [qc, id, slug, loadingOlder]);
-  return { ...query, loadOlder, loadingOlder };
+  }, [qc, id, base, loading]);
+
+  /** After a jump to an older message: load the next page towards the present. */
+  const loadNewer = useCallback(async () => {
+    const current = qc.getQueryData<MessagesCache>(keys.messages(id));
+    const last = current?.messages.at(-1);
+    if (!current?.hasNewer || !last || loading) return;
+    setLoading("newer");
+    try {
+      const page = await api<MessagesCache>(`${base}?after=${last.seq}`);
+      qc.setQueryData<MessagesCache>(keys.messages(id), (prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.messages.map((m) => m.id));
+        return {
+          ...prev,
+          hasNewer: page.hasNewer,
+          messages: [...prev.messages, ...page.messages.filter((m) => !seen.has(m.id))],
+        };
+      });
+    } finally {
+      setLoading(null);
+    }
+  }, [qc, id, base, loading]);
+
+  /** Shows a window around a message (search results, links, quotes). Returns false if it no longer exists. */
+  const jumpTo = useCallback(
+    async (messageId: string) => {
+      const current = qc.getQueryData<MessagesCache>(keys.messages(id));
+      if (current?.messages.some((m) => m.id === messageId)) return true;
+      try {
+        const page = await api<MessagesCache>(`${base}?around=${messageId}&limit=60`);
+        qc.setQueryData<MessagesCache>(keys.messages(id), page);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [qc, id, base],
+  );
+
+  /** Back to the latest messages after a jump. */
+  const jumpToLatest = useCallback(() => qc.resetQueries({ queryKey: keys.messages(id) }), [qc, id]);
+
+  return {
+    ...query,
+    loadOlder,
+    loadNewer,
+    jumpTo,
+    jumpToLatest,
+    loadingOlder: loading === "older",
+    loadingNewer: loading === "newer",
+  };
+}
+
+export function useThread(rootId: string | null) {
+  const { slug } = useChat();
+  return useQuery({
+    queryKey: keys.thread(rootId ?? "none"),
+    queryFn: () => api<ThreadCache>(`/api/w/${slug}/messages/${rootId}/thread`),
+    enabled: Boolean(rootId),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+export function usePins(conversationId: string, enabled = true) {
+  const { slug } = useChat();
+  return useQuery({
+    queryKey: keys.pins(conversationId),
+    queryFn: () => api<MessageDTO[]>(`/api/w/${slug}/conversations/${conversationId}/pins`),
+    enabled,
+  });
+}
+
+export function useFavorites() {
+  const { slug } = useChat();
+  return useQuery({ queryKey: keys.favorites(slug), queryFn: () => api<FavoriteDTO[]>(`/api/w/${slug}/favorites`) });
+}
+
+export interface OutgoingMessage {
+  content: RichDoc;
+  body: string;
+  parentId?: string;
+  quotedId?: string;
+  attachments?: AttachmentDTO[];
 }
 
 /** Optimistic send: the message shows immediately and is retried until the server answers. */
 export function useSendMessage(conversationId: string) {
   const { slug, myId, flushOutbox } = useChat();
   return useCallback(
-    (body: string) => {
-      const text = body.trim();
-      if (!text) return;
+    (msg: OutgoingMessage) => {
+      if (!msg.body.trim() && !msg.attachments?.length) return;
       useOutbox.getState().add({
         clientMsgId: crypto.randomUUID(),
         conversationId,
         workspaceSlug: slug,
         senderId: myId,
-        body: text,
+        body: msg.body,
+        content: msg.content,
+        parentId: msg.parentId,
+        quotedId: msg.quotedId,
+        attachments: msg.attachments,
         createdAt: new Date().toISOString(),
       });
       flushOutbox();
@@ -89,13 +177,14 @@ export function useMessageActions() {
   const { slug } = useChat();
   const qc = useQueryClient();
   const apply = (m: MessageDTO) => upsertMessages(qc, m.conversationId, [m]);
+  const url = (id: string, rest = "") => `/api/w/${slug}/messages/${id}${rest}`;
   const edit = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: string }) =>
-      api<MessageDTO>(`/api/w/${slug}/messages/${id}`, { method: "PATCH", body: { body } }),
+    mutationFn: ({ id, content }: { id: string; content: RichDoc }) =>
+      api<MessageDTO>(url(id), { method: "PATCH", body: { content } }),
     onSuccess: apply,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api<MessageDTO>(`/api/w/${slug}/messages/${id}`, { method: "DELETE" }),
+    mutationFn: (id: string) => api<MessageDTO>(url(id), { method: "DELETE" }),
     onSuccess: apply,
   });
   const markUnread = useMutation({
@@ -103,7 +192,26 @@ export function useMessageActions() {
       api(`/api/w/${slug}/conversations/${conversationId}/actions`, { method: "POST", body: { action: "unread", seq } }),
     onSuccess: (_d, v) => setMyReadSeq(qc, slug, v.conversationId, v.seq - 1, true),
   });
-  return { edit, remove, markUnread };
+  const react = useMutation({
+    mutationFn: ({ id, emoji, on }: { id: string; emoji: string; on: boolean }) =>
+      api<MessageDTO>(url(id, "/reactions"), { method: "POST", body: { emoji, on } }),
+    onSuccess: apply,
+  });
+  const pin = useMutation({
+    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) =>
+      api<MessageDTO>(url(id, "/pin"), { method: "POST", body: { pinned } }),
+    onSuccess: apply,
+  });
+  const favorite = useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api(url(id, "/favorite"), { method: "POST", body: { on } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.favorites(slug) }),
+  });
+  const forward = useMutation({
+    mutationFn: ({ id, conversationIds }: { id: string; conversationIds: string[] }) =>
+      api<MessageDTO[]>(url(id, "/forward"), { method: "POST", body: { conversationIds, clientMsgId: crypto.randomUUID() } }),
+    onSuccess: (msgs) => msgs.forEach(apply),
+  });
+  return { edit, remove, markUnread, react, pin, favorite, forward };
 }
 
 export function useConversationActions(id: string) {
@@ -129,4 +237,11 @@ export function useConversationActions(id: string) {
     setAdmin: (userId: string, admin: boolean) =>
       api(`/api/w/${slug}/conversations/${id}/members/${userId}`, { method: "PATCH", body: { admin } }).then(refresh),
   };
+}
+
+/** A conversation's download and forwarding restrictions (from the chat list; enforced by the server too). */
+export function useRestrictions(conversationId: string | undefined) {
+  const { data } = useConversations();
+  const c = conversationId ? data?.find((x) => x.id === conversationId) : undefined;
+  return { download: c?.restrictDownload ?? false, forward: c?.restrictForward ?? false };
 }

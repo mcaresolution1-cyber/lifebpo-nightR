@@ -1,8 +1,17 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
-	@sockets path /socket.io/*
-	reverse_proxy @sockets realtime:3001
+	# Realtime chat (Socket.IO).
+	handle /socket.io/* {
+		reverse_proxy realtime:3001
+	}
 
-	reverse_proxy web:3000
+	# Call signalling (LiveKit). Media itself goes straight to the LiveKit ports (UDP 7882, TCP 7881).
+	handle_path /livekit/* {
+		reverse_proxy livekit:7880
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
 }

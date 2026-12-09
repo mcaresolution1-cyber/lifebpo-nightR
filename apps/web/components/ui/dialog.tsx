@@ -21,7 +21,7 @@ export function DialogContent({ className, children, ...props }: React.Component
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="absolute top-4 right-4 rounded-sm opacity-70 hover:opacity-100 focus-visible:outline-2">
+        <DialogPrimitive.Close className="absolute top-4 end-4 rounded-sm opacity-70 hover:opacity-100 focus-visible:outline-2">
           <XIcon className="size-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

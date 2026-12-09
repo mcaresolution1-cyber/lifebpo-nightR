@@ -13,6 +13,7 @@
   "dependencies": {
     "@socket.io/redis-emitter": "^5.1.0",
     "@teamhub/core": "workspace:*",
+    "bullmq": "^6.7.13",
     "ioredis": "^6.1.1",
     "socket.io": "^4.8.4"
   },
