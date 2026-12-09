@@ -1,4 +1,5 @@
 import {
+  assistantAvailable,
   callsEnabled,
   can,
   canAssignRole,
@@ -6,7 +7,6 @@ import {
   listMembers,
   listMyConversations,
   listMyWorkspaces,
-  piiConfigured,
   ROLE_LABEL,
   ROLES,
   workspaceBots,
@@ -22,11 +22,12 @@ export default async function WorkspaceLayout({ children, params }: { children: 
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
-  const [workspaces, members, conversations, bots] = await Promise.all([
+  const [workspaces, members, conversations, bots, assistant] = await Promise.all([
     listMyWorkspaces(user.id),
     listMembers(actor),
     listMyConversations(actor),
     workspaceBots(actor.workspaceId),
+    assistantAvailable(actor),
   ]);
   const current = workspaces.find((w) => w.slug === slug);
   if (!current) notFound();
@@ -53,6 +54,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
       uploadsEnabled={getStorage() !== null}
       callsEnabled={callsEnabled()}
       botIds={bots.map((b) => b.userId)}
+      assistant={assistant}
       drivePicker={g.apiKey && g.clientId && g.appId ? { apiKey: g.apiKey, clientId: g.clientId, appId: g.appId } : null}
     >
       <AppShell
@@ -76,9 +78,9 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           createWorkspace: workspaces.some((w) => w.role === "OWNER"),
           createPublicChannel: can(actor, "channel.create.public"),
           createPrivateChannel: can(actor, "channel.create.private"),
+          startGroup: can(actor, "group.create"),
           postAnnouncements: can(actor, "announcement.post"),
           attendance: can(actor, "attendance.manage"),
-          leads: can(actor, "lead.manage") && piiConfigured(),
           leaderboard: actor.role !== "GUEST",
           workflows: actor.role !== "GUEST",
           adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,

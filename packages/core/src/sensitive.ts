@@ -50,3 +50,8 @@ export function findSensitive(text: string): SensitiveKind[] {
   for (const m of text.matchAll(SSN)) if (m) found.add("ssn");
   return [...found];
 }
+
+/** Replaces card-like digit runs, CNIC and SSN numbers with a placeholder (for text sent outside, e.g. the assistant). */
+export function maskSensitive(text: string): string {
+  return text.replace(CNIC, "[number removed]").replace(SSN, "[number removed]").replace(CARD, "[number removed]");
+}

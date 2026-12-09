@@ -1,7 +1,7 @@
 "use client";
 
 import type { BotDTO } from "@teamhub/core";
-import { BotIcon, CopyIcon, KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { BotIcon, CopyIcon, KeyRoundIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -51,11 +51,13 @@ export function IntegrationsAdmin({
   appUrl,
   bots,
   channels,
+  assistant,
 }: {
   slug: string;
   appUrl: string;
   bots: BotDTO[];
   channels: Channel[];
+  assistant: { configured: boolean; enabled: boolean };
 }) {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -73,6 +75,7 @@ export function IntegrationsAdmin({
   };
   return (
     <div className="grid gap-4">
+      <AssistantCard slug={slug} initial={assistant} />
       {secret ? <Secret {...secret} onDone={() => setSecret(null)} /> : null}
       <form onSubmit={create} className="flex flex-wrap items-end gap-2" aria-label="Add a bot">
         <div className="grid gap-1">
@@ -101,6 +104,62 @@ export function IntegrationsAdmin({
       )}
       <ApiHelp appUrl={appUrl} />
     </div>
+  );
+}
+
+/** Turns the optional AI assistant on or off for the workspace. */
+function AssistantCard({ slug, initial }: { slug: string; initial: { configured: boolean; enabled: boolean } }) {
+  const [state, setState] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      setState(
+        await api<{ configured: boolean; enabled: boolean }>(`/api/w/${slug}/admin/assistant`, {
+          method: "PATCH",
+          body: { enabled: !state.enabled },
+        }),
+      );
+      toast.success(state.enabled ? "Assistant turned off." : "Assistant turned on.");
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card role="region" aria-label="AI assistant">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <SparklesIcon className="size-4" aria-hidden /> AI assistant
+          <Badge variant={state.enabled ? "default" : "secondary"}>{state.enabled ? "On" : "Off"}</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-3 text-sm">
+        <p className="text-muted-foreground">
+          Lets members (not guests) summarize unread messages, draft a reply, and pull out action items in chats they belong to.
+          When used, that chat&apos;s recent text is sent to Anthropic&apos;s Claude API, with CNIC, SSN and card numbers removed
+          first. Each use is written to the audit log (without the text). Nothing is sent unless someone asks.
+        </p>
+        {!state.configured ? (
+          <p className="text-warning">To turn it on, set ANTHROPIC_API_KEY on the web server and restart it.</p>
+        ) : null}
+        <label className="flex items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={state.enabled}
+            aria-label="Assistant on"
+            disabled={busy || (!state.configured && !state.enabled)}
+            onClick={() => void toggle()}
+            className="group relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent bg-input transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 aria-checked:bg-primary"
+          >
+            <span className="pointer-events-none block size-5 rounded-full bg-background shadow-sm transition-transform group-aria-checked:translate-x-5 rtl:group-aria-checked:-translate-x-5" />
+          </button>
+          <span>Assistant on</span>
+        </label>
+      </CardContent>
+    </Card>
   );
 }
 

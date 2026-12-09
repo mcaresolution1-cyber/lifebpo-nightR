@@ -49,6 +49,8 @@ interface ChatContext {
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
 }
 
 export interface ChatPermissions {
@@ -97,6 +99,8 @@ export function ChatProvider(props: {
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -119,6 +123,7 @@ function ChatProviderInner({
   callsEnabled,
   botIds,
   drivePicker,
+  assistant,
   children,
 }: {
   slug: string;
@@ -131,6 +136,8 @@ function ChatProviderInner({
   botIds: string[];
   /** Google Drive picker settings, or null when not set up. */
   drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -221,7 +228,7 @@ function ChatProviderInner({
   function notify(n: NotificationDTO) {
     const p = prefsRef.current;
     // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
-    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "lead" && n.kind !== "workflow";
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "workflow";
     const lookingAtIt =
       aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
     if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
@@ -359,11 +366,7 @@ function ChatProviderInner({
     s.on("todo:deleted", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
     s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
     s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
-    s.on("ops:changed", ({ area }) => {
-      void qc.invalidateQueries({ queryKey: keys.ops(slug, area) });
-      // Leaderboards count leads.
-      if (area === "leads") void qc.invalidateQueries({ queryKey: keys.ops(slug, "targets") });
-    });
+    s.on("ops:changed", ({ area }) => void qc.invalidateQueries({ queryKey: keys.ops(slug, area) }));
 
     // ── calls ──
     s.on("call:updated", ({ conversationId, call }) => {
@@ -475,6 +478,7 @@ function ChatProviderInner({
         callsEnabled,
         botIds,
         drivePicker,
+        assistant,
         flushOutbox: () => flushRef.current(),
       }}
     >

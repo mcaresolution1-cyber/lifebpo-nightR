@@ -20,6 +20,7 @@ import { ConversationAvatar } from "./conversation-avatar";
 import { StatusBadge } from "./custom-status";
 import { MessageList } from "./message-list";
 import { isMuted, NotifyIcon, NotifyMenuItems } from "./notify-menu";
+import { AssistantButton } from "./assistant-button";
 import { PinsButton } from "./pins-button";
 import { PRESENCE_LABEL, usePresenceOf } from "./presence-dot";
 import { ThreadPanel } from "./thread-panel";
@@ -39,6 +40,7 @@ export function ConversationView({
   canAnnounce,
   canModerate,
   isWorkspaceManager,
+  canAddToChannels,
 }: {
   initial: ConversationSummaryDTO;
   members: ShellMember[];
@@ -46,6 +48,8 @@ export function ConversationView({
   canAnnounce: boolean;
   canModerate: boolean;
   isWorkspaceManager: boolean;
+  /** May add people to public channels they are in (channel admins always can). */
+  canAddToChannels: boolean;
 }) {
   const t = useT();
   const { slug, socket } = useChat();
@@ -121,7 +125,8 @@ export function ConversationView({
   const isChannel = c.kind === "CHANNEL";
   const HeaderIcon = c.isAnnouncement ? MegaphoneIcon : c.visibility === "PRIVATE" ? LockIcon : HashIcon;
   const canPost = !c.archived && (!c.isAnnouncement || c.myRole === "ADMIN" || canAnnounce);
-  const canAdd = isChannel && !c.archived && (c.visibility === "PUBLIC" || c.myRole === "ADMIN" || isWorkspaceManager);
+  const canAdd =
+    isChannel && !c.archived && (c.myRole === "ADMIN" || isWorkspaceManager || (c.visibility === "PUBLIC" && canAddToChannels));
   const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
   const canPin = !isChannel || c.myRole === "ADMIN" || isWorkspaceManager;
   const disabledReason = c.archived
@@ -184,6 +189,7 @@ export function ConversationView({
               <NotifyMenuItems c={c} />
             </DropdownMenuContent>
           </DropdownMenu>
+          <AssistantButton conversationId={c.id} canDraft={canPost} canAddTodos={!c.archived} />
           <PinsButton conversationId={c.id} />
           <Button
             variant={infoOpen ? "secondary" : "ghost"}
@@ -238,6 +244,7 @@ export function ConversationView({
           <ChannelInfo
             conversation={c}
             members={members}
+            canAdd={canAdd}
             isWorkspaceManager={isWorkspaceManager}
             onClose={() => setInfoOpen(false)}
             onAddPeople={() => setAdding(true)}

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { APP_NAME } from "@/components/brand";
 import { getT } from "@/lib/i18n/server";
 import { requireActor } from "@/lib/session";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getT())("Help") };
@@ -13,8 +14,8 @@ export default async function HelpPage({ params }: { params: Promise<{ slug: str
   await requireActor(slug);
   const t = await getT();
   return (
-    <article className="mx-auto grid max-w-2xl gap-4 p-6 text-sm leading-6">
-      <h2 className="text-xl font-semibold">{t("Help")}</h2>
+    <Page size="narrow" className="text-sm leading-6">
+      <PageHeader title={t("Help")} />
       <section>
         <h3 className="font-semibold">{t("Signing in")}</h3>
         <p>
@@ -76,6 +77,6 @@ export default async function HelpPage({ params }: { params: Promise<{ slug: str
         <h3 className="font-semibold">{t("Getting help")}</h3>
         <p>{t("Contact your workspace admin for account or access problems.")}</p>
       </section>
-    </article>
+    </Page>
   );
 }
