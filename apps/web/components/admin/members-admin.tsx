@@ -1,9 +1,10 @@
 "use client";
 
+import { JOB_TITLES, toJobTitle } from "@teamhub/core/job-titles";
 import { canAssignRole, canManageMember, ROLE_LABEL, ROLES } from "@teamhub/core/permissions";
 import type { Role } from "@teamhub/db";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useTransition } from "react";
 import { toast } from "sonner";
 import {
   changeRoleAction,
@@ -16,8 +17,9 @@ import { UserAvatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
+
+const isJobTitle = (t: string) => toJobTitle(t) === t;
 
 export interface AdminMember {
   userId: string;
@@ -56,7 +58,6 @@ export function MembersAdmin({
 }) {
   const router = useRouter();
   const [, start] = useTransition();
-  const [editingTags, setEditingTags] = useState<string | null>(null);
 
   function run(fn: () => Promise<Result>, success: string) {
     return new Promise<void>((resolve) =>
@@ -127,36 +128,33 @@ export function MembersAdmin({
                       {m.userId === actorId ? <Badge variant="outline">You</Badge> : null}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">{m.email}</p>
-                    {editingTags === m.userId ? (
-                      <form
-                        className="mt-2 flex gap-2"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const raw = String(new FormData(e.currentTarget).get("tags") ?? "");
-                          const tags = raw
-                            .split(",")
-                            .map((t) => t.trim())
-                            .filter(Boolean);
-                          void run(() => setJobTagsAction(slug, m.userId, tags), "Job titles saved").then(() =>
-                            setEditingTags(null),
+                    {tagsEditable ? (
+                      <NativeSelect
+                        aria-label={`Job title for ${m.name}`}
+                        className="mt-1 h-7 w-40 text-xs"
+                        value={
+                          m.jobTags.length === 1 && isJobTitle(m.jobTags[0]!) ? m.jobTags[0] : m.jobTags.length ? "__other" : ""
+                        }
+                        onChange={(e) => {
+                          const title = e.target.value;
+                          void run(
+                            () => setJobTagsAction(slug, m.userId, title ? [title] : []),
+                            title ? `${m.name} is now ${title}` : "Job title removed",
                           );
                         }}
                       >
-                        <Input
-                          name="tags"
-                          defaultValue={m.jobTags.join(", ")}
-                          placeholder="e.g. Closer, Verifier"
-                          aria-label={`Job titles for ${m.name}, comma separated`}
-                          className="h-8"
-                          autoFocus
-                        />
-                        <Button size="sm" type="submit">
-                          Save
-                        </Button>
-                        <Button size="sm" type="button" variant="ghost" onClick={() => setEditingTags(null)}>
-                          Cancel
-                        </Button>
-                      </form>
+                        <option value="">No job title</option>
+                        {JOB_TITLES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                        {m.jobTags.length && !(m.jobTags.length === 1 && isJobTitle(m.jobTags[0]!)) ? (
+                          <option value="__other" disabled>
+                            {m.jobTags.join(", ")}
+                          </option>
+                        ) : null}
+                      </NativeSelect>
                     ) : (
                       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs">
                         {m.jobTags.map((t) => (
@@ -164,11 +162,6 @@ export function MembersAdmin({
                             {t}
                           </Badge>
                         ))}
-                        {tagsEditable ? (
-                          <button type="button" className="text-primary hover:underline" onClick={() => setEditingTags(m.userId)}>
-                            {m.jobTags.length ? "Edit titles" : "Add job title"}
-                          </button>
-                        ) : null}
                       </p>
                     )}
                   </div>

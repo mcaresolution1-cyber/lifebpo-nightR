@@ -12,7 +12,8 @@
     "./content": "./src/content.ts",
     "./sensitive": "./src/sensitive.ts",
     "./crm-form": "./src/crm/form.ts",
-    "./crm-types": "./src/crm/types.ts"
+    "./crm-types": "./src/crm/types.ts",
+    "./job-titles": "./src/job-titles.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

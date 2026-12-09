@@ -55,3 +55,4 @@ export * from "./crm/files";
 export * from "./crm/form";
 export * from "./crm/leads";
 export * from "./crm/types";
+export * from "./job-titles";

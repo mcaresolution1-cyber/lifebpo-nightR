@@ -255,7 +255,7 @@ export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
         label: "Role",
         type: "select",
         required: true,
-        options: ["Fronter", "Verifier", "Validator", "Closer", "Team Lead"],
+        options: ["Closer", "Verifier", "Writing Agent", "QA", "Team Lead"],
       },
       { id: "seats", label: "Number of seats", type: "number", required: true },
       { id: "start", label: "Needed by", type: "date", required: true },

@@ -1,4 +1,5 @@
 import { toStatusDTO } from "./notifications";
+import { jobTagsSchema } from "./job-titles";
 import { prisma, type Role } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
@@ -111,11 +112,6 @@ export async function resetMemberSessions(actor: Actor, userId: string) {
   });
   realtime().toUsers([userId], "session:revoked", undefined);
 }
-
-export const jobTagsSchema = z
-  .array(z.string().trim().min(1).max(30))
-  .max(10, "At most 10 job titles.")
-  .transform((tags) => [...new Set(tags)]);
 
 export async function setMemberJobTags(actor: Actor, userId: string, tags: string[]) {
   const parsed = jobTagsSchema.safeParse(tags);
