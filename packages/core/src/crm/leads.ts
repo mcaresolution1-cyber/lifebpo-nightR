@@ -431,6 +431,17 @@ function changedFields(a: LeadForm, b: LeadForm, patch: Record<string, unknown>)
  * Autosave. `version` must be the one the editor loaded (or got back from its last save); otherwise someone else
  * changed the lead and the save is refused (CONFLICT) so nothing is overwritten silently.
  */
+const SSN_TAKEN = "This SSN is already in the CRM. Duplicate applications are not allowed.";
+
+/** The Lead ID of another application (in this workspace) that already has this SSN, if any. */
+async function leadWithSsn(workspaceId: string, ssnIndex: string, exceptId: string): Promise<string | null> {
+  const other = await prisma.lead.findFirst({
+    where: { workspaceId, ssnIndex, id: { not: exceptId } },
+    select: { id: true },
+  });
+  return other?.id ?? null;
+}
+
 export async function saveLead(actor: CrmActor, id: string, input: unknown, now = new Date()): Promise<SaveResult> {
   const parsed = saveInput.safeParse(input);
   if (!parsed.success) throw invalid("Invalid save.");
@@ -459,52 +470,66 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
   sec.beneficiaryDobs = sec.beneficiaryDobs.slice(0, f.beneficiaries.length);
 
   const phoneIndex = blindIndex("phone", f.customer.phone);
-  const ssnIndex = blindIndex("ssn", sec.ssn);
-  const fields = changedFields(readForm(lead), f, patch.data);
+  let ssnIndex = blindIndex("ssn", sec.ssn);
+  // One application per SSN: a SSN already on another lead (any closer, any status) is not stored here.
+  let ssnTaken: string | null = null;
+  if (ssnIndex && ssnIndex !== lead.ssnIndex) {
+    ssnTaken = await leadWithSsn(actor.workspaceId, ssnIndex, id);
+    if (ssnTaken) {
+      sec.ssn = readSecrets(lead).ssn;
+      ssnIndex = lead.ssnIndex;
+    }
+  }
+  const fields = changedFields(readForm(lead), f, patch.data).filter((k) => !(ssnTaken && k === "ssn"));
   const settings = await crmSettings(actor.workspaceId);
 
-  const updated = await prisma.$transaction(async (tx) => {
-    const res = await tx.lead.updateMany({
-      where: { id, version: parsed.data.version },
-      data: {
-        version: { increment: 1 },
-        clientName: f.customer.fullName.trim().slice(0, 120),
-        details: f as unknown as Prisma.InputJsonValue,
-        secrets: encryptJson(sec),
-        ssnLast4: sec.ssn ? sec.ssn.slice(-4) : null,
-        phoneLast4: f.customer.phone.replace(/\D/g, "").slice(-4) || null,
-        routingLast4: sec.routing ? sec.routing.slice(-4) : null,
-        accountLast4: sec.account ? sec.account.slice(-4) : null,
-        phoneIndex,
-        ssnIndex,
-        carrierId: carrier?.id ?? null,
-        planId: plan?.id ?? null,
-        faceAmountCents: toCents(f.plan.faceAmount),
-        monthlyPremiumCents: toCents(f.plan.monthlyPremium),
-        editingById: actor.userId,
-        editingAt: now,
-      },
-    });
-    if (res.count !== 1) throw conflict("Someone else just saved this application. Reload to see their changes.");
-    if (fields.length) {
-      await tx.leadEvent.create({
-        data: { leadId: id, actorId: actor.userId, kind: "edited", meta: { fields: fields.slice(0, 60) } },
+  const updated = await prisma
+    .$transaction(async (tx) => {
+      const res = await tx.lead.updateMany({
+        where: { id, version: parsed.data.version },
+        data: {
+          version: { increment: 1 },
+          clientName: f.customer.fullName.trim().slice(0, 120),
+          details: f as unknown as Prisma.InputJsonValue,
+          secrets: encryptJson(sec),
+          ssnLast4: sec.ssn ? sec.ssn.slice(-4) : null,
+          phoneLast4: f.customer.phone.replace(/\D/g, "").slice(-4) || null,
+          routingLast4: sec.routing ? sec.routing.slice(-4) : null,
+          accountLast4: sec.account ? sec.account.slice(-4) : null,
+          phoneIndex,
+          ssnIndex,
+          carrierId: carrier?.id ?? null,
+          planId: plan?.id ?? null,
+          faceAmountCents: toCents(f.plan.faceAmount),
+          monthlyPremiumCents: toCents(f.plan.monthlyPremium),
+          editingById: actor.userId,
+          editingAt: now,
+        },
       });
-    }
-    return tx.lead.findUniqueOrThrow({ where: { id }, select: { version: true } });
-  });
+      if (res.count !== 1) throw conflict("Someone else just saved this application. Reload to see their changes.");
+      if (fields.length) {
+        await tx.leadEvent.create({
+          data: { leadId: id, actorId: actor.userId, kind: "edited", meta: { fields: fields.slice(0, 60) } },
+        });
+      }
+      return tx.lead.findUniqueOrThrow({ where: { id }, select: { version: true } });
+    })
+    .catch((e: unknown) => {
+      // Two applications saving the same SSN at the same moment: the database keeps only the first.
+      if ((e as { code?: string }).code === "P2002") throw invalid(SSN_TAKEN);
+      throw e;
+    });
 
-  const [dupPhone, dupSsn] = await Promise.all([
-    phoneIndex ? prisma.lead.count({ where: { workspaceId: actor.workspaceId, phoneIndex, id: { not: id } } }) : 0,
-    ssnIndex ? prisma.lead.count({ where: { workspaceId: actor.workspaceId, ssnIndex, id: { not: id } } }) : 0,
-  ]);
+  const dupPhone = phoneIndex
+    ? await prisma.lead.count({ where: { workspaceId: actor.workspaceId, phoneIndex, id: { not: id } } })
+    : 0;
   if (fields.length) publishLeadChange(actor.workspaceId, lead);
   return {
     version: updated.version,
     masks: masksOf(sec),
     secretOk: secretOkOf(sec),
     age: ageOn(sec.dob, businessDay(settings, now)),
-    duplicate: { phone: dupPhone > 0, ssn: dupSsn > 0 },
+    duplicate: { phone: dupPhone > 0, ssn: ssnTaken },
   };
 }
 
@@ -584,6 +609,7 @@ export async function submitLead(actor: CrmActor, id: string, input: unknown, no
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.submit) throw forbidden("This application cannot be submitted now.");
   const missing = missingForSubmit(readForm(lead), readSecrets(lead), !!lead.dncKey);
+  if (lead.ssnIndex && (await leadWithSsn(actor.workspaceId, lead.ssnIndex, id))) throw invalid(SSN_TAKEN);
   if (missing.length) {
     const e = invalid(`Complete the required fields: ${missing.map((m) => m.label).join(", ")}.`);
     throw Object.assign(e, { missing });

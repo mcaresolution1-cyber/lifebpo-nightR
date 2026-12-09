@@ -1289,7 +1289,8 @@ model Lead {
   @@index([workspaceId, teamId])
   @@index([workspaceId, creditDay])
   @@index([workspaceId, phoneIndex])
-  @@index([workspaceId, ssnIndex])
+  /// One application per SSN in a workspace (NULLs, i.e. no SSN yet, do not clash).
+  @@unique([workspaceId, ssnIndex])
   @@map("leads")
 }
 

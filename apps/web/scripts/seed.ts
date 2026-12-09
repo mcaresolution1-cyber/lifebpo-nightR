@@ -300,6 +300,7 @@ async function seedCrm(
   }
   const carriers = await listCarriers(superAdmin);
 
+  let ssnSerial = 0;
   const digits = (n: number) => faker.string.numeric({ length: n, allowLeadingZeros: true });
   function form() {
     const carrier = faker.helpers.arrayElement(carriers);
@@ -345,7 +346,8 @@ async function seedCrm(
         comments: "",
       },
       secrets: {
-        ssn: `${faker.number.int({ min: 100, max: 665 })}-${digits(2).replace("00", "12")}-${faker.number.int({ min: 1000, max: 9999 })}`,
+        // Fake and unique: one application per SSN.
+        ssn: `${100 + ssnSerial++}-${faker.number.int({ min: 10, max: 99 })}-${faker.number.int({ min: 1000, max: 9999 })}`,
         dob: mmddyyyy(faker.date.birthdate({ min: 55, max: 80, mode: "age" })),
         medical: faker.helpers.arrayElement(["None reported", "High blood pressure", "Type 2 diabetes, controlled"]),
         routing: "011000015",

@@ -90,7 +90,7 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   const [dnc, setDnc] = useState(initial.dnc);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error" | "conflict">("saved");
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const [dup, setDup] = useState<SaveResult["duplicate"]>({ phone: false, ssn: false });
+  const [dup, setDup] = useState<SaveResult["duplicate"]>({ phone: false, ssn: null });
   const [editor, setEditor] = useState(initial.editing);
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [missing, setMissing] = useState<ReturnType<typeof missingForSubmit> | null>(null);
@@ -132,11 +132,18 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
           body: { version: version.current, form: f, secrets },
         });
         version.current = res.version;
+        // A refused (duplicate) SSN is sent again with every save, so the warning stays until it is changed.
+        if (res.duplicate.ssn) delete secrets.ssn;
         Object.assign(sentSecrets.current, secrets);
         setMasks(res.masks);
         setSecretOk(res.secretOk);
         setServerAge(res.age);
         setDup(res.duplicate);
+        if (res.duplicate.ssn)
+          toast.error(`This SSN is already in the CRM (Lead ${res.duplicate.ssn}). It was not saved.`, {
+            id: "crm-duplicate-ssn", // one toast, not one per autosave
+            duration: 10_000,
+          });
         setSavedAt(new Date());
         setStatus(dirty.current ? "dirty" : "saved");
       } catch (e) {
@@ -458,8 +465,11 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
             required
             inputMode="numeric"
             placeholderEmpty="XXX-XX-XXXX"
-            error={err("ssn", typed.ssn !== undefined && !validSsn(typed.ssn.replace(/\D/g, "")), "Enter a valid 9-digit SSN")}
-            hint={dup.ssn ? "Another application has this SSN." : undefined}
+            error={
+              dup.ssn
+                ? `This SSN is already in the CRM (Lead ${dup.ssn}). Duplicate applications are not allowed, so it was not saved.`
+                : err("ssn", typed.ssn !== undefined && !validSsn(typed.ssn.replace(/\D/g, "")), "Enter a valid 9-digit SSN")
+            }
             {...secret("ssn", maskSsn)}
           />
           <Field
