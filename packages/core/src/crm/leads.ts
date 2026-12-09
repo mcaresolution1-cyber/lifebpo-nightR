@@ -23,6 +23,8 @@ import {
   secretsSchema,
   secretValue,
   toCents,
+  validRouting,
+  validSsn,
 } from "./form";
 import {
   FINAL_STATUSES,
@@ -35,6 +37,7 @@ import {
   type Masks,
   OUTCOME_STATUSES,
   type SaveResult,
+  type SecretOk,
 } from "./types";
 
 type Tx = Prisma.TransactionClient;
@@ -148,6 +151,18 @@ function masksOf(sec: LeadSecrets): Masks {
   };
 }
 
+function secretOkOf(sec: LeadSecrets): SecretOk {
+  return {
+    ssn: validSsn(sec.ssn),
+    dob: !!parseDate(sec.dob),
+    medical: !!sec.medical.trim(),
+    routing: validRouting(sec.routing),
+    account: /^\d{4,17}$/.test(sec.account),
+    beneficiaryDob0: !!parseDate(sec.beneficiaryDobs[0] ?? ""),
+    beneficiaryDob1: !!parseDate(sec.beneficiaryDobs[1] ?? ""),
+  };
+}
+
 function readSecrets(lead: Pick<Lead, "secrets">): LeadSecrets {
   return lead.secrets ? secretsSchema.parse(decryptJson(lead.secrets)) : emptySecrets();
 }
@@ -194,6 +209,7 @@ export async function getLead(actor: CrmActor, id: string, now = new Date()): Pr
       returnReason: null,
       form: null,
       masks: null,
+      secretOk: null,
       age: null,
       dnc: null,
       editing: null,
@@ -230,6 +246,7 @@ export async function getLead(actor: CrmActor, id: string, now = new Date()): Pr
     returnReason: lead.returnReason,
     form: readForm(lead),
     masks: masksOf(sec),
+    secretOk: secretOkOf(sec),
     age: ageOn(sec.dob, businessDay(settings, now)),
     dnc: lead.dncKey ? { type: lead.dncType ?? "", size: lead.dncSize ?? 0 } : null,
     editing: editor,
@@ -485,6 +502,7 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
   return {
     version: updated.version,
     masks: masksOf(sec),
+    secretOk: secretOkOf(sec),
     age: ageOn(sec.dob, businessDay(settings, now)),
     duplicate: { phone: dupPhone > 0, ssn: dupSsn > 0 },
   };

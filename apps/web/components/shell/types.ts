@@ -39,6 +39,8 @@ export interface ShellPermissions {
   /** Operations pages: shifts and attendance, team leaderboards. */
   attendance: boolean;
   leaderboard: boolean;
+  /** Invited to the Closer CRM (hidden from everyone else). */
+  crm: boolean;
   /** Request forms with approval steps. */
   workflows: boolean;
   /** First admin console page I may open, or null. */

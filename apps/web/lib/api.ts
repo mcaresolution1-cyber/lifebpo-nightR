@@ -21,7 +21,7 @@ const WRITES_PER_MINUTE = Number(process.env.API_WRITE_RATE_LIMIT) || 240;
  * blocks cross-site writes, and maps domain errors to HTTP statuses.
  */
 export function workspaceRoute<P extends { slug: string }>(
-  handler: (args: { actor: Actor; params: P; request: Request; body: unknown }) => Promise<unknown>,
+  handler: (args: { actor: Actor; params: P; request: Request; body: unknown; sessionId: string }) => Promise<unknown>,
   opts: { rawBody?: boolean } = {},
 ) {
   return async (request: Request, ctx: Ctx<P>) => {
@@ -50,7 +50,7 @@ export function workspaceRoute<P extends { slug: string }>(
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
       const actor = await loadActor(session.user.id, params.slug, ip);
       if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
-      const data = await handler({ actor, params, request, body });
+      const data = await handler({ actor, params, request, body, sessionId: session.session.id });
       if (data instanceof Response) return data;
       return json(200, data ?? { ok: true });
     } catch (e) {

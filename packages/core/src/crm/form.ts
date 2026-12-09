@@ -176,7 +176,13 @@ export interface MissingField {
  * Everything that must be filled in (and valid) before an application can be submitted.
  * `hasDnc`: whether the DNC screenshot is uploaded.
  */
-export function missingForSubmit(f: LeadForm, sec: LeadSecrets, hasDnc: boolean): MissingField[] {
+export function missingForSubmit(
+  f: LeadForm,
+  sec: LeadSecrets,
+  hasDnc: boolean,
+  /** Secure fields already saved on the server (the browser only has their masks). */
+  known: Partial<Record<SecretField, boolean>> = {},
+): MissingField[] {
   const out: MissingField[] = [];
   const need = (ok: boolean, section: number, field: string, label: string) => {
     if (!ok) out.push({ section, field, label });
@@ -186,8 +192,8 @@ export function missingForSubmit(f: LeadForm, sec: LeadSecrets, hasDnc: boolean)
   need(!!c.fullName.trim(), 2, "customer.fullName", "Full legal name");
   need(digits(c.phone).length === 10, 2, "customer.phone", "Phone number (10 digits)");
   need(!c.email || EMAIL.test(c.email), 2, "customer.email", "Email address (valid)");
-  need(!!parseDate(sec.dob), 2, "dob", "Date of birth");
-  need(validSsn(sec.ssn), 2, "ssn", "SSN (9 digits)");
+  need(!!known.dob || !!parseDate(sec.dob), 2, "dob", "Date of birth");
+  need(!!known.ssn || validSsn(sec.ssn), 2, "ssn", "SSN (9 digits)");
   need(!!c.birthState.trim(), 2, "customer.birthState", "Birth state");
   need(!!c.address.trim(), 2, "customer.address", "Residential address");
   need(!!c.city.trim() && !!c.state.trim() && /^\d{5}(-\d{4})?$/.test(c.zip), 2, "customer.city", "City / State / ZIP");
@@ -195,7 +201,7 @@ export function missingForSubmit(f: LeadForm, sec: LeadSecrets, hasDnc: boolean)
   need(!!c.weight.trim(), 2, "customer.weight", "Weight");
   need(!!c.smoker, 2, "customer.smoker", "Smoker status");
   need(!!f.doctor.name.trim(), 3, "doctor.name", "Primary care physician");
-  need(!!sec.medical.trim(), 4, "medical", "Health conditions and medications");
+  need(!!known.medical || !!sec.medical.trim(), 4, "medical", "Health conditions and medications");
   const b = f.beneficiaries[0]!;
   need(!!b.fullName.trim(), 5, "beneficiaries.0.fullName", "Primary beneficiary name");
   need(!!b.relationship.trim(), 5, "beneficiaries.0.relationship", "Relationship to customer");
@@ -206,8 +212,8 @@ export function missingForSubmit(f: LeadForm, sec: LeadSecrets, hasDnc: boolean)
   const k = f.banking;
   need(!!k.bankName.trim(), 7, "banking.bankName", "Bank name");
   need(!!k.accountTitle.trim(), 7, "banking.accountTitle", "Account title");
-  need(validRouting(sec.routing), 7, "routing", "Routing number (valid ABA)");
-  need(/^\d{4,17}$/.test(sec.account), 7, "account", "Account number");
+  need(!!known.routing || validRouting(sec.routing), 7, "routing", "Routing number (valid ABA)");
+  need(!!known.account || /^\d{4,17}$/.test(sec.account), 7, "account", "Account number");
   need(!!k.accountType, 7, "banking.accountType", "Account type");
   need(!!parseDate(k.draftDate), 7, "banking.draftDate", "Draft date");
   return out;

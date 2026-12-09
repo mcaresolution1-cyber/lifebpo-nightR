@@ -4,6 +4,7 @@ import {
   can,
   canAssignRole,
   getStorage,
+  hasCrmAccess,
   listMembers,
   listMyConversations,
   listMyWorkspaces,
@@ -22,12 +23,13 @@ export default async function WorkspaceLayout({ children, params }: { children: 
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
-  const [workspaces, members, conversations, bots, assistant] = await Promise.all([
+  const [workspaces, members, conversations, bots, assistant, crm] = await Promise.all([
     listMyWorkspaces(user.id),
     listMembers(actor),
     listMyConversations(actor),
     workspaceBots(actor.workspaceId),
     assistantAvailable(actor),
+    hasCrmAccess(actor),
   ]);
   const current = workspaces.find((w) => w.slug === slug);
   if (!current) notFound();
@@ -83,6 +85,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           attendance: can(actor, "attendance.manage"),
           leaderboard: actor.role !== "GUEST",
           workflows: actor.role !== "GUEST",
+          crm,
           adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
         }}
         conversations={conversations}

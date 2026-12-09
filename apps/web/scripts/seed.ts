@@ -5,6 +5,7 @@
  */
 import "./load-env";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { faker } from "@faker-js/faker";
 import {
   createChannel,
@@ -25,11 +26,33 @@ import {
   addStarterWorkflows,
   listWorkflowTemplates,
   submitWorkflowRequest,
+  activateCrm,
+  assignWriter,
+  bootstrapCrmSuperAdmin,
+  createLead,
+  crmConfigured,
+  grantCrmAccess,
+  listCarriers,
+  recordOutcome,
+  requireCrm,
+  saveCarrier,
+  saveLead,
+  savePlan,
+  submitLead,
+  updateCrmSettings,
+  uploadDnc,
+  type CrmActor,
 } from "@teamhub/core";
 import { prisma, type Role } from "@teamhub/db";
 import { hashPassword } from "better-auth/crypto";
 
 const PASSWORD = "Demo-Password-123";
+const CRM_PIN = "582047";
+// A 1x1 PNG standing in for the DNC screenshot on fake applications.
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "hex",
+);
 const SLUG = "demo";
 
 async function createUser(name: string, email: string, passwordHash: string) {
@@ -205,12 +228,176 @@ async function main() {
     }
   }
 
+  const crmLines = await seedCrm(ws.id, accounts, nightTeam.id);
+
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
   for (const role of ROLES) {
     const first = accounts.find((a) => a.role === role);
     if (first) console.log(`  ${role.padEnd(10)} ${first.email}`);
   }
-  console.log(`\nPassword for every seeded account: ${PASSWORD}\n`);
+  console.log(`\nPassword for every seeded account: ${PASSWORD}`);
+  for (const line of crmLines) console.log(line);
+  console.log("");
+}
+
+/**
+ * Closer CRM with fake people and fake applications. Every CRM member is activated with the
+ * demo PIN, so a browser session only asks for that PIN. Skipped without CRM_ENCRYPTION_KEY.
+ */
+async function seedCrm(
+  workspaceId: string,
+  accounts: { email: string; role: Role; userId: string }[],
+  teamId: string,
+): Promise<string[]> {
+  if (!crmConfigured()) return ["\nCloser CRM not seeded: set CRM_ENCRYPTION_KEY and seed again."];
+  const owner = accounts.find((a) => a.role === "OWNER")!;
+  const ownerActor = await loadActorById(owner.userId, workspaceId);
+  const { code } = await bootstrapCrmSuperAdmin(ownerActor);
+  await activateCrm(ownerActor, "seed", { code, pin: CRM_PIN });
+  const superAdmin = await requireCrm(ownerActor, "seed");
+
+  const agents = accounts.filter((a) => a.role === "AGENT");
+  const crm = new Map<string, CrmActor>();
+  async function grant(a: { email: string; userId: string } | undefined, role: "ADMIN" | "LEADER" | "CLOSER" | "WRITER") {
+    if (!a) return;
+    const actor = await loadActorById(a.userId, workspaceId);
+    const { code: c } = await grantCrmAccess(superAdmin, { userId: a.userId, role, teamId });
+    await activateCrm(actor, "seed", { code: c, pin: CRM_PIN });
+    crm.set(a.email, await requireCrm(actor, "seed"));
+  }
+  await grant(
+    accounts.find((a) => a.role === "ADMIN"),
+    "ADMIN",
+  );
+  await grant(
+    accounts.find((a) => a.role === "TEAM_LEAD"),
+    "LEADER",
+  );
+  const closers = agents.slice(0, 6);
+  const writers = agents.slice(6, 9);
+  for (const a of closers) await grant(a, "CLOSER");
+  for (const a of writers) await grant(a, "WRITER");
+  // One person with a code they have not used yet, to show the pending state in Team & Access.
+  if (agents[9]) await grantCrmAccess(superAdmin, { userId: agents[9].userId, role: "CLOSER", teamId });
+
+  const channel = await createChannel(ownerActor, {
+    name: "crm-sales",
+    purpose: "Closer CRM: new applications and closed deals",
+    visibility: "PRIVATE",
+    memberIds: [...crm.keys()].map((email) => accounts.find((a) => a.email === email)!.userId),
+  });
+  await updateCrmSettings(superAdmin, { channelId: channel.id });
+
+  for (const [name, plans] of [
+    ["Mutual Example Life", ["Final Expense Level", "Final Expense Graded"]],
+    ["Sample Senior Insurance", ["Guaranteed Issue", "Simplified Whole Life"]],
+    ["Demo Family Assurance", ["Level Benefit"]],
+  ] as const) {
+    await saveCarrier(superAdmin, { name });
+    const carrier = (await listCarriers(superAdmin)).find((c) => c.name === name)!;
+    for (const plan of plans)
+      await savePlan(superAdmin, { carrierId: carrier.id, name: plan, planType: plan.includes("Graded") ? "Graded" : "Level" });
+  }
+  const carriers = await listCarriers(superAdmin);
+
+  const digits = (n: number) => faker.string.numeric({ length: n, allowLeadingZeros: true });
+  function form() {
+    const carrier = faker.helpers.arrayElement(carriers);
+    const plan = faker.helpers.arrayElement(carrier.plans);
+    const first = faker.person.firstName();
+    const last = faker.person.lastName();
+    const state = faker.location.state({ abbreviated: true });
+    const draft = faker.date.soon({ days: 30 });
+    const mmddyyyy = (d: Date) =>
+      `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/${d.getFullYear()}`;
+    return {
+      form: {
+        customer: {
+          fullName: `${first} ${last}`,
+          phone: `(555) 01${digits(1)}-${digits(4)}`,
+          email: faker.internet.email({ firstName: first, lastName: last, provider: "example.test" }),
+          birthState: state,
+          address: faker.location.streetAddress(),
+          city: faker.location.city(),
+          state,
+          zip: faker.location.zipCode("#####"),
+          height: `5'${faker.number.int({ min: 0, max: 11 })}"`,
+          weight: String(faker.number.int({ min: 120, max: 240 })),
+          smoker: faker.helpers.arrayElement(["YES", "NO"]),
+        },
+        doctor: { name: `Dr. ${faker.person.lastName()}`, phone: "", clinic: "", clinicAddress: "" },
+        beneficiaries: [{ fullName: faker.person.fullName(), relationship: "Child", phone: "", address: "" }],
+        plan: {
+          carrierId: carrier.id,
+          planId: plan.id,
+          planType: plan.planType ?? "Level",
+          faceAmount: String(faker.helpers.arrayElement([5000, 10000, 15000, 20000, 25000])),
+          monthlyPremium: `${faker.number.int({ min: 25, max: 140 })}.${digits(2)}`,
+        },
+        banking: {
+          bankName: "Example Community Bank",
+          accountTitle: `${first} ${last}`,
+          bankAddress: "",
+          accountType: faker.helpers.arrayElement(["CHECKING", "SAVINGS"]),
+          draftDate: mmddyyyy(draft),
+          futureDraftDate: "",
+        },
+        comments: "",
+      },
+      secrets: {
+        ssn: `${faker.number.int({ min: 100, max: 665 })}-${digits(2).replace("00", "12")}-${faker.number.int({ min: 1000, max: 9999 })}`,
+        dob: mmddyyyy(faker.date.birthdate({ min: 55, max: 80, mode: "age" })),
+        medical: faker.helpers.arrayElement(["None reported", "High blood pressure", "Type 2 diabetes, controlled"]),
+        routing: "011000015",
+        account: digits(10),
+      },
+    };
+  }
+
+  const leader = [...crm.values()].find((c) => c.crm.role === "LEADER") ?? superAdmin;
+  const writerActors = writers.map((w) => crm.get(w.email)).filter((w): w is CrmActor => !!w);
+  const day = 24 * 60 * 60_000;
+  let n = 0;
+  for (const c of closers) {
+    const closer = crm.get(c.email)!;
+    const count = faker.number.int({ min: 3, max: 7 });
+    for (let i = 0; i < count; i++) {
+      const at = new Date(
+        Date.now() - faker.number.int({ min: 0, max: 20 }) * day - faker.number.int({ min: 1, max: 8 }) * 3_600_000,
+      );
+      const { id } = await createLead(closer, at);
+      const { form: f, secrets } = form();
+      let { version } = await saveLead(closer, id, { version: 1, form: f, secrets }, at);
+      const draft = faker.number.int({ min: 0, max: 9 }) === 0;
+      if (draft) continue; // left as a draft
+      ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
+      await submitLead(closer, id, { version }, at);
+      n++;
+      if (n % 5 === 0 || writerActors.length === 0) continue; // waiting for a writer
+      const writer = faker.helpers.arrayElement(writerActors);
+      await assignWriter(leader, id, { writerId: writer.userId });
+      const outcome = faker.helpers.weightedArrayElement([
+        { weight: 5, value: "DEAL_CLOSED" as const },
+        { weight: 2, value: "VERIFIED" as const },
+        { weight: 1, value: "CALL_AGAIN" as const },
+        { weight: 1, value: "NOT_INTERESTED" as const },
+        { weight: 2, value: null },
+      ]);
+      if (!outcome) continue; // with the writer, not decided yet
+      const decided = new Date(at.getTime() + faker.number.int({ min: 20, max: 180 }) * 60_000);
+      await recordOutcome(
+        writer,
+        id,
+        { status: outcome, ...(outcome === "CALL_AGAIN" ? { at: new Date(Date.now() + 2 * day).toISOString() } : {}) },
+        decided,
+      );
+    }
+  }
+
+  const lines = ["\nCloser CRM (open it from the sidebar; the PIN for every seeded CRM account is " + CRM_PIN + "):"];
+  lines.push(`  Super Admin ${owner.email}`);
+  for (const [email, a] of crm) lines.push(`  ${a.crm.role.padEnd(11)} ${email}`);
+  return lines;
 }
 
 main()

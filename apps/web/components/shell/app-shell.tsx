@@ -14,6 +14,7 @@ import {
   HomeIcon,
   TrophyIcon,
   ClipboardCheckIcon,
+  BriefcaseIcon,
   MenuIcon,
   PlusIcon,
   SearchIcon,
@@ -161,6 +162,7 @@ export function AppShell({
     ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
     ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
     ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
+    ...(permissions.crm ? [{ href: `${base}/crm`, label: "Closer CRM", icon: BriefcaseIcon }] : []),
     ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
   ];
 

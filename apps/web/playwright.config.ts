@@ -9,6 +9,7 @@ const DATABASE_URL = process.env.E2E_DATABASE_URL ?? "postgresql://teamhub:teamh
 const env = {
   DATABASE_URL,
   BETTER_AUTH_SECRET: "e2e-only-secret-0123456789abcdefghijklmnop",
+  CRM_ENCRYPTION_KEY: "e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0",
   BETTER_AUTH_URL: `http://localhost:${PORT}`,
   APP_URL: `http://localhost:${PORT}`,
   ALLOWED_EMAIL_DOMAINS: "acme.test",

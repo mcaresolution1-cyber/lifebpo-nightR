@@ -44,6 +44,7 @@ if [ ! -f "$ENV_FILE" ]; then
 export DATABASE_URL=postgresql://teamhub:teamhub@localhost:5432/$DB
 export REDIS_URL=redis://localhost:6379/5
 export BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+export CRM_ENCRYPTION_KEY=$(openssl rand -hex 32)
 export ALLOWED_EMAIL_DOMAINS=acme.test
 export STORAGE_DRIVER=local
 export LOCAL_STORAGE_DIR=$LOGS/files

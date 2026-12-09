@@ -334,7 +334,8 @@ export async function grantCrmAccess(actor: CrmActor, input: unknown, now = new 
   return { memberId: m.id, code, expiresAt: codeExpiresAt.toISOString() };
 }
 
-async function manageable(actor: CrmActor, id: string) {
+/** A CRM member this admin may manage (not themselves; Admins only Closers and Writing Agents). */
+export async function manageableCrmMember(actor: CrmActor, id: string) {
   assertCrmAdmin(actor);
   const m = await prisma.crmMember.findFirst({ where: { id, workspaceId: actor.workspaceId } });
   if (!m) throw notFound();
@@ -354,7 +355,7 @@ const updateInput = z
   .strict();
 
 export async function updateCrmMember(actor: CrmActor, id: string, input: unknown) {
-  const m = await manageable(actor, id);
+  const m = await manageableCrmMember(actor, id);
   const parsed = updateInput.safeParse(input);
   if (!parsed.success) throw invalid("Invalid change.");
   const d = parsed.data;
@@ -377,7 +378,7 @@ export async function updateCrmMember(actor: CrmActor, id: string, input: unknow
 
 /** New access code: also the way to unlock a locked account or reset a forgotten PIN. Ends current CRM sessions. */
 export async function regenerateCrmCode(actor: CrmActor, id: string, now = new Date()) {
-  const m = await manageable(actor, id);
+  const m = await manageableCrmMember(actor, id);
   if (m.status === "REVOKED") throw invalid("Access was revoked; grant it again instead.");
   const { code, codeHash, codeExpiresAt } = await issueCode(actor.workspaceId, now);
   await prisma.$transaction(async (tx) => {
@@ -404,7 +405,7 @@ export async function setCrmMemberStatus(
   status: "SUSPENDED" | "ACTIVE" | "REVOKED",
   now = new Date(),
 ) {
-  const m = await manageable(actor, id);
+  const m = await manageableCrmMember(actor, id);
   if (status === "ACTIVE" && m.status !== "SUSPENDED") throw invalid("Only suspended access can be restored.");
   if (status === "ACTIVE" && !m.pinHash) {
     // Suspended before activation: back to waiting for the code.

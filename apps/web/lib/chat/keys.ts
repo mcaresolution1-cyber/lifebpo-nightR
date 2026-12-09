@@ -21,6 +21,8 @@ export const keys = {
   call: (conversationId: string) => ["call", conversationId] as const,
   /** Operations pages; "ops:changed" invalidates a whole area. */
   ops: (slug: string, area: OpsArea, ...rest: unknown[]) => ["ops", slug, area, ...rest] as const,
+  /** Closer CRM; "crm:lead" invalidates every CRM query of the workspace. */
+  crm: (slug: string, ...rest: unknown[]) => ["crm", slug, ...rest] as const,
 };
 
 /** A contiguous window of the main timeline. `hasNewer` is true after jumping to an older message. */

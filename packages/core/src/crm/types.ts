@@ -127,6 +127,7 @@ export interface LeadDetailDTO extends LeadSummaryDTO {
   form: import("./form").LeadForm | null;
   /** Masked sensitive values ("" when empty). */
   masks: Masks | null;
+  secretOk: SecretOk | null;
   /** Age from the date of birth, without revealing it. */
   age: number | null;
   dnc: { type: string; size: number } | null;
@@ -136,9 +137,13 @@ export interface LeadDetailDTO extends LeadSummaryDTO {
   comments: LeadCommentDTO[];
 }
 
+/** Which saved secure fields hold a complete, valid value (the browser cannot check what it only sees masked). */
+export type SecretOk = Record<keyof Masks, boolean>;
+
 export interface SaveResult {
   version: number;
   masks: Masks;
+  secretOk: SecretOk;
   age: number | null;
   /** Another application has the same phone or SSN (no details shown). */
   duplicate: { phone: boolean; ssn: boolean };
