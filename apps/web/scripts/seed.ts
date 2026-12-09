@@ -315,7 +315,7 @@ async function seedCrm(
       form: {
         customer: {
           fullName: `${first} ${last}`,
-          phone: `(555) 01${digits(1)}-${digits(4)}`,
+          phone: `(555) ${String(100 + ssnSerial).padStart(3, "0")}-${digits(4)}`, // unique, like the SSN
           email: faker.internet.email({ firstName: first, lastName: last, provider: "example.test" }),
           birthState: state,
           address: faker.location.streetAddress(),

@@ -167,3 +167,32 @@ test("an SSN already in the CRM is refused on a new application, in the form and
   await field.blur();
   await expect(closer.getByText(`This SSN is already in the CRM (Lead ${existing.id})`).first()).toBeVisible();
 });
+
+test("a phone number already in the CRM is refused on a new application", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  const existing = (await list(owner, "closed")).leads[0]!;
+  const full = (await (await owner.request.get(`/api/w/demo/crm/leads/${existing.id}`)).json()) as {
+    form: { customer: { phone: string } };
+  };
+  const phone = full.form.customer.phone;
+  expect(phone.replace(/\D/g, "")).toHaveLength(10);
+
+  const closer = await userPage(browser, "agent3@acme.test");
+  await unlock(closer);
+  const { id } = (await (await closer.request.post("/api/w/demo/crm/leads", { data: {} })).json()) as { id: string };
+  const draft = (await (await closer.request.get(`/api/w/demo/crm/leads/${id}`)).json()) as {
+    version: number;
+    form: { customer: { phone: string } };
+  };
+  draft.form.customer.phone = `+1 ${phone.replace(/\D/g, "")}`;
+  const res = await closer.request.put(`/api/w/demo/crm/leads/${id}`, { data: { version: draft.version, form: draft.form } });
+  expect(res.status()).toBe(200);
+  expect(((await res.json()) as { duplicate: { phone: string | null } }).duplicate.phone).toBe(existing.id);
+
+  await closer.goto(`/w/demo/crm/apply/${id}`);
+  const field = closer.getByLabel("Phone number", { exact: false }).first();
+  await field.fill(phone);
+  await field.blur();
+  await expect(closer.getByText(`This phone number is already in the CRM (Lead ${existing.id})`).first()).toBeVisible();
+});

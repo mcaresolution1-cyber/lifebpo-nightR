@@ -90,7 +90,7 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   const [dnc, setDnc] = useState(initial.dnc);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error" | "conflict">("saved");
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const [dup, setDup] = useState<SaveResult["duplicate"]>({ phone: false, ssn: null });
+  const [dup, setDup] = useState<SaveResult["duplicate"]>({ phone: null, ssn: null });
   const [editor, setEditor] = useState(initial.editing);
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [missing, setMissing] = useState<ReturnType<typeof missingForSubmit> | null>(null);
@@ -139,6 +139,11 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
         setSecretOk(res.secretOk);
         setServerAge(res.age);
         setDup(res.duplicate);
+        if (res.duplicate.phone)
+          toast.error(`This phone number is already in the CRM (Lead ${res.duplicate.phone}). It was not saved.`, {
+            id: "crm-duplicate-phone", // one toast, not one per autosave
+            duration: 10_000,
+          });
         if (res.duplicate.ssn)
           toast.error(`This SSN is already in the CRM (Lead ${res.duplicate.ssn}). It was not saved.`, {
             id: "crm-duplicate-ssn", // one toast, not one per autosave
@@ -421,8 +426,11 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
             label="Phone number"
             path="customer.phone"
             required
-            error={err("customer.phone", c.phone.replace(/\D/g, "").length !== 10, "Enter 10 digits")}
-            hint={dup.phone ? "Another application has this phone number." : undefined}
+            error={
+              dup.phone
+                ? `This phone number is already in the CRM (Lead ${dup.phone}). Duplicate applications are not allowed, so it was not saved.`
+                : err("customer.phone", c.phone.replace(/\D/g, "").length !== 10, "Enter 10 digits")
+            }
           >
             {(p) => (
               <Input

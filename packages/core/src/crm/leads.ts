@@ -432,11 +432,22 @@ function changedFields(a: LeadForm, b: LeadForm, patch: Record<string, unknown>)
  * changed the lead and the save is refused (CONFLICT) so nothing is overwritten silently.
  */
 const SSN_TAKEN = "This SSN is already in the CRM. Duplicate applications are not allowed.";
+const PHONE_TAKEN = "This phone number is already in the CRM. Duplicate applications are not allowed.";
 
-/** The Lead ID of another application (in this workspace) that already has this SSN, if any. */
-async function leadWithSsn(workspaceId: string, ssnIndex: string, exceptId: string): Promise<string | null> {
+/** US phone digits for matching: "+1 (555) 010-2030" and "555-010-2030" are the same number. */
+const phoneKey = (phone: string) => {
+  const d = phone.replace(/\D/g, "");
+  return d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
+};
+
+/** The Lead ID of another application (in this workspace) that already has this SSN or phone, if any. */
+async function leadWith(
+  workspaceId: string,
+  key: { ssnIndex: string } | { phoneIndex: string },
+  exceptId: string,
+): Promise<string | null> {
   const other = await prisma.lead.findFirst({
-    where: { workspaceId, ssnIndex, id: { not: exceptId } },
+    where: { workspaceId, ...key, id: { not: exceptId } },
     select: { id: true },
   });
   return other?.id ?? null;
@@ -469,12 +480,21 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
   f.beneficiaries = f.beneficiaries.slice(0, 2);
   sec.beneficiaryDobs = sec.beneficiaryDobs.slice(0, f.beneficiaries.length);
 
-  const phoneIndex = blindIndex("phone", f.customer.phone);
+  // One application per phone number, the same way as SSN below: a number already on another lead is not stored.
+  let phoneIndex = blindIndex("phone", phoneKey(f.customer.phone));
+  let phoneTaken: string | null = null;
+  if (phoneIndex && phoneIndex !== lead.phoneIndex) {
+    phoneTaken = await leadWith(actor.workspaceId, { phoneIndex }, id);
+    if (phoneTaken) {
+      f.customer.phone = readForm(lead).customer.phone;
+      phoneIndex = lead.phoneIndex;
+    }
+  }
   let ssnIndex = blindIndex("ssn", sec.ssn);
   // One application per SSN: a SSN already on another lead (any closer, any status) is not stored here.
   let ssnTaken: string | null = null;
   if (ssnIndex && ssnIndex !== lead.ssnIndex) {
-    ssnTaken = await leadWithSsn(actor.workspaceId, ssnIndex, id);
+    ssnTaken = await leadWith(actor.workspaceId, { ssnIndex }, id);
     if (ssnTaken) {
       sec.ssn = readSecrets(lead).ssn;
       ssnIndex = lead.ssnIndex;
@@ -516,20 +536,18 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
     })
     .catch((e: unknown) => {
       // Two applications saving the same SSN at the same moment: the database keeps only the first.
-      if ((e as { code?: string }).code === "P2002") throw invalid(SSN_TAKEN);
+      const err = e as { code?: string; meta?: unknown };
+      if (err.code === "P2002") throw invalid(JSON.stringify(err.meta ?? "").includes("phone") ? PHONE_TAKEN : SSN_TAKEN);
       throw e;
     });
 
-  const dupPhone = phoneIndex
-    ? await prisma.lead.count({ where: { workspaceId: actor.workspaceId, phoneIndex, id: { not: id } } })
-    : 0;
   if (fields.length) publishLeadChange(actor.workspaceId, lead);
   return {
     version: updated.version,
     masks: masksOf(sec),
     secretOk: secretOkOf(sec),
     age: ageOn(sec.dob, businessDay(settings, now)),
-    duplicate: { phone: dupPhone > 0, ssn: ssnTaken },
+    duplicate: { phone: phoneTaken, ssn: ssnTaken },
   };
 }
 
@@ -609,7 +627,8 @@ export async function submitLead(actor: CrmActor, id: string, input: unknown, no
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.submit) throw forbidden("This application cannot be submitted now.");
   const missing = missingForSubmit(readForm(lead), readSecrets(lead), !!lead.dncKey);
-  if (lead.ssnIndex && (await leadWithSsn(actor.workspaceId, lead.ssnIndex, id))) throw invalid(SSN_TAKEN);
+  if (lead.ssnIndex && (await leadWith(actor.workspaceId, { ssnIndex: lead.ssnIndex }, id))) throw invalid(SSN_TAKEN);
+  if (lead.phoneIndex && (await leadWith(actor.workspaceId, { phoneIndex: lead.phoneIndex }, id))) throw invalid(PHONE_TAKEN);
   if (missing.length) {
     const e = invalid(`Complete the required fields: ${missing.map((m) => m.label).join(", ")}.`);
     throw Object.assign(e, { missing });
