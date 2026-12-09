@@ -54,6 +54,11 @@ model User {
   workflowActions         WorkflowAction[]
   bot                     Bot?                 @relation("BotUser")
   botsCreated             Bot[]                @relation("BotCreator")
+  crmMemberships          CrmMember[]          @relation("CrmMemberUser")
+  leadsClosed             Lead[]               @relation("LeadCloser")
+  leadsWritten            Lead[]               @relation("LeadWriter")
+  leadEvents              LeadEvent[]          @relation("LeadEventActor")
+  leadComments            LeadComment[]        @relation("LeadCommentAuthor")
 
   @@map("users")
 }
@@ -158,6 +163,10 @@ model Workspace {
   bots          Bot[]
   slashCommands SlashCommand[]
   requests      WorkflowRequest[]
+  crmMembers    CrmMember[]
+  crmSettings   CrmSettings?
+  crmCarriers   CrmCarrier[]
+  leads         Lead[]
 
   @@map("workspaces")
 }
@@ -200,6 +209,8 @@ model Team {
   members     TeamMember[]
   targets     Target[]
   scores      Score[]
+  crmMembers  CrmMember[]
+  leads       Lead[]
 
   @@unique([workspaceId, kind, name])
   @@map("teams")
@@ -1094,4 +1105,222 @@ model WebhookDelivery {
 
   @@index([botId, createdAt])
   @@map("webhook_deliveries")
+}
+
+// ── Closer CRM: invitation-only, with field-level encryption for sensitive values ───────────────────
+
+enum CrmRole {
+  CLOSER
+  WRITER
+  LEADER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum CrmAccessStatus {
+  /// Granted; waiting for the person to enter their access code and choose a PIN.
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+/// Who may use the CRM. One row per person per workspace; separate from the workspace role.
+model CrmMember {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  workspaceId    String          @db.Uuid
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User            @relation("CrmMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  role           CrmRole
+  status         CrmAccessStatus @default(PENDING)
+  teamId         String?         @db.Uuid
+  team           Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  /// The Team Leader this person reports to (a user id), for display and filtering.
+  leaderId       String?
+  /// scrypt hash of the one-time access code; null once used.
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  /// scrypt hash of the personal CRM PIN.
+  pinHash        String?
+  /// Wrong codes or PINs since the last success; 5 locks the account until an admin issues a new code.
+  failedAttempts Int             @default(0)
+  lockedAt       DateTime?
+  activatedAt    DateTime?
+  createdById    String
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  unlocks CrmUnlock[]
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId, role])
+  @@map("crm_members")
+}
+
+/// The CRM is unlocked per sign-in (device) and expires after the idle timeout.
+model CrmUnlock {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  memberId   String    @db.Uuid
+  member     CrmMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  sessionId  String
+  unlockedAt DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+
+  @@unique([memberId, sessionId])
+  @@map("crm_unlocks")
+}
+
+model CrmSettings {
+  workspaceId    String    @id @db.Uuid
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// IANA time zone for lead IDs, leaderboard days and follow-ups.
+  timeZone       String    @default("America/New_York")
+  /// Minutes after midnight when the business day starts (night shifts are not split at midnight).
+  dayStartMinute Int       @default(0)
+  idleMinutes    Int       @default(30)
+  codeTtlHours   Int       @default(72)
+  /// Restricted channel that receives submission and closed-deal cards (no client details).
+  channelId      String?   @db.Uuid
+  celebrate      Boolean   @default(true)
+  updatedAt      DateTime  @updatedAt
+
+  @@map("crm_settings")
+}
+
+model CrmCarrier {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  plans       CrmPlan[]
+  leads       Lead[]
+
+  @@unique([workspaceId, name])
+  @@map("crm_carriers")
+}
+
+model CrmPlan {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  carrierId String     @db.Uuid
+  carrier   CrmCarrier @relation(fields: [carrierId], references: [id], onDelete: Cascade)
+  name      String
+  planType  String     @default("")
+  active    Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  leads     Lead[]
+
+  @@unique([carrierId, name])
+  @@map("crm_plans")
+}
+
+enum LeadStatus {
+  DRAFT
+  AWAITING_REVIEW
+  VERIFIED
+  CALL_AGAIN
+  CALLBACK
+  SCHEDULED_CALL
+  UNABLE_TO_CONTACT
+  NOT_INTERESTED
+  DEAL_CLOSED
+}
+
+/// One application. Plain form fields live in `details`; SSN, dates of birth, bank numbers and medical notes are
+/// encrypted together in `secrets` (AES-256-GCM, key outside the database). Only masks and blind indexes are plain.
+model Lead {
+  /// FE-YYYYMMDD-<12 hex>
+  id                  String      @id
+  workspaceId         String      @db.Uuid
+  workspace           Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  status              LeadStatus  @default(DRAFT)
+  closerId            String
+  closer              User        @relation("LeadCloser", fields: [closerId], references: [id])
+  writerId            String?
+  writer              User?       @relation("LeadWriter", fields: [writerId], references: [id])
+  teamId              String?     @db.Uuid
+  team                Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  /// Optimistic lock: every write must name the version it was based on.
+  version             Int         @default(1)
+  clientName          String      @default("")
+  details             Json        @default("{}")
+  secrets             String?
+  ssnLast4            String?
+  phoneLast4          String?
+  routingLast4        String?
+  accountLast4        String?
+  /// Keyed hashes for duplicate warnings; they reveal nothing without the key.
+  phoneIndex          String?
+  ssnIndex            String?
+  carrierId           String?     @db.Uuid
+  carrier             CrmCarrier? @relation(fields: [carrierId], references: [id], onDelete: SetNull)
+  planId              String?     @db.Uuid
+  plan                CrmPlan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  faceAmountCents     Int?
+  monthlyPremiumCents Int?
+  /// DNC screenshot (encrypted at rest in private storage).
+  dncKey              String?
+  dncType             String?
+  dncSize             Int?
+  followUpAt          DateTime?
+  returnedAt          DateTime?
+  returnReason        String?
+  submittedAt         DateTime?
+  assignedAt          DateTime?
+  outcomeAt           DateTime?
+  /// First Deal Closed: the closer is credited once, on this business day; cleared if the deal is reopened.
+  closedAt            DateTime?
+  creditDay           DateTime?   @db.Date
+  /// Who has the form open right now (heartbeat), to warn a second editor.
+  editingById         String?
+  editingAt           DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  events   LeadEvent[]
+  comments LeadComment[]
+
+  @@index([workspaceId, status, updatedAt])
+  @@index([workspaceId, closerId])
+  @@index([workspaceId, writerId])
+  @@index([workspaceId, teamId])
+  @@index([workspaceId, creditDay])
+  @@index([workspaceId, phoneIndex])
+  @@index([workspaceId, ssnIndex])
+  @@map("leads")
+}
+
+/// Immutable history of a lead (the database refuses updates and deletes).
+model LeadEvent {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  leadId     String
+  lead       Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actorId    String
+  actor      User        @relation("LeadEventActor", fields: [actorId], references: [id])
+  /// created, saved, submitted, assigned, outcome, returned, resubmitted, reopened, revealed, downloaded, commented
+  kind       String
+  fromStatus LeadStatus?
+  toStatus   LeadStatus?
+  note       String?
+  meta       Json?
+  createdAt  DateTime    @default(now())
+
+  @@index([leadId, createdAt])
+  @@map("lead_events")
+}
+
+model LeadComment {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("LeadCommentAuthor", fields: [authorId], references: [id])
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+  @@map("lead_comments")
 }

@@ -1,0 +1,611 @@
+import { type CrmMember, type CrmRole, type CrmSettings, prisma } from "@teamhub/db";
+import { z } from "zod";
+import { appendAudit } from "../audit";
+import type { Actor } from "../context";
+import { conflict, DomainError, forbidden, invalid, notFound } from "../errors";
+import { realtime } from "../events";
+import { isTimeZone } from "../notifications";
+import { localDay } from "../zoned";
+import { generateAccessCode, hashSecret, normalizeAccessCode, verifySecret } from "./crypto";
+
+export const CRM_ROLES = ["CLOSER", "WRITER", "LEADER", "ADMIN", "SUPER_ADMIN"] as const satisfies readonly CrmRole[];
+
+/** Wrong codes or PINs in a row before the account locks. */
+export const CRM_MAX_ATTEMPTS = 5;
+
+/** A signed-in workspace member whose CRM access is active and unlocked on this device. */
+export interface CrmActor extends Actor {
+  crm: { memberId: string; role: CrmRole; teamId: string | null; sessionId: string };
+}
+
+export type CrmGateState = "none" | "activate" | "pin" | "locked" | "suspended" | "open";
+
+/** Thrown when the CRM must be unlocked (PIN) before the request can run. The client shows the unlock screen. */
+export const CRM_LOCKED = "CRM_LOCKED";
+
+export const isAdminRole = (r: CrmRole) => r === "ADMIN" || r === "SUPER_ADMIN";
+
+/** Which CRM roles an admin may grant, change, suspend or revoke. Only a Super Admin manages Admins and Super Admins. */
+export function canManageCrmRole(actorRole: CrmRole, target: CrmRole): boolean {
+  if (actorRole === "SUPER_ADMIN") return true;
+  if (actorRole === "ADMIN") return target === "CLOSER" || target === "WRITER";
+  return false;
+}
+
+// ── settings ──
+
+export async function crmSettings(workspaceId: string): Promise<CrmSettings> {
+  return (
+    (await prisma.crmSettings.findUnique({ where: { workspaceId } })) ??
+    (await prisma.crmSettings.upsert({ where: { workspaceId }, update: {}, create: { workspaceId } }))
+  );
+}
+
+/** The business day ("YYYY-MM-DD") an instant belongs to: shifts that run past midnight stay on one day. */
+export function businessDay(s: Pick<CrmSettings, "timeZone" | "dayStartMinute">, at: Date): string {
+  return localDay(s.timeZone, new Date(at.getTime() - s.dayStartMinute * 60_000));
+}
+
+// ── gate: who may use the CRM on this device right now ──
+
+async function activeMember(actor: Actor) {
+  return prisma.crmMember.findUnique({ where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId: actor.userId } } });
+}
+
+function memberState(m: CrmMember | null): Exclude<CrmGateState, "pin" | "open"> | "active" {
+  if (!m || m.status === "REVOKED") return "none";
+  if (m.status === "SUSPENDED") return "suspended";
+  if (m.lockedAt) return "locked";
+  if (m.status === "PENDING") return "activate";
+  return "active";
+}
+
+/** Whether (and how) this person can use the CRM on this sign-in. Never throws. */
+export async function crmGate(
+  actor: Actor,
+  sessionId: string,
+  now = new Date(),
+): Promise<{ state: CrmGateState; role: CrmRole | null }> {
+  const m = await activeMember(actor);
+  const state = memberState(m);
+  if (state !== "active") return { state, role: m && state !== "none" ? m.role : null };
+  const settings = await crmSettings(actor.workspaceId);
+  const unlock = await prisma.crmUnlock.findUnique({ where: { memberId_sessionId: { memberId: m!.id, sessionId } } });
+  const fresh = unlock && !unlock.revokedAt && now.getTime() - unlock.lastSeenAt.getTime() < settings.idleMinutes * 60_000;
+  return { state: fresh ? "open" : "pin", role: m!.role };
+}
+
+/**
+ * Loads the caller as a CRM user. People without CRM access get NOT_FOUND (the CRM does not exist for them); people
+ * whose CRM is locked on this device get FORBIDDEN with CRM_LOCKED. Each call counts as activity for the idle timer.
+ */
+export async function requireCrm(actor: Actor, sessionId: string, now = new Date()): Promise<CrmActor> {
+  const m = await activeMember(actor);
+  const state = memberState(m);
+  if (state === "none") throw notFound();
+  if (state !== "active") throw forbidden(CRM_LOCKED);
+  const settings = await crmSettings(actor.workspaceId);
+  const unlock = await prisma.crmUnlock.findUnique({ where: { memberId_sessionId: { memberId: m!.id, sessionId } } });
+  if (!unlock || unlock.revokedAt || now.getTime() - unlock.lastSeenAt.getTime() >= settings.idleMinutes * 60_000) {
+    throw forbidden(CRM_LOCKED);
+  }
+  if (now.getTime() - unlock.lastSeenAt.getTime() > 30_000) {
+    await prisma.crmUnlock.update({ where: { id: unlock.id }, data: { lastSeenAt: now } });
+  }
+  return { ...actor, crm: { memberId: m!.id, role: m!.role, teamId: m!.teamId, sessionId } };
+}
+
+/** For pages that only need to know whether to show the CRM at all (menus, routes). */
+export async function hasCrmAccess(actor: Actor): Promise<boolean> {
+  return memberState(await activeMember(actor)) !== "none";
+}
+
+const PIN_RE = /^\d{6}$/;
+const WEAK_PINS = new Set(["000000", "111111", "123456", "654321", "121212", "112233", "123123"]);
+
+function checkPin(pin: string) {
+  if (!PIN_RE.test(pin)) throw invalid("Your CRM PIN must be exactly 6 digits.");
+  if (WEAK_PINS.has(pin) || /^(\d)\1{5}$/.test(pin)) throw invalid("Choose a PIN that is harder to guess.");
+}
+
+async function recordFailure(actor: Actor, m: CrmMember, what: "code" | "pin"): Promise<never> {
+  const attempts = m.failedAttempts + 1;
+  const lock = attempts >= CRM_MAX_ATTEMPTS;
+  await prisma.$transaction(async (tx) => {
+    await tx.crmMember.update({
+      where: { id: m.id },
+      data: { failedAttempts: attempts, lockedAt: lock ? new Date() : undefined },
+    });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: lock ? "crm.locked" : what === "code" ? "crm.code_failed" : "crm.pin_failed",
+      targetType: "crm_member",
+      targetId: m.id,
+      ip: actor.ip,
+      meta: { attempts },
+    });
+  });
+  if (lock) throw forbidden("Too many wrong attempts. Your CRM access is locked; ask an admin for a new access code.");
+  const left = CRM_MAX_ATTEMPTS - attempts;
+  throw invalid(
+    `${what === "code" ? "That access code is not right" : "That PIN is not right"}. ${left} ${left === 1 ? "try" : "tries"} left.`,
+  );
+}
+
+async function openUnlock(memberId: string, sessionId: string, now: Date) {
+  await prisma.crmUnlock.upsert({
+    where: { memberId_sessionId: { memberId, sessionId } },
+    update: { unlockedAt: now, lastSeenAt: now, revokedAt: null },
+    create: { memberId, sessionId, unlockedAt: now, lastSeenAt: now },
+  });
+}
+
+const activateInput = z.object({ code: z.string().min(1).max(40), pin: z.string().max(12) });
+
+/** First entry: the person's own access code, plus the personal 6-digit PIN they choose. */
+export async function activateCrm(actor: Actor, sessionId: string, input: unknown, now = new Date()) {
+  const parsed = activateInput.safeParse(input);
+  if (!parsed.success) throw invalid("Enter your access code and a 6-digit PIN.");
+  const m = await activeMember(actor);
+  const state = memberState(m);
+  if (state === "none") throw notFound();
+  if (state === "locked") throw forbidden("Your CRM access is locked; ask an admin for a new access code.");
+  if (state !== "activate") throw invalid("Your CRM access is already set up.");
+  checkPin(parsed.data.pin);
+  if (!m!.codeExpiresAt || m!.codeExpiresAt < now) throw invalid("This access code has expired; ask an admin for a new one.");
+  if (!(await verifySecret(normalizeAccessCode(parsed.data.code), m!.codeHash))) await recordFailure(actor, m!, "code");
+  const pinHash = await hashSecret(parsed.data.pin);
+  await prisma.$transaction(async (tx) => {
+    await tx.crmMember.update({
+      where: { id: m!.id },
+      data: { status: "ACTIVE", codeHash: null, codeExpiresAt: null, pinHash, failedAttempts: 0, activatedAt: now },
+    });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.activated",
+      targetType: "crm_member",
+      targetId: m!.id,
+      ip: actor.ip,
+    });
+  });
+  await openUnlock(m!.id, sessionId, now);
+}
+
+/** Unlocks the CRM on this device with the personal PIN (new device, or after the idle timeout). */
+export async function unlockCrm(actor: Actor, sessionId: string, input: unknown, now = new Date()) {
+  const pin = z.object({ pin: z.string().max(12) }).safeParse(input);
+  if (!pin.success) throw invalid("Enter your 6-digit PIN.");
+  const m = await activeMember(actor);
+  const state = memberState(m);
+  if (state === "none") throw notFound();
+  if (state === "locked") throw forbidden("Your CRM access is locked; ask an admin for a new access code.");
+  if (state === "suspended") throw forbidden("Your CRM access is suspended.");
+  if (state === "activate") throw invalid("Enter your access code first.");
+  if (!(await verifySecret(pin.data.pin, m!.pinHash))) await recordFailure(actor, m!, "pin");
+  await prisma.$transaction(async (tx) => {
+    if (m!.failedAttempts) await tx.crmMember.update({ where: { id: m!.id }, data: { failedAttempts: 0 } });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.unlocked",
+      targetType: "crm_member",
+      targetId: m!.id,
+      ip: actor.ip,
+    });
+  });
+  await openUnlock(m!.id, sessionId, now);
+}
+
+/** Locks the CRM on this device now. */
+export async function lockCrm(actor: Actor, sessionId: string) {
+  const m = await activeMember(actor);
+  if (!m) return;
+  await prisma.crmUnlock.updateMany({ where: { memberId: m.id, sessionId, revokedAt: null }, data: { revokedAt: new Date() } });
+}
+
+// ── team and access (admins) ──
+
+export interface CrmMemberDTO {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  role: CrmRole;
+  status: "PENDING" | "ACTIVE" | "SUSPENDED" | "REVOKED";
+  locked: boolean;
+  teamId: string | null;
+  teamName: string | null;
+  leaderId: string | null;
+  codeExpiresAt: string | null;
+  activatedAt: string | null;
+  canManage: boolean;
+}
+
+export function assertCrmAdmin(actor: CrmActor) {
+  if (!isAdminRole(actor.crm.role)) throw forbidden();
+}
+
+export async function listCrmMembers(actor: CrmActor): Promise<CrmMemberDTO[]> {
+  // Team Leaders see their own team (to assign work); admins see everyone.
+  if (actor.crm.role !== "LEADER") assertCrmAdmin(actor);
+  const rows = await prisma.crmMember.findMany({
+    where: {
+      workspaceId: actor.workspaceId,
+      ...(actor.crm.role === "LEADER" ? { status: "ACTIVE" as const } : {}),
+    },
+    include: { user: { select: { name: true, email: true } }, team: { select: { name: true } } },
+    orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+  });
+  return rows.map((m) => ({
+    id: m.id,
+    userId: m.userId,
+    name: m.user.name,
+    email: m.user.email,
+    role: m.role,
+    status: m.status,
+    locked: !!m.lockedAt,
+    teamId: m.teamId,
+    teamName: m.team?.name ?? null,
+    leaderId: m.leaderId,
+    codeExpiresAt: m.codeExpiresAt?.toISOString() ?? null,
+    activatedAt: m.activatedAt?.toISOString() ?? null,
+    canManage: canManageCrmRole(actor.crm.role, m.role) && m.userId !== actor.userId,
+  }));
+}
+
+/** Active people in a role (for assignment pickers and leaderboards). No admin rights needed. */
+export async function crmPeople(workspaceId: string, roles: CrmRole[]) {
+  const rows = await prisma.crmMember.findMany({
+    where: { workspaceId, role: { in: roles }, status: "ACTIVE" },
+    include: { user: { select: { name: true, image: true } } },
+    orderBy: { user: { name: "asc" } },
+  });
+  return rows.map((m) => ({ userId: m.userId, name: m.user.name, image: m.user.image, role: m.role, teamId: m.teamId }));
+}
+
+async function issueCode(workspaceId: string, now: Date) {
+  const s = await crmSettings(workspaceId);
+  const code = generateAccessCode();
+  return { code, codeHash: await hashSecret(code), codeExpiresAt: new Date(now.getTime() + s.codeTtlHours * 3_600_000) };
+}
+
+async function checkTeamAndLeader(workspaceId: string, teamId: string | null | undefined, leaderId: string | null | undefined) {
+  if (teamId && !(await prisma.team.findFirst({ where: { id: teamId, workspaceId } }))) throw invalid("Unknown team.");
+  if (leaderId) {
+    const l = await prisma.crmMember.findFirst({ where: { workspaceId, userId: leaderId, role: "LEADER" } });
+    if (!l) throw invalid("The leader must be a CRM Team Leader.");
+  }
+}
+
+const grantInput = z.object({
+  userId: z.string().min(1).max(64),
+  role: z.enum(CRM_ROLES),
+  teamId: z.string().uuid().nullish(),
+  leaderId: z.string().min(1).max(64).nullish(),
+});
+
+/** Grants CRM access and returns the one-time access code (shown once; only its hash is stored). */
+export async function grantCrmAccess(actor: CrmActor, input: unknown, now = new Date()) {
+  assertCrmAdmin(actor);
+  const parsed = grantInput.safeParse(input);
+  if (!parsed.success) throw invalid("Choose a person and a CRM role.");
+  const d = parsed.data;
+  if (!canManageCrmRole(actor.crm.role, d.role)) throw forbidden("Only a Super Admin can grant that role.");
+  const member = await prisma.workspaceMember.findFirst({
+    where: { workspaceId: actor.workspaceId, userId: d.userId, status: "ACTIVE", user: { isActive: true, isBot: false } },
+  });
+  if (!member) throw invalid("That person is not an active member of this workspace.");
+  await checkTeamAndLeader(actor.workspaceId, d.teamId, d.leaderId);
+  const existing = await prisma.crmMember.findUnique({
+    where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId: d.userId } },
+  });
+  if (existing && existing.status !== "REVOKED") throw conflict("This person already has CRM access.");
+  const { code, codeHash, codeExpiresAt } = await issueCode(actor.workspaceId, now);
+  const data = {
+    role: d.role,
+    status: "PENDING" as const,
+    teamId: d.teamId ?? null,
+    leaderId: d.leaderId ?? null,
+    codeHash,
+    codeExpiresAt,
+    pinHash: null,
+    failedAttempts: 0,
+    lockedAt: null,
+    activatedAt: null,
+    createdById: actor.userId,
+  };
+  const m = await prisma.$transaction(async (tx) => {
+    const row = existing
+      ? await tx.crmMember.update({ where: { id: existing.id }, data })
+      : await tx.crmMember.create({ data: { ...data, workspaceId: actor.workspaceId, userId: d.userId } });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.access_granted",
+      targetType: "crm_member",
+      targetId: row.id,
+      ip: actor.ip,
+      meta: { userId: d.userId, role: d.role },
+    });
+    return row;
+  });
+  return { memberId: m.id, code, expiresAt: codeExpiresAt.toISOString() };
+}
+
+async function manageable(actor: CrmActor, id: string) {
+  assertCrmAdmin(actor);
+  const m = await prisma.crmMember.findFirst({ where: { id, workspaceId: actor.workspaceId } });
+  if (!m) throw notFound();
+  if (m.userId === actor.userId) throw forbidden("You cannot change your own CRM access.");
+  if (!canManageCrmRole(actor.crm.role, m.role)) throw forbidden("Only a Super Admin can manage this person.");
+  return m;
+}
+
+async function endSessions(memberId: string, userId: string, now: Date) {
+  await prisma.crmUnlock.updateMany({ where: { memberId, revokedAt: null }, data: { revokedAt: now } });
+  realtime().toUsers([userId], "crm:access", { state: "changed" });
+}
+
+const updateInput = z
+  .object({ role: z.enum(CRM_ROLES), teamId: z.string().uuid().nullable(), leaderId: z.string().min(1).max(64).nullable() })
+  .partial()
+  .strict();
+
+export async function updateCrmMember(actor: CrmActor, id: string, input: unknown) {
+  const m = await manageable(actor, id);
+  const parsed = updateInput.safeParse(input);
+  if (!parsed.success) throw invalid("Invalid change.");
+  const d = parsed.data;
+  if (d.role && !canManageCrmRole(actor.crm.role, d.role)) throw forbidden("Only a Super Admin can grant that role.");
+  await checkTeamAndLeader(actor.workspaceId, d.teamId, d.leaderId);
+  await prisma.$transaction(async (tx) => {
+    await tx.crmMember.update({ where: { id }, data: d });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.member_changed",
+      targetType: "crm_member",
+      targetId: id,
+      ip: actor.ip,
+      meta: { from: { role: m.role, teamId: m.teamId, leaderId: m.leaderId }, to: d },
+    });
+  });
+  if (d.role && d.role !== m.role) realtime().toUsers([m.userId], "crm:access", { state: "changed" });
+}
+
+/** New access code: also the way to unlock a locked account or reset a forgotten PIN. Ends current CRM sessions. */
+export async function regenerateCrmCode(actor: CrmActor, id: string, now = new Date()) {
+  const m = await manageable(actor, id);
+  if (m.status === "REVOKED") throw invalid("Access was revoked; grant it again instead.");
+  const { code, codeHash, codeExpiresAt } = await issueCode(actor.workspaceId, now);
+  await prisma.$transaction(async (tx) => {
+    await tx.crmMember.update({
+      where: { id },
+      data: { status: "PENDING", codeHash, codeExpiresAt, pinHash: null, failedAttempts: 0, lockedAt: null, activatedAt: null },
+    });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.code_regenerated",
+      targetType: "crm_member",
+      targetId: id,
+      ip: actor.ip,
+    });
+  });
+  await endSessions(m.id, m.userId, now);
+  return { code, expiresAt: codeExpiresAt.toISOString() };
+}
+
+export async function setCrmMemberStatus(
+  actor: CrmActor,
+  id: string,
+  status: "SUSPENDED" | "ACTIVE" | "REVOKED",
+  now = new Date(),
+) {
+  const m = await manageable(actor, id);
+  if (status === "ACTIVE" && m.status !== "SUSPENDED") throw invalid("Only suspended access can be restored.");
+  if (status === "ACTIVE" && !m.pinHash) {
+    // Suspended before activation: back to waiting for the code.
+    await prisma.crmMember.update({ where: { id }, data: { status: "PENDING" } });
+  } else {
+    await prisma.crmMember.update({
+      where: { id },
+      data: status === "REVOKED" ? { status, codeHash: null, codeExpiresAt: null, pinHash: null } : { status },
+    });
+  }
+  await prisma.$transaction((tx) =>
+    appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action:
+        status === "REVOKED" ? "crm.access_revoked" : status === "SUSPENDED" ? "crm.access_suspended" : "crm.access_restored",
+      targetType: "crm_member",
+      targetId: id,
+      ip: actor.ip,
+    }),
+  );
+  if (status !== "ACTIVE") await endSessions(m.id, m.userId, now);
+}
+
+/**
+ * The first Super Admin: the workspace Owner can make themselves one while the CRM has none (live or pending).
+ * Returns their access code.
+ */
+export async function bootstrapCrmSuperAdmin(actor: Actor, now = new Date()) {
+  if (actor.role !== "OWNER") throw forbidden();
+  const any = await prisma.crmMember.count({
+    where: { workspaceId: actor.workspaceId, role: "SUPER_ADMIN", status: { in: ["ACTIVE", "PENDING", "SUSPENDED"] } },
+  });
+  if (any) throw conflict("The CRM already has a Super Admin.");
+  const { code, codeHash, codeExpiresAt } = await issueCode(actor.workspaceId, now);
+  const data = {
+    role: "SUPER_ADMIN" as const,
+    status: "PENDING" as const,
+    codeHash,
+    codeExpiresAt,
+    pinHash: null,
+    failedAttempts: 0,
+    lockedAt: null,
+    activatedAt: null,
+    createdById: actor.userId,
+  };
+  await prisma.$transaction(async (tx) => {
+    const row = await tx.crmMember.upsert({
+      where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId: actor.userId } },
+      update: data,
+      create: { ...data, workspaceId: actor.workspaceId, userId: actor.userId },
+    });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.access_granted",
+      targetType: "crm_member",
+      targetId: row.id,
+      ip: actor.ip,
+      meta: { role: "SUPER_ADMIN", bootstrap: true },
+    });
+  });
+  return { code, expiresAt: codeExpiresAt.toISOString() };
+}
+
+export async function crmNeedsSuperAdmin(workspaceId: string): Promise<boolean> {
+  return !(await prisma.crmMember.count({
+    where: { workspaceId, role: "SUPER_ADMIN", status: { in: ["ACTIVE", "PENDING", "SUSPENDED"] } },
+  }));
+}
+
+// ── CRM settings (admins) ──
+
+export interface CrmSettingsDTO {
+  timeZone: string;
+  dayStartMinute: number;
+  idleMinutes: number;
+  codeTtlHours: number;
+  channelId: string | null;
+  celebrate: boolean;
+}
+
+export function toSettingsDTO(s: CrmSettings): CrmSettingsDTO {
+  return {
+    timeZone: s.timeZone,
+    dayStartMinute: s.dayStartMinute,
+    idleMinutes: s.idleMinutes,
+    codeTtlHours: s.codeTtlHours,
+    channelId: s.channelId,
+    celebrate: s.celebrate,
+  };
+}
+
+const settingsInput = z
+  .object({
+    timeZone: z.string().max(64),
+    dayStartMinute: z.number().int().min(0).max(1439),
+    idleMinutes: z.number().int().min(5).max(240),
+    codeTtlHours: z.number().int().min(1).max(168),
+    channelId: z.string().uuid().nullable(),
+    celebrate: z.boolean(),
+  })
+  .partial()
+  .strict();
+
+export async function updateCrmSettings(actor: CrmActor, input: unknown): Promise<CrmSettingsDTO> {
+  assertCrmAdmin(actor);
+  const parsed = settingsInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid settings.");
+  const d = parsed.data;
+  if (d.timeZone !== undefined && !isTimeZone(d.timeZone)) throw invalid("Unknown time zone.");
+  if (d.channelId) {
+    const c = await prisma.conversation.findFirst({
+      where: { id: d.channelId, workspaceId: actor.workspaceId, kind: "CHANNEL", visibility: "PRIVATE", archivedAt: null },
+    });
+    if (!c) throw invalid("The CRM channel must be an open private channel.");
+  }
+  await crmSettings(actor.workspaceId);
+  const s = await prisma.$transaction(async (tx) => {
+    const row = await tx.crmSettings.update({ where: { workspaceId: actor.workspaceId }, data: d });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.settings_changed",
+      ip: actor.ip,
+      meta: d,
+    });
+    return row;
+  });
+  return toSettingsDTO(s);
+}
+
+// ── carriers and plans ──
+
+export interface CarrierDTO {
+  id: string;
+  name: string;
+  active: boolean;
+  plans: { id: string; name: string; planType: string; active: boolean }[];
+}
+
+export async function listCarriers(actor: CrmActor, opts: { includeInactive?: boolean } = {}): Promise<CarrierDTO[]> {
+  const all = opts.includeInactive && isAdminRole(actor.crm.role);
+  const rows = await prisma.crmCarrier.findMany({
+    where: { workspaceId: actor.workspaceId, ...(all ? {} : { active: true }) },
+    include: { plans: { where: all ? {} : { active: true }, orderBy: { name: "asc" } } },
+    orderBy: { name: "asc" },
+  });
+  return rows.map((c) => ({
+    id: c.id,
+    name: c.name,
+    active: c.active,
+    plans: c.plans.map((p) => ({ id: p.id, name: p.name, planType: p.planType, active: p.active })),
+  }));
+}
+
+const nameField = z.string().trim().min(1, "Enter a name.").max(80);
+
+export async function saveCarrier(actor: CrmActor, input: unknown, id?: string) {
+  assertCrmAdmin(actor);
+  const parsed = z.object({ name: nameField, active: z.boolean().optional() }).safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid carrier.");
+  try {
+    if (id) {
+      const c = await prisma.crmCarrier.findFirst({ where: { id, workspaceId: actor.workspaceId } });
+      if (!c) throw notFound();
+      await prisma.crmCarrier.update({ where: { id }, data: parsed.data });
+    } else {
+      await prisma.crmCarrier.create({ data: { workspaceId: actor.workspaceId, name: parsed.data.name } });
+    }
+  } catch (e) {
+    if (e instanceof DomainError) throw e;
+    throw conflict("A carrier with that name already exists.");
+  }
+}
+
+export async function savePlan(actor: CrmActor, input: unknown, id?: string) {
+  assertCrmAdmin(actor);
+  const parsed = z
+    .object({
+      carrierId: z.string().uuid().optional(),
+      name: nameField,
+      planType: z.string().max(40).optional(),
+      active: z.boolean().optional(),
+    })
+    .safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid plan.");
+  const d = parsed.data;
+  try {
+    if (id) {
+      const p = await prisma.crmPlan.findFirst({ where: { id, carrier: { workspaceId: actor.workspaceId } } });
+      if (!p) throw notFound();
+      await prisma.crmPlan.update({ where: { id }, data: { name: d.name, planType: d.planType, active: d.active } });
+    } else {
+      const c =
+        d.carrierId && (await prisma.crmCarrier.findFirst({ where: { id: d.carrierId, workspaceId: actor.workspaceId } }));
+      if (!c) throw invalid("Choose a carrier.");
+      await prisma.crmPlan.create({ data: { carrierId: c.id, name: d.name, planType: d.planType ?? "" } });
+    }
+  } catch (e) {
+    if (e instanceof DomainError) throw e;
+    throw conflict("That carrier already has a plan with that name.");
+  }
+}
