@@ -24,6 +24,7 @@ export function pendingToDisplay(o: OutboxItem): DisplayMessage {
     mentions: { userIds: [], channel: false, all: false },
     attachments: o.attachments ?? [],
     pinned: null,
+    poll: null,
     editedAt: null,
     deletedAt: null,
     createdAt: o.createdAt,

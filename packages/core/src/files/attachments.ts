@@ -111,15 +111,21 @@ export async function discardUpload(actor: Actor, attachmentId: string) {
  * Opens a file for download after checking access: members of the conversation only (the uploader
  * only, before it is sent), never while it is being scanned or after it was found infected.
  */
-export async function openAttachment(actor: Actor, attachmentId: string, variant: "original" | "thumb" = "original") {
+export async function openAttachment(
+  actor: Actor,
+  attachmentId: string,
+  variant: "original" | "thumb" = "original",
+  opts: { download?: boolean } = {},
+) {
   if (!z.string().uuid().safeParse(attachmentId).success) throw notFound("File not found.");
   const row = await prisma.attachment.findUnique({
     where: { id: attachmentId },
     include: { message: { select: { deletedAt: true } } },
   });
   if (!row) throw notFound("File not found.");
-  await loadMembership(actor, row.conversationId);
+  const me = await loadMembership(actor, row.conversationId);
   if (!row.messageId && row.uploaderId !== actor.userId) throw notFound("File not found.");
+  const restricted = me.conversation.restrictDownload;
   if (row.message?.deletedAt) throw notFound("File not found.");
   if (row.scanStatus === "PENDING") throw invalid("This file is still being checked for viruses.");
   if (row.scanStatus === "INFECTED") throw forbidden("This file was blocked because it contains a virus.");
@@ -131,9 +137,11 @@ export async function openAttachment(actor: Actor, attachmentId: string, variant
     const obj = await storage.get(row.thumbKey);
     return { ...obj, mime: "image/webp", name: row.name, inline: true };
   }
-  const obj = await storage.get(row.storageKey);
   // Inline only for real images (the worker confirmed the format and set the size).
   const inline = INLINE_IMAGE_TYPES.includes(row.mime) && row.width !== null;
+  // Channels with downloads turned off still show image previews, but hand out no files.
+  if (restricted && (opts.download || !inline)) throw forbidden("Downloads are turned off in this channel.");
+  const obj = await storage.get(row.storageKey);
   return { ...obj, mime: inline ? row.mime : "application/octet-stream", name: row.name, inline };
 }
 

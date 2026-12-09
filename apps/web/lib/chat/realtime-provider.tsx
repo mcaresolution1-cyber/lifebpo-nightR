@@ -4,17 +4,30 @@ import type {
   ClientToServerEvents,
   ConversationSummaryDTO,
   MessageDTO,
+  NotificationDTO,
+  NotificationPrefsDTO,
   ServerToClientEvents,
 } from "@teamhub/core/realtime-types";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
+import { useT } from "@/lib/i18n/client";
+import { showDesktopNotification } from "@/lib/notify/desktop";
+import { playSound } from "@/lib/notify/sounds";
+import { useCustomStatus } from "@/lib/notify/status";
 import { api, ApiError } from "./api-client";
-import { applyMessageToList, applyReceipt, setMyReadSeq, upsertMessages } from "./cache";
+import { useCalls } from "./calls";
+import { applyMessageToList, applyReceipt, setCacheUser, setMyReadSeq, upsertMessages } from "./cache";
 import { keys, type MessagesCache } from "./keys";
 import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
+
+export interface DrivePickerConfig {
+  apiKey: string;
+  clientId: string;
+  appId: string;
+}
 
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -30,6 +43,14 @@ interface ChatContext {
   perms: ChatPermissions;
   /** False when file storage is not configured: the attach button is hidden. */
   uploadsEnabled: boolean;
+  /** False when no call server is configured: the call buttons are hidden. */
+  callsEnabled: boolean;
+  /** Bot accounts in this workspace (their messages carry a "Bot" label). */
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
 }
 
 export interface ChatPermissions {
@@ -46,6 +67,19 @@ export function useChat(): ChatContext {
 }
 
 const ACK_TIMEOUT_MS = 10_000;
+
+/** With several tabs open, only the first one to see a notification alerts. */
+function claimOnce(messageId: string): boolean {
+  try {
+    const key = "teamhub-alerted";
+    const seen = JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
+    if (seen.includes(messageId)) return false;
+    localStorage.setItem(key, JSON.stringify([messageId, ...seen].slice(0, 50)));
+    return true;
+  } catch {
+    return true;
+  }
+}
 const AWAY_AFTER_HIDDEN_MS = 5 * 60_000;
 const AWAY_AFTER_IDLE_MS = 10 * 60_000;
 
@@ -61,6 +95,12 @@ export function ChatProvider(props: {
   realtimeUrl: string;
   perms: ChatPermissions;
   uploadsEnabled: boolean;
+  callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -80,6 +120,10 @@ function ChatProviderInner({
   realtimeUrl,
   perms,
   uploadsEnabled,
+  callsEnabled,
+  botIds,
+  drivePicker,
+  assistant,
   children,
 }: {
   slug: string;
@@ -88,6 +132,12 @@ function ChatProviderInner({
   realtimeUrl: string;
   perms: ChatPermissions;
   uploadsEnabled: boolean;
+  callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -101,12 +151,22 @@ function ChatProviderInner({
       transports: ["websocket", "polling"],
     }),
   );
+  setCacheUser(myId);
+  const t = useT();
+  const { data: prefs } = useQuery({
+    queryKey: keys.prefs(slug),
+    queryFn: () => api<NotificationPrefsDTO>(`/api/w/${slug}/me/prefs`),
+    staleTime: Infinity,
+  });
+  const prefsRef = useRef(prefs);
+  const tRef = useRef(t);
   const viewing = useRef<string | null>(null);
   const inFlight = useRef(new Set<string>());
   const deliveredTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // Read through a ref so a refreshed member list never forces a socket reconnect.
   const namesRef = useRef(names);
   const flushRef = useRef<() => void>(() => {});
+  const notifyRef = useRef<(n: NotificationDTO) => void>(() => {});
 
   // ── outbox flushing ────────────────────────────────────────
   function flush() {
@@ -163,10 +223,37 @@ function ChatProviderInner({
       );
   }
 
+  // ── incoming notifications ─────────────────────────────────
+  // The server already applied mute, notification level and Do Not Disturb; here we only decide how to alert.
+  function notify(n: NotificationDTO) {
+    const p = prefsRef.current;
+    // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "workflow";
+    const lookingAtIt =
+      aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
+    if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
+    if (!p || p.sound !== "none") playSound(p?.sound ?? "chime");
+    if (document.visibilityState === "visible") {
+      toast(n.title, {
+        description: n.body,
+        action: { label: tRef.current("Open"), onClick: () => router.push(n.url) },
+      });
+    }
+    // In the background or behind another window: a system notification as well, if wanted.
+    if (p?.desktop && (document.visibilityState !== "visible" || !document.hasFocus())) {
+      void showDesktopNotification({ title: n.title, body: n.body, tag: n.conversationId ?? n.kind, url: n.url }, (url) =>
+        router.push(url),
+      );
+    }
+  }
+
   useLayoutEffect(() => {
     viewing.current = currentConversationId(pathname);
     namesRef.current = names;
     flushRef.current = flush;
+    prefsRef.current = prefs;
+    notifyRef.current = notify;
+    tRef.current = t;
   });
 
   // ── socket lifecycle ───────────────────────────────────────
@@ -221,8 +308,9 @@ function ChatProviderInner({
         viewing: isViewing,
         senderName: m.senderId ? namesRef.current[m.senderId] : null,
       });
-      if (!found) {
-        // A conversation from another workspace, or one not in the list yet (e.g. a hidden DM reappearing).
+      if (!found || qc.isFetching({ queryKey: keys.conversations(slug) }) > 0) {
+        // Not in the list yet (e.g. a hidden DM reappearing), or a list refetch already in flight would overwrite
+        // this update with older data: refetch (cancelling the stale request).
         void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       }
       void qc.invalidateQueries({ queryKey: keys.unreadTotals() });
@@ -256,7 +344,50 @@ function ChatProviderInner({
     s.on("typing", (t) => useTyping.getState().set(typingKey(t.conversationId, t.threadId), t.userId, t.typing));
     s.on("attachment:updated", (a) => useUploadStatus.getState().set(a));
     s.on("favorites:changed", () => void qc.invalidateQueries({ queryKey: keys.favorites(slug) }));
-    s.on("presence:changed", (p) => usePresence.getState().merge({ [p.userId]: p.state }));
+    s.on("presence:changed", (p) => {
+      const before = usePresence.getState().states[p.userId] ?? "offline";
+      usePresence.getState().merge({ [p.userId]: p.state });
+      // "Tell me when they come online" for coworkers on my watch list.
+      if (before === "offline" && p.state !== "offline" && prefsRef.current?.watchUserIds.includes(p.userId)) {
+        const name = namesRef.current[p.userId] ?? tRef.current("A coworker");
+        const title = tRef.current("{name} is online", { name });
+        toast(title);
+        if (prefsRef.current.sound !== "none") playSound(prefsRef.current.sound);
+        if (prefsRef.current.desktop && document.visibilityState !== "visible") {
+          void showDesktopNotification({ title, body: "", tag: `online:${p.userId}`, url: `/w/${slug}/people` });
+        }
+      }
+    });
+
+    s.on("status:changed", ({ userId, status }) => useCustomStatus.getState().merge({ [userId]: status }));
+    s.on("prefs:changed", (p) => qc.setQueryData(keys.prefs(slug), p));
+    s.on("notification", (n) => notifyRef.current(n));
+    s.on("todo:changed", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
+    s.on("todo:deleted", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
+    s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
+    s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
+    s.on("ops:changed", ({ area }) => void qc.invalidateQueries({ queryKey: keys.ops(slug, area) }));
+
+    // ── calls ──
+    s.on("call:updated", ({ conversationId, call }) => {
+      qc.setQueryData(keys.call(conversationId), call);
+      const calls = useCalls.getState();
+      // The call I am in ended: close it here too.
+      if (calls.joined?.call.conversationId === conversationId && (!call || call.id !== calls.joined.call.id)) calls.drop();
+      // Stop ringing once the call ends or I answered it in another tab.
+      const r = calls.ringing;
+      if (r?.call.conversationId === conversationId && (!call || call.id !== r.call.id || call.participantIds.includes(myId)))
+        calls.setRinging(null);
+    });
+    s.on("call:ring", ({ call, fromName }) => {
+      const calls = useCalls.getState();
+      if (calls.joined?.call.id === call.id) return;
+      calls.setRinging({ call, fromName });
+    });
+    s.on("call:declined", ({ callId, userId }) => {
+      if (useCalls.getState().joined?.call.id !== callId) return;
+      toast(tRef.current("{name} declined the call.", { name: namesRef.current[userId] ?? tRef.current("Someone") }));
+    });
 
     s.on("conversation:changed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
@@ -268,6 +399,7 @@ function ChatProviderInner({
     s.on("conversation:removed", ({ conversationId }) => {
       void qc.invalidateQueries({ queryKey: keys.conversations(slug) });
       qc.removeQueries({ queryKey: keys.messages(conversationId) });
+      if (useCalls.getState().joined?.call.conversationId === conversationId) useCalls.getState().drop();
       if (viewing.current === conversationId) {
         toast.info("You no longer have access to that conversation.");
         router.push(`/w/${slug}`);
@@ -275,6 +407,14 @@ function ChatProviderInner({
     });
 
     s.on("session:revoked", () => window.location.assign("/login"));
+    s.on("session:check", () => {
+      void fetch("/api/auth/get-session", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((session: unknown) => {
+          if (!session) window.location.assign("/login");
+        })
+        .catch(() => {});
+    });
 
     s.connect();
     const typingPrune = setInterval(() => useTyping.getState().prune(), 2_000);
@@ -327,7 +467,21 @@ function ChatProviderInner({
   }, [socket]);
 
   return (
-    <Ctx.Provider value={{ socket, slug, myId, names, perms, uploadsEnabled, flushOutbox: () => flushRef.current() }}>
+    <Ctx.Provider
+      value={{
+        socket,
+        slug,
+        myId,
+        names,
+        perms,
+        uploadsEnabled,
+        callsEnabled,
+        botIds,
+        drivePicker,
+        assistant,
+        flushOutbox: () => flushRef.current(),
+      }}
+    >
       {children}
     </Ctx.Provider>
   );

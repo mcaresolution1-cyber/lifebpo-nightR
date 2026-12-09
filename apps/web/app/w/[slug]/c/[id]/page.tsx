@@ -21,11 +21,20 @@ export default async function ConversationPage({ params }: { params: Promise<{ s
     <ConversationView
       key={id}
       initial={summary}
-      members={members.map(({ userId, name, email, image, role, jobTags }) => ({ userId, name, email, image, role, jobTags }))}
+      members={members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
+        userId,
+        name,
+        email,
+        image,
+        role,
+        jobTags,
+        customStatus,
+      }))}
       myName={user.name}
       canAnnounce={can(actor, "announcement.post")}
       canModerate={scopeOf(actor, "message.delete.any") === "all"}
-      isWorkspaceManager={can(actor, "member.manage")}
+      isWorkspaceManager={can(actor, "member.manage") || can(actor, "channel.manage.any")}
+      canAddToChannels={can(actor, "channel.members.add")}
     />
   );
 }

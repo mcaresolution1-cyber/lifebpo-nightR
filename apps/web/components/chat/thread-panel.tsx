@@ -13,6 +13,7 @@ import { useJump, useOutbox } from "@/lib/chat/stores";
 import { Composer } from "./composer";
 import { type DisplayMessage, MessageItem } from "./message-item";
 import { TypingIndicator } from "./typing-indicator";
+import { useT } from "@/lib/i18n/client";
 
 export function ThreadPanel({
   conversation,
@@ -34,6 +35,7 @@ export function ThreadPanel({
   highlightId?: string | null;
   onClose: () => void;
 }) {
+  const t = useT();
   const { slug, myId, flushOutbox } = useChat();
   const { data, isLoading, isError } = useThread(rootId);
   const { data: favorites } = useFavorites();
@@ -89,7 +91,7 @@ export function ThreadPanel({
       <MessageItem
         key={m.id}
         m={m}
-        senderName={person?.name ?? (m.senderId ? "Former member" : "TeamHub")}
+        senderName={person?.name ?? (m.senderId ? t("Former member") : "TeamHub")}
         senderImage={person?.image ?? null}
         compact={compact}
         mine={m.senderId === myId}
@@ -109,24 +111,24 @@ export function ThreadPanel({
 
   return (
     <aside
-      className="flex h-full w-full flex-col border-l bg-background sm:w-[26rem]"
-      aria-label="Thread"
+      className="flex h-full w-full flex-col border-s bg-background sm:w-[26rem]"
+      aria-label={t("Thread")}
       data-testid="thread-panel"
     >
       <header className="flex items-center gap-2 border-b px-4 py-2.5">
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold">Thread</h3>
+          <h3 className="font-semibold">{t("Thread")}</h3>
           <p className="truncate text-xs text-muted-foreground">{conversation.name}</p>
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Close thread" onClick={onClose}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("Close thread")} onClick={onClose}>
           <XIcon />
         </Button>
       </header>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-2">
         {isLoading ? (
-          <p className="p-4 text-sm text-muted-foreground">Loading thread…</p>
+          <p className="p-4 text-sm text-muted-foreground">{t("Loading thread…")}</p>
         ) : isError || !data ? (
-          <p className="p-4 text-sm text-destructive">This thread is not available.</p>
+          <p className="p-4 text-sm text-destructive">{t("This thread is not available.")}</p>
         ) : (
           <>
             {item(data.root)}
@@ -154,7 +156,7 @@ export function ThreadPanel({
             key={rootId}
             conversationId={conversation.id}
             threadId={rootId}
-            placeholder="Reply in thread"
+            placeholder={t("Reply in thread")}
             disabledReason={disabledReason}
             allowSpecialMentions={conversation.kind === "CHANNEL"}
           />

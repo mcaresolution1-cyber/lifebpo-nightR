@@ -19,7 +19,7 @@ test("direct messages arrive live with unread counts, typing and read receipts",
   await dialog.getByRole("button", { name: "Open chat" }).click();
   await expect(manager).toHaveURL(/\/w\/demo\/c\//);
 
-  const text = `Shift starts in 10 minutes ${Date.now()}`;
+  const text = `Shift starts in 10 minutes ${Date.now().toString(36)}`;
   await send(manager, text);
   await expect(manager.getByText(text)).toBeVisible();
 

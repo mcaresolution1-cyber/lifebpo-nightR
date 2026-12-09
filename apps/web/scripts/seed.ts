@@ -6,7 +6,26 @@
 import "./load-env";
 import { randomUUID } from "node:crypto";
 import { faker } from "@faker-js/faker";
-import { createChannel, getAllowedDomains, loadActorById, ROLES, sendMessage } from "@teamhub/core";
+import {
+  createChannel,
+  createNote,
+  createPoll,
+  createTodo,
+  getAllowedDomains,
+  loadActorById,
+  localDay,
+  saveShift,
+  setRoster,
+  saveScores,
+  setTarget,
+  periodStart,
+  addDays,
+  ROLES,
+  sendMessage,
+  addStarterWorkflows,
+  listWorkflowTemplates,
+  submitWorkflowRequest,
+} from "@teamhub/core";
 import { prisma, type Role } from "@teamhub/db";
 import { hashPassword } from "better-auth/crypto";
 
@@ -103,6 +122,87 @@ async function main() {
   for (const a of faker.helpers.arrayElements(staff, 8)) {
     const actor = await loadActorById(a.userId, ws.id);
     await sendMessage(actor, { conversationId: general.id, clientMsgId: randomUUID(), body: faker.lorem.sentence() });
+  }
+
+  // A poll, shared to-dos and a note in #general (fake content).
+  await createPoll(ownerActor, general.id, {
+    clientMsgId: randomUUID(),
+    question: "Which day suits the team training?",
+    options: ["Tuesday", "Wednesday", "Thursday"],
+  });
+  for (const [title, priority] of [
+    ["Update the shift roster for next week", "HIGH"],
+    ["Share the new call script with the floor", "MEDIUM"],
+    ["Order headsets for new joiners", "LOW"],
+  ] as const) {
+    const assignee = faker.helpers.arrayElement(staff);
+    await createTodo(ownerActor, { conversationId: general.id, title, priority, assigneeId: assignee.userId });
+  }
+  await createNote(ownerActor, general.id, { title: "Team handbook" });
+
+  // Operations: shifts with this week's roster, targets, and two weeks of fake sales and transfers.
+  const morning = await saveShift(ownerActor, null, { name: "Morning", startMinute: 9 * 60, endMinute: 18 * 60 });
+  const night = await saveShift(ownerActor, null, { name: "Night", startMinute: 20 * 60, endMinute: 5 * 60, breakMinutes: 45 });
+  const [nightTeam, solarTeam] = [teams[5]!, teams[6]!];
+  const teamOf = async (teamId: string) =>
+    (await prisma.teamMember.findMany({ where: { teamId }, select: { userId: true } })).map((m) => m.userId);
+  const nightPeople = new Set(await teamOf(nightTeam.id));
+  const floor = accounts.filter((a) => a.role === "AGENT" || a.role === "TEAM_LEAD");
+  const monday = periodStart("WEEK", localDay("Asia/Karachi"));
+  for (const [shift, people] of [
+    [night, floor.filter((a) => nightPeople.has(a.userId))],
+    [morning, floor.filter((a) => !nightPeople.has(a.userId))],
+  ] as const) {
+    if (people.length)
+      await setRoster(ownerActor, {
+        userIds: people.map((a) => a.userId),
+        shiftId: shift.id,
+        from: monday,
+        to: addDays(monday, 4),
+      });
+  }
+
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "SALES", period: "DAY", value: 5, perPerson: 1 });
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "TRANSFERS", period: "WEEK", value: 40 });
+  // Workflows: the starter request forms, with a couple of requests in flight.
+  await addStarterWorkflows(ownerActor);
+  const forms = new Map((await listWorkflowTemplates(ownerActor)).map((t) => [t.name, t.id]));
+  const agents = accounts.filter((a) => a.role === "AGENT");
+  if (agents[0]) {
+    const agent = await loadActorById(agents[0].userId, ws.id);
+    await submitWorkflowRequest(agent, forms.get("IT support")!, {
+      category: "Headset",
+      details: "The left ear cup crackles and customers say they hear an echo.",
+      station: "B-14",
+      urgent: true,
+    });
+  }
+  if (agents[1]) {
+    const agent = await loadActorById(agents[1].userId, ws.id);
+    const day = addDays(localDay("Asia/Karachi"), 7);
+    await submitWorkflowRequest(agent, forms.get("Leave request")!, {
+      leave_type: "Annual",
+      from: day,
+      to: addDays(day, 1),
+      reason: "Family wedding.",
+    }).catch(() => undefined); // Skipped when the agent has no team lead to approve the first step.
+  }
+
+  const today = localDay("Asia/Karachi");
+  for (const team of [solarTeam, nightTeam]) {
+    const people = await teamOf(team.id);
+    if (!people.length) continue;
+    for (let d = 13; d >= 0; d--) {
+      for (const metric of ["SALES", "TRANSFERS"] as const) {
+        const most = metric === "SALES" ? 3 : 9;
+        await saveScores(ownerActor, {
+          teamId: team.id,
+          metric,
+          day: addDays(today, -d),
+          entries: people.map((userId) => ({ userId, value: faker.number.int({ min: 0, max: most }) })),
+        });
+      }
+    }
   }
 
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);

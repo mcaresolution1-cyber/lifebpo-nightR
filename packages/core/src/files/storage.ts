@@ -64,7 +64,7 @@ export interface S3Options {
   createBucket?: boolean;
 }
 
-/** S3-compatible object storage (MinIO in Docker Compose, or any S3 service). */
+/** S3-compatible object storage (AWS S3, Cloudflare R2, Backblaze B2, SeaweedFS, Garage…). */
 export class S3Storage implements ObjectStorage {
   readonly driver = "s3" as const;
   private readonly client: S3Client;

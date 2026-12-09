@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { Prisma, prisma } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
+import { personInScope } from "./scope";
+import { findSensitive } from "./sensitive";
 import {
   ContentError,
   docToPlainText,
@@ -13,10 +15,11 @@ import {
   type RichDoc,
   sanitizeDoc,
 } from "./content";
-import { type Actor, can, scopeOf } from "./context";
+import { type Actor, can } from "./context";
 import { loadMembership, nextSeq } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
+import { queueMessageNotifications } from "./notify-queue";
 import { messageInclude, toMessageDTO } from "./message-dto";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -126,12 +129,12 @@ export async function sendMessage(actor: Actor, input: SendMessagePayload): Prom
     const parent = await prisma.message.findUnique({ where: { id: parentId } });
     if (!parent || parent.conversationId !== conversationId) throw notFound("Message not found.");
     if (parent.parentId) throw invalid("Reply to the first message of the thread.");
-    if (parent.deletedAt || parent.kind !== "TEXT") throw invalid("You cannot reply to this message.");
+    if (parent.deletedAt || parent.kind === "SYSTEM") throw invalid("You cannot reply to this message.");
   }
   if (quotedId) {
     const quoted = await prisma.message.findUnique({ where: { id: quotedId } });
     if (!quoted || quoted.conversationId !== conversationId) throw notFound("Message not found.");
-    if (quoted.deletedAt || quoted.kind !== "TEXT") throw invalid("You cannot quote this message.");
+    if (quoted.deletedAt || quoted.kind === "SYSTEM") throw invalid("You cannot quote this message.");
   }
   const mentions = await resolveMentions(actor, me, extractMentions(doc));
 
@@ -198,6 +201,24 @@ export async function sendMessage(actor: Actor, input: SendMessagePayload): Prom
 
   const { message, parent } = result;
   realtime().toConversation(conversationId, "message:new", message);
+  queueMessageNotifications(message.id);
+  // The composer warned about sensitive numbers and the sender went ahead: record that (not the content).
+  const sensitive = findSensitive(body);
+  if (sensitive.length) {
+    await prisma
+      .$transaction((tx) =>
+        appendAudit(tx, {
+          workspaceId: actor.workspaceId,
+          actorId: actor.userId,
+          action: "message.sensitive_posted",
+          targetType: "message",
+          targetId: message.id,
+          ip: actor.ip,
+          meta: { conversationId, kinds: sensitive },
+        }),
+      )
+      .catch((e: unknown) => console.error("[messages] audit failed:", e));
+  }
   if (parent) realtime().toConversation(conversationId, "message:updated", parent);
   else {
     realtime().toConversation(conversationId, "receipt:updated", {
@@ -218,8 +239,8 @@ async function loadMessage(actor: Actor, messageId: string) {
   return { msg, me };
 }
 
-const loadDTO = async (id: string) =>
-  toMessageDTO(await prisma.message.findUniqueOrThrow({ where: { id }, include: messageInclude }));
+const loadDTO = async (id: string, viewerId?: string) =>
+  toMessageDTO(await prisma.message.findUniqueOrThrow({ where: { id }, include: messageInclude }), viewerId);
 
 /** Re-reads a message and pushes it to everyone in the conversation. */
 export async function publishMessageUpdate(messageId: string): Promise<MessageDTO> {
@@ -257,9 +278,9 @@ export async function editMessage(
 export async function deleteMessage(actor: Actor, messageId: string): Promise<MessageDTO> {
   const { msg } = await loadMessage(actor, messageId);
   const own = msg.senderId === actor.userId;
-  // Department-scoped moderation needs department data on conversations (Phase 7); until then only "all" scope moderates.
-  const moderator = scopeOf(actor, "message.delete.any") === "all";
-  if (msg.kind !== "TEXT" || (!own && !moderator)) throw forbidden("You can only delete your own messages.");
+  // Moderators reach people within their scope (an HOD: people in their departments).
+  const moderator = !own && msg.senderId !== null && (await personInScope(actor, "message.delete.any", msg.senderId));
+  if (msg.kind === "SYSTEM" || (!own && !moderator)) throw forbidden("You can only delete your own messages.");
   if (msg.deletedAt) return loadDTO(messageId);
   await prisma.$transaction(async (tx) => {
     await tx.message.update({ where: { id: msg.id }, data: { deletedAt: new Date() } });
@@ -291,7 +312,7 @@ const MAX_DISTINCT_REACTIONS = 50;
 export async function setReaction(actor: Actor, messageId: string, emoji: string, on: boolean): Promise<MessageDTO> {
   if (typeof emoji !== "string" || !isEmoji(emoji)) throw invalid("Pick an emoji.");
   const { msg, me } = await loadMessage(actor, messageId);
-  if (msg.deletedAt || msg.kind !== "TEXT") throw invalid("You cannot react to this message.");
+  if (msg.deletedAt || msg.kind === "SYSTEM") throw invalid("You cannot react to this message.");
   if (me.conversation.archivedAt) throw invalid("This channel is archived and read-only.");
   if (on) {
     const distinct = await prisma.reaction.findMany({ where: { messageId }, distinct: ["emoji"], select: { emoji: true } });
@@ -308,7 +329,7 @@ export async function setReaction(actor: Actor, messageId: string, emoji: string
 /** Pins or unpins a message for everyone in the conversation. In channels, only channel admins can pin. */
 export async function setMessagePinned(actor: Actor, messageId: string, pinned: boolean): Promise<MessageDTO> {
   const { msg, me } = await loadMessage(actor, messageId);
-  if (msg.deletedAt || msg.kind !== "TEXT") throw invalid("You cannot pin this message.");
+  if (msg.deletedAt || msg.kind === "SYSTEM") throw invalid("You cannot pin this message.");
   if (me.conversation.archivedAt) throw invalid("This channel is archived and read-only.");
   if (me.conversation.kind === "CHANNEL" && me.role !== "ADMIN" && !can(actor, "member.manage")) {
     throw forbidden("Only channel admins can pin messages.");
@@ -333,7 +354,7 @@ export async function listPinnedMessages(actor: Actor, conversationId: string): 
     orderBy: { pin: { createdAt: "desc" } },
     take: 100,
   });
-  return rows.map(toMessageDTO);
+  return rows.map((r) => toMessageDTO(r));
 }
 
 /** Personal bookmark, visible only to me. */
@@ -387,8 +408,9 @@ export async function forwardMessage(
     throw invalid(`You can forward to at most ${MAX_FORWARD_TARGETS} conversations at once.`);
   if (typeof input.clientMsgId !== "string" || !/^[A-Za-z0-9:_-]{8,64}$/.test(input.clientMsgId))
     throw invalid("Invalid request.");
-  const { msg } = await loadMessage(actor, input.messageId);
+  const { msg, me: source } = await loadMessage(actor, input.messageId);
   if (msg.deletedAt || msg.kind !== "TEXT") throw invalid("You cannot forward this message.");
+  if (source.conversation.restrictForward) throw forbidden("Forwarding is turned off in this channel.");
   const files = await prisma.attachment.findMany({
     where: { messageId: msg.id, scanStatus: { in: ["CLEAN", "SKIPPED"] } },
     orderBy: { createdAt: "asc" },
@@ -446,6 +468,7 @@ export async function forwardMessage(
       return toMessageDTO(await tx.message.findUniqueOrThrow({ where: { id: created.id }, include: messageInclude }));
     });
     realtime().toConversation(conversationId, "message:new", dto);
+    queueMessageNotifications(dto.id);
     out.push(dto);
   }
   return out;
@@ -498,7 +521,7 @@ export async function listMessages(
       }),
     ]);
     return {
-      messages: [...older.slice(0, half).reverse(), ...newer.slice(0, half)].map(toMessageDTO),
+      messages: [...older.slice(0, half).reverse(), ...newer.slice(0, half)].map((r) => toMessageDTO(r, actor.userId)),
       hasMore: older.length > half,
       hasNewer: newer.length > half,
     };
@@ -510,7 +533,11 @@ export async function listMessages(
       take: limit + 1,
       include: messageInclude,
     });
-    return { messages: rows.slice(0, limit).map(toMessageDTO), hasMore: true, hasNewer: rows.length > limit };
+    return {
+      messages: rows.slice(0, limit).map((r) => toMessageDTO(r, actor.userId)),
+      hasMore: true,
+      hasNewer: rows.length > limit,
+    };
   }
   const rows = await prisma.message.findMany({
     where: { ...root, ...(opts.beforeSeq !== undefined ? { seq: { lt: opts.beforeSeq } } : {}) },
@@ -518,7 +545,14 @@ export async function listMessages(
     take: limit + 1,
     include: messageInclude,
   });
-  return { messages: rows.slice(0, limit).reverse().map(toMessageDTO), hasMore: rows.length > limit, hasNewer: false };
+  return {
+    messages: rows
+      .slice(0, limit)
+      .reverse()
+      .map((r) => toMessageDTO(r, actor.userId)),
+    hasMore: rows.length > limit,
+    hasNewer: false,
+  };
 }
 
 /** A thread: its first message and every reply, oldest first. */
@@ -526,10 +560,10 @@ export async function listThread(actor: Actor, messageId: string): Promise<{ roo
   const { msg } = await loadMessage(actor, messageId);
   const rootId = msg.parentId ?? msg.id;
   const [root, replies] = await Promise.all([
-    loadDTO(rootId),
+    loadDTO(rootId, actor.userId),
     prisma.message.findMany({ where: { parentId: rootId }, orderBy: { seq: "asc" }, take: 1000, include: messageInclude }),
   ]);
-  return { root, replies: replies.map(toMessageDTO) };
+  return { root, replies: replies.map((r) => toMessageDTO(r, actor.userId)) };
 }
 
 /** Marks a thread read up to its latest reply. */
@@ -555,7 +589,7 @@ export async function syncMessages(actor: Actor, conversations: { id: string; af
         take: 200,
         include: messageInclude,
       });
-      out.push(...rows.map(toMessageDTO));
+      out.push(...rows.map((r) => toMessageDTO(r, actor.userId)));
     } catch {
       // The user may have left or been removed; skip that conversation.
     }

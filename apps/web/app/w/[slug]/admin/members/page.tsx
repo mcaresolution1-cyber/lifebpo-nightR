@@ -1,8 +1,10 @@
 import { can, listMembers, listPendingInvites } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { ImportMembers } from "@/components/admin/import-members";
 import { MembersAdmin } from "@/components/admin/members-admin";
 import { requireActor } from "@/lib/session";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export const metadata: Metadata = { title: "Members and invites" };
 
@@ -19,15 +21,16 @@ export default async function MembersAdminPage({ params }: { params: Promise<{ s
   ]);
 
   return (
-    <div className="mx-auto grid max-w-4xl gap-6 p-6">
-      <div>
-        <h2 className="text-xl font-semibold">Members and invites</h2>
-        <p className="text-sm text-muted-foreground">
-          {canManage
+    <Page>
+      <PageHeader
+        title="Members and invites"
+        description={
+          canManage
             ? "Change roles, add job titles, sign people out or deactivate them. Every change is written to the audit log."
-            : "See and revoke the invites you can manage."}
-        </p>
-      </div>
+            : "See and revoke the invites you can manage."
+        }
+      />
+      {canInvite ? <ImportMembers slug={slug} /> : null}
       <MembersAdmin
         slug={slug}
         actorId={actor.userId}
@@ -44,6 +47,6 @@ export default async function MembersAdminPage({ params }: { params: Promise<{ s
           })) ?? null
         }
       />
-    </div>
+    </Page>
   );
 }

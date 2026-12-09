@@ -1,5 +1,6 @@
 import { prisma, type Role } from "@teamhub/db";
 import { forbidden, notFound } from "./errors";
+import { ipAllowed, NETWORK_BLOCKED } from "./network";
 import { hasPermission, type Permission, resolveScope, type Scope } from "./permissions";
 
 /** The authenticated caller, resolved against one workspace. Build it with `loadActor`. */
@@ -12,6 +13,15 @@ export interface Actor {
   ip?: string | null;
 }
 
+/**
+ * Applies the workspace's IP allowlist. `ip` undefined means an internal call (no request); null means a request
+ * whose address is unknown, which a non-empty allowlist rejects. The Owner is never locked out.
+ */
+function checkNetwork(role: Role, ip: string | null | undefined, allowlist: readonly string[]) {
+  if (ip === undefined || role === "OWNER") return;
+  if (!ipAllowed(ip, allowlist)) throw forbidden(NETWORK_BLOCKED);
+}
+
 /** Loads the caller's active membership in a workspace. Non-members get NOT_FOUND so workspaces cannot be probed. */
 export async function loadActor(userId: string, workspaceSlug: string, ip?: string | null): Promise<Actor> {
   const membership = await prisma.workspaceMember.findFirst({
@@ -19,6 +29,7 @@ export async function loadActor(userId: string, workspaceSlug: string, ip?: stri
     include: { workspace: { include: { grants: true } } },
   });
   if (!membership) throw notFound("Workspace not found.");
+  checkNetwork(membership.role, ip, membership.workspace.ipAllowlist);
   return {
     userId,
     workspaceId: membership.workspaceId,
@@ -48,6 +59,7 @@ export async function loadActorById(userId: string, workspaceId: string, ip?: st
     include: { workspace: { include: { grants: true } } },
   });
   if (!membership) throw notFound("Workspace not found.");
+  checkNetwork(membership.role, ip, membership.workspace.ipAllowlist);
   return {
     userId,
     workspaceId,

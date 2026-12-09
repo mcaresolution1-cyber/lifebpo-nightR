@@ -1,0 +1,13 @@
+{
+  // A temporary test copy of TeamHub in GitHub Codespaces, with fake demo data.
+  // infra/demo/codespace.sh installs and builds everything on the first start (about 5–10 minutes),
+  // then serves TeamHub on port 3000.
+  "name": "TeamHub demo",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "TeamHub", "onAutoForward": "openBrowser" }
+  },
+  "postStartCommand": "bash infra/demo/codespace.sh"
+}

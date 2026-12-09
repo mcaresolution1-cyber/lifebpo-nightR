@@ -7,23 +7,30 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellMember } from "@/components/shell/types";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/chat/api-client";
 import { setMyReadSeq } from "@/lib/chat/cache";
 import { useConversations, useConversationSummary, useMessages } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { useJump } from "@/lib/chat/stores";
+import { ActiveCallBanner, CallButtons } from "./call";
 import { AddMembersDialog, ChannelInfo } from "./channel-info";
 import { Composer } from "./composer";
 import { ConversationAvatar } from "./conversation-avatar";
+import { StatusBadge } from "./custom-status";
 import { MessageList } from "./message-list";
+import { isMuted, NotifyIcon, NotifyMenuItems } from "./notify-menu";
+import { AssistantButton } from "./assistant-button";
 import { PinsButton } from "./pins-button";
 import { PRESENCE_LABEL, usePresenceOf } from "./presence-dot";
 import { ThreadPanel } from "./thread-panel";
 import { TypingIndicator } from "./typing-indicator";
+import { useT } from "@/lib/i18n/client";
 
 function DmStatus({ userId }: { userId: string }) {
+  const t = useT();
   const state = usePresenceOf(userId);
-  return <span className="text-xs text-muted-foreground">{PRESENCE_LABEL[state]}</span>;
+  return <span className="text-xs text-muted-foreground">{t(PRESENCE_LABEL[state])}</span>;
 }
 
 export function ConversationView({
@@ -33,6 +40,7 @@ export function ConversationView({
   canAnnounce,
   canModerate,
   isWorkspaceManager,
+  canAddToChannels,
 }: {
   initial: ConversationSummaryDTO;
   members: ShellMember[];
@@ -40,7 +48,10 @@ export function ConversationView({
   canAnnounce: boolean;
   canModerate: boolean;
   isWorkspaceManager: boolean;
+  /** May add people to public channels they are in (channel admins always can). */
+  canAddToChannels: boolean;
 }) {
+  const t = useT();
   const { slug, socket } = useChat();
   const qc = useQueryClient();
   const { data: summary = initial } = useConversationSummary(initial.id, initial);
@@ -114,13 +125,14 @@ export function ConversationView({
   const isChannel = c.kind === "CHANNEL";
   const HeaderIcon = c.isAnnouncement ? MegaphoneIcon : c.visibility === "PRIVATE" ? LockIcon : HashIcon;
   const canPost = !c.archived && (!c.isAnnouncement || c.myRole === "ADMIN" || canAnnounce);
-  const canAdd = isChannel && !c.archived && (c.visibility === "PUBLIC" || c.myRole === "ADMIN" || isWorkspaceManager);
+  const canAdd =
+    isChannel && !c.archived && (c.myRole === "ADMIN" || isWorkspaceManager || (c.visibility === "PUBLIC" && canAddToChannels));
   const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
   const canPin = !isChannel || c.myRole === "ADMIN" || isWorkspaceManager;
   const disabledReason = c.archived
-    ? "This channel is archived. Messages are read-only."
+    ? t("This channel is archived. Messages are read-only.")
     : !canPost
-      ? "Only admins can post in this announcement channel."
+      ? t("Only admins can post in this announcement channel.")
       : undefined;
 
   return (
@@ -130,38 +142,59 @@ export function ConversationView({
           {isChannel ? (
             <HeaderIcon
               className="size-5 shrink-0 text-muted-foreground"
-              aria-label={c.visibility === "PRIVATE" ? "Private channel" : "Public channel"}
+              aria-label={c.visibility === "PRIVATE" ? t("Private channel") : t("Public channel")}
             />
           ) : (
             <ConversationAvatar c={c} myName={myName} />
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="truncate font-semibold">{c.name}</h2>
+            <h2 dir="auto" className="truncate text-start font-semibold">
+              {c.name}
+            </h2>
             <p className="flex items-center gap-2 truncate text-xs text-muted-foreground">
               {dmPeer ? <DmStatus userId={dmPeer.id} /> : null}
+              {dmPeer ? <StatusBadge userId={dmPeer.id} withText /> : null}
               {c.kind === "CHANNEL" || c.kind === "GROUP" ? (
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 hover:underline"
                   onClick={() => setInfoOpen(true)}
                 >
-                  <UsersIcon className="size-3" aria-hidden /> {c.memberCount} {c.memberCount === 1 ? "member" : "members"}
+                  <UsersIcon className="size-3" aria-hidden />{" "}
+                  {c.memberCount === 1 ? t("1 member") : t("{n} members", { n: c.memberCount })}
                 </button>
               ) : null}
               {c.purpose ? <span className="truncate">· {c.purpose}</span> : null}
-              {c.archived ? <span className="font-medium text-warning">· Archived</span> : null}
+              {c.archived ? <span className="font-medium text-warning">· {t("Archived")}</span> : null}
             </p>
           </div>
+          <CallButtons c={c} />
           {canAdd ? (
-            <Button variant="ghost" size="icon-sm" aria-label="Add people" onClick={() => setAdding(true)}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Add people")} onClick={() => setAdding(true)}>
               <UserPlusIcon />
             </Button>
           ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={isMuted(c) ? t("Notifications (muted)") : t("Notifications")}
+                className={isMuted(c) ? "text-muted-foreground" : undefined}
+              >
+                <NotifyIcon c={c} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <NotifyMenuItems c={c} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <AssistantButton conversationId={c.id} canDraft={canPost} canAddTodos={!c.archived} />
           <PinsButton conversationId={c.id} />
           <Button
             variant={infoOpen ? "secondary" : "ghost"}
             size="icon-sm"
-            aria-label="Conversation details"
+            aria-label={t("Conversation details")}
             aria-pressed={infoOpen}
             onClick={() => {
               setThread(null);
@@ -171,6 +204,7 @@ export function ConversationView({
             <InfoIcon />
           </Button>
         </header>
+        <ActiveCallBanner c={c} />
         <MessageList
           key={c.id}
           conversation={c}
@@ -184,7 +218,9 @@ export function ConversationView({
         <TypingIndicator conversationId={c.id} />
         <Composer
           conversationId={c.id}
-          placeholder={c.kind === "SELF" ? "Jot something down" : `Message ${isChannel ? `#${c.name}` : c.name}`}
+          placeholder={
+            c.kind === "SELF" ? t("Jot something down") : t("Message {name}", { name: isChannel ? `#${c.name}` : c.name })
+          }
           disabledReason={disabledReason}
           allowSpecialMentions={isChannel}
         />
@@ -208,6 +244,7 @@ export function ConversationView({
           <ChannelInfo
             conversation={c}
             members={members}
+            canAdd={canAdd}
             isWorkspaceManager={isWorkspaceManager}
             onClose={() => setInfoOpen(false)}
             onAddPeople={() => setAdding(true)}

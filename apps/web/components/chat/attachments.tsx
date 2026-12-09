@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useState } from "react";
+import { useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { fileUrl, isOpenable, isPreviewableImage } from "@/lib/chat/uploads";
 import { cn } from "@/lib/utils";
@@ -58,10 +59,11 @@ export function ScanBadge({ a }: { a: AttachmentDTO }) {
 /** A non-image file (or an image still being checked) as a card with a download button. */
 export function FileCard({ a, onRemove, progress }: { a: AttachmentDTO; onRemove?: () => void; progress?: number }) {
   const { slug } = useChat();
-  const open = isOpenable(a);
+  const restricted = useRestrictions(a.conversationId).download;
+  const open = isOpenable(a) && !restricted;
   return (
     <div
-      className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-background p-2 text-left"
+      className="flex w-64 max-w-full items-center gap-3 rounded-lg border bg-background p-2 text-start"
       data-testid="attachment"
     >
       <FileTypeIcon mime={a.mime} className="size-8 shrink-0 text-muted-foreground" />
@@ -147,6 +149,7 @@ export function Lightbox({
 }) {
   const { slug } = useChat();
   const a = index !== null ? images[index] : undefined;
+  const restricted = useRestrictions(images[0]?.conversationId).download;
   const go = (d: number) => {
     if (index === null || images.length < 2) return;
     onIndex((index + d + images.length) % images.length);
@@ -158,8 +161,9 @@ export function Lightbox({
         <DialogPrimitive.Content
           className="fixed inset-0 z-50 flex flex-col text-white outline-none"
           onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") go(-1);
-            if (e.key === "ArrowRight") go(1);
+            // Arrow keys follow reading direction: "back" points right in right-to-left languages.
+            const back = document.documentElement.dir === "rtl" ? "ArrowRight" : "ArrowLeft";
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(e.key === back ? -1 : 1);
           }}
         >
           {a ? (
@@ -171,14 +175,16 @@ export function Lightbox({
                   {images.length > 1 ? `${(index ?? 0) + 1} / ${images.length} · ` : ""}
                   {fileSize(a.size)}
                 </span>
-                <a
-                  href={fileUrl(slug, a.id, { download: true })}
-                  className="rounded-md p-2 hover:bg-white/10"
-                  aria-label="Download"
-                  title="Download"
-                >
-                  <DownloadIcon className="size-5" />
-                </a>
+                {restricted ? null : (
+                  <a
+                    href={fileUrl(slug, a.id, { download: true })}
+                    className="rounded-md p-2 hover:bg-white/10"
+                    aria-label="Download"
+                    title="Download"
+                  >
+                    <DownloadIcon className="size-5" />
+                  </a>
+                )}
                 <DialogPrimitive.Close className="rounded-md p-2 hover:bg-white/10" aria-label="Close">
                   <XIcon className="size-5" />
                 </DialogPrimitive.Close>
@@ -196,24 +202,24 @@ export function Lightbox({
                     <button
                       type="button"
                       aria-label="Previous image"
-                      className="absolute left-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
+                      className="absolute start-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
                       onClick={(e) => {
                         e.stopPropagation();
                         go(-1);
                       }}
                     >
-                      <ChevronLeftIcon className="size-6" />
+                      <ChevronLeftIcon className="size-6 rtl:-scale-x-100" />
                     </button>
                     <button
                       type="button"
                       aria-label="Next image"
-                      className="absolute right-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
+                      className="absolute end-3 rounded-full bg-black/50 p-2 hover:bg-black/70"
                       onClick={(e) => {
                         e.stopPropagation();
                         go(1);
                       }}
                     >
-                      <ChevronRightIcon className="size-6" />
+                      <ChevronRightIcon className="size-6 rtl:-scale-x-100" />
                     </button>
                   </>
                 ) : null}

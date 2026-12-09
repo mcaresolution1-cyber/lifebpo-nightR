@@ -60,5 +60,27 @@ jobs:
         env:
           BETTER_AUTH_SECRET: ci-build-secret-0123456789abcdefghij
           ALLOWED_EMAIL_DOMAINS: acme.test
+      - name: Start LiveKit dev server (for call tests)
+        run: docker run -d --name livekit --network host livekit/livekit-server:v1.8 --dev --bind 0.0.0.0
       - run: pnpm --filter @teamhub/web exec playwright install --with-deps chromium
       - run: pnpm e2e
+        env:
+          E2E_LIVEKIT_URL: ws://localhost:7880
+      - name: Backup and restore drill (on the database the end-to-end tests filled)
+        # Use the client tools that match the server, as the backup container does; newer
+        # pg_dump writes settings (transaction_timeout) that a 16 server rejects on restore.
+        run: |
+          # pg_dump, pg_restore and psql from the postgres:16 image, run as this user on the host network.
+          shims="$(mktemp -d)"
+          for tool in pg_dump pg_restore psql; do
+            printf '#!/bin/sh\nexec docker run --rm --network host --user "%s" -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -v /tmp:/tmp -v "$PWD:$PWD" -w "$PWD" postgres:16-alpine %s "$@"\n' "$(id -u):$(id -g)" "$tool" > "$shims/$tool"
+            chmod +x "$shims/$tool"
+          done
+          export PATH="$shims:$PATH"
+          pg_dump --version
+          infra/backup/test-restore.sh
+        env:
+          PGHOST: localhost
+          PGUSER: teamhub
+          PGPASSWORD: teamhub
+          SOURCE_DB: teamhub_e2e
