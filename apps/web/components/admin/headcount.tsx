@@ -2,11 +2,14 @@
 
 import type { HeadcountRow } from "@teamhub/core";
 import { ROLE_LABEL, ROLES } from "@teamhub/core/permissions";
-import { DownloadIcon, PencilIcon } from "lucide-react";
+import { BuildingIcon, DownloadIcon, HouseIcon, PencilIcon, SearchXIcon, UsersIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatCard } from "@/components/ui/stat-card";
+import { MemberStatePill, RolePill } from "@/components/ui/status";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
+import { UserAvatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -52,7 +55,7 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
           onChange={(e) => setQ(e.target.value)}
           className="w-60"
         />
-        <NativeSelect aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+        <NativeSelect className="w-auto min-w-36" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="">All roles</option>
           {ROLES.map((r) => (
             <option key={r} value={r}>
@@ -60,24 +63,34 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
             </option>
           ))}
         </NativeSelect>
-        <NativeSelect aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)}>
+        <NativeSelect
+          className="w-auto min-w-36"
+          aria-label="Location"
+          value={location}
+          onChange={(e) => setLocation(e.target.value)}
+        >
           <option value="">Office and WFH</option>
           <option value="OFFICE">Office</option>
           <option value="WFH">Work from home</option>
         </NativeSelect>
-        <NativeSelect aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)}>
+        <NativeSelect className="w-auto min-w-36" aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)}>
           <option value="">All departments</option>
           {depts.map((d) => (
             <option key={d}>{d}</option>
           ))}
         </NativeSelect>
-        <NativeSelect aria-label="Campaign" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
+        <NativeSelect
+          className="w-auto min-w-36"
+          aria-label="Campaign"
+          value={campaign}
+          onChange={(e) => setCampaign(e.target.value)}
+        >
           <option value="">All campaigns</option>
           {campaigns.map((c) => (
             <option key={c}>{c}</option>
           ))}
         </NativeSelect>
-        <NativeSelect aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <NativeSelect className="w-auto min-w-36" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="ACTIVE">Active</option>
           <option value="DEACTIVATED">Deactivated</option>
           <option value="">Everyone</option>
@@ -90,11 +103,13 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
           </Button>
         ) : null}
       </div>
-      <p className="text-sm text-muted-foreground" aria-live="polite">
-        {shown.length} {shown.length === 1 ? "person" : "people"} · {shown.length - wfh} in office · {wfh} working from home
-      </p>
-      <div className="overflow-x-auto rounded-md border">
-        <table className="w-full text-sm" data-testid="headcount-table">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3" aria-live="polite">
+        <StatCard label={shown.length === 1 ? "Person" : "People"} icon={UsersIcon} value={shown.length} />
+        <StatCard label="In office" icon={BuildingIcon} tone="info" value={shown.length - wfh} />
+        <StatCard label="Working from home" icon={HouseIcon} tone="highlight" value={wfh} />
+      </div>
+      <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+        <table className="data-table zebra w-full text-sm" data-testid="headcount-table">
           <thead className="bg-muted text-xs text-muted-foreground">
             <tr>
               {["Name", "Role", "Location", "Extension", "Department", "Campaign", "Status", "Joined", ""].map((h) => (
@@ -108,13 +123,18 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
             {shown.map((r) => (
               <tr key={r.userId} className="border-t">
                 <td className="px-3 py-2">
-                  <div className="font-medium">{r.name}</div>
-                  <div className="text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2 font-medium whitespace-nowrap">
+                    <UserAvatar name={r.name} image={null} className="size-7 rounded-full" />
+                    {r.name}
+                  </div>
+                  <div className="text-xs whitespace-nowrap text-muted-foreground">
                     {r.email}
                     {r.jobTags.length ? ` · ${r.jobTags.join(", ")}` : ""}
                   </div>
                 </td>
-                <td className="px-3 py-2">{ROLE_LABEL[r.role]}</td>
+                <td className="px-3 py-2">
+                  <RolePill role={r.role}>{ROLE_LABEL[r.role]}</RolePill>
+                </td>
                 <td className="px-3 py-2">
                   {r.location === "WFH" ? "WFH" : "Office"}
                   {r.sites.length ? <div className="text-xs text-muted-foreground">{r.sites.join(", ")}</div> : null}
@@ -123,13 +143,9 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
                 <td className="px-3 py-2">{r.departments.join(", ") || "—"}</td>
                 <td className="px-3 py-2">{r.campaigns.join(", ") || "—"}</td>
                 <td className="px-3 py-2">
-                  {r.status === "ACTIVE" ? (
-                    <Badge variant="secondary">Active</Badge>
-                  ) : (
-                    <Badge variant="outline">Deactivated</Badge>
-                  )}
+                  <MemberStatePill active={r.status === "ACTIVE"} />
                 </td>
-                <td className="px-3 py-2 tabular-nums">{r.joinedOn}</td>
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums">{r.joinedOn}</td>
                 <td className="px-3 py-2">
                   {r.editable ? (
                     <Button size="icon-sm" variant="ghost" aria-label={`Edit ${r.name}`} onClick={() => setEditing(r)}>
@@ -141,8 +157,8 @@ export function Headcount({ slug, rows, canExport }: { slug: string; rows: Row[]
             ))}
             {shown.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
-                  Nobody matches these filters.
+                <td colSpan={9} className="p-4">
+                  <EmptyState compact icon={SearchXIcon} title="Nobody matches these filters." />
                 </td>
               </tr>
             ) : null}

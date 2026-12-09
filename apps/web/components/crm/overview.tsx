@@ -2,7 +2,21 @@
 
 import { type CrmRoleName, type LeadSummaryDTO, money } from "@teamhub/core/crm-types";
 import { useQuery } from "@tanstack/react-query";
-import { BellIcon, PlusIcon, UserCheckIcon, UsersIcon } from "lucide-react";
+import {
+  BadgeCheckIcon,
+  BellIcon,
+  ClipboardListIcon,
+  FileTextIcon,
+  FileSearchIcon,
+  PhoneCallIcon,
+  PlusIcon,
+  UserCheckIcon,
+  UsersIcon,
+} from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { LiveDot } from "@/components/ui/live-dot";
+import { StatCard } from "@/components/ui/stat-card";
+import type { Tone } from "@/components/ui/status-pill";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Page, PageHeader } from "@/components/ui/page";
@@ -27,40 +41,34 @@ export function CrmOverview({ slug, role }: { slug: string; role: CrmRoleName })
     refetchInterval: 60_000,
   });
   const d = q.data;
-  const cards = [
-    { label: "All leads", value: d?.cards.all },
-    { label: "Ready to review", value: d?.cards.ready },
-    { label: "Verified", value: d?.cards.verified },
-    { label: "Follow-ups", value: d?.cards.followUps },
+  const cards: { label: string; value: number | undefined; icon: typeof UsersIcon; tone: Tone }[] = [
+    { label: "All leads", value: d?.cards.all, icon: ClipboardListIcon, tone: "primary" },
+    { label: "Ready to review", value: d?.cards.ready, icon: FileSearchIcon, tone: "warning" },
+    { label: "Verified", value: d?.cards.verified, icon: BadgeCheckIcon, tone: "info" },
+    { label: "Follow-ups", value: d?.cards.followUps, icon: PhoneCallIcon, tone: "highlight" },
   ];
   return (
     <Page size="wide">
       <PageHeader title="Overview" description="Live view of the applications you can see.">
         {role !== "WRITER" ? (
-          <Button asChild className="bg-emerald-700 text-white hover:bg-emerald-700/90">
+          <Button asChild>
             <Link href={`/w/${slug}/crm/new`}>
               <PlusIcon /> New application
             </Link>
           </Button>
         ) : null}
       </PageHeader>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {cards.map((c) => (
-          <div key={c.label} className="rounded-lg border bg-card p-4">
-            <p className="text-xs text-muted-foreground">{c.label}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">{c.value ?? "—"}</p>
-          </div>
+          <StatCard key={c.label} label={c.label} value={c.value ?? 0} icon={c.icon} tone={c.tone} />
         ))}
       </div>
       <div
-        className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-slate-900 px-4 py-2.5 text-sm text-slate-100"
+        className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border bg-rail px-4 py-3 text-sm text-rail-foreground shadow-card"
         aria-live="polite"
       >
-        <span className="inline-flex items-center gap-2">
-          <span className="relative flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-          </span>
+        <span className="inline-flex items-center gap-2 font-semibold text-[oklch(0.8_0.15_150)]">
+          <LiveDot />
           Live
         </span>
         <span className="inline-flex items-center gap-1.5">
@@ -73,11 +81,11 @@ export function CrmOverview({ slug, role }: { slug: string; role: CrmRoleName })
           <BellIcon className="size-4" /> {d?.cards.followUps ?? 0} follow-ups open
         </span>
       </div>
-      <section className="grid gap-2">
-        <h2 className="text-sm font-semibold">Latest applications</h2>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-xs text-muted-foreground">
+      <section className="grid gap-3">
+        <h2 className="text-base font-semibold">Latest applications</h2>
+        <div className="max-h-[70vh] overflow-auto rounded-xl border bg-card shadow-card">
+          <table className="data-table zebra w-full text-sm">
+            <thead>
               <tr>
                 <th className="px-3 py-2 text-start font-medium">Lead ID</th>
                 <th className="px-3 py-2 text-start font-medium">Client</th>
@@ -89,8 +97,13 @@ export function CrmOverview({ slug, role }: { slug: string; role: CrmRoleName })
             </thead>
             <tbody>
               {d?.latest.map((l) => (
-                <tr key={l.id} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => setOpen(l.id)}>
-                  <td className="px-3 py-2 font-mono text-xs">{l.id}</td>
+                <tr key={l.id} className="cursor-pointer border-t" onClick={() => setOpen(l.id)}>
+                  <td className="px-3 py-2 font-mono text-xs">
+                    <span className="inline-flex items-center gap-2">
+                      <FileTextIcon className="size-4 text-muted-foreground" aria-hidden />
+                      {l.id}
+                    </span>
+                  </td>
                   <td className="max-w-48 truncate px-3 py-2">{l.clientName || "Unnamed"}</td>
                   <td className="px-3 py-2">
                     <StatusBadge lead={l} />
@@ -106,8 +119,21 @@ export function CrmOverview({ slug, role }: { slug: string; role: CrmRoleName })
               ))}
               {d && d.latest.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-10 text-center text-muted-foreground">
-                    No applications yet.
+                  <td colSpan={6} className="p-4">
+                    <EmptyState
+                      icon={FileTextIcon}
+                      title="No applications yet"
+                      description="Applications you create or are assigned appear here as soon as they are saved."
+                      action={
+                        role !== "WRITER" ? (
+                          <Button asChild>
+                            <Link href={`/w/${slug}/crm/new`}>
+                              <PlusIcon /> New application
+                            </Link>
+                          </Button>
+                        ) : null
+                      }
+                    />
                   </td>
                 </tr>
               ) : null}

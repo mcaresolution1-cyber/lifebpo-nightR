@@ -43,7 +43,18 @@ export interface LeaderboardDTO {
   previousTotal: number;
   /** True when the comparison covers only the days so far. */
   partial: boolean;
-  rows: { userId: string; name: string; image: string | null; value: number; previous: number; rank: number }[];
+  rows: {
+    userId: string;
+    name: string;
+    image: string | null;
+    value: number;
+    previous: number;
+    rank: number;
+    /** Daily values for trendDays (read-only, from the same results; for the small trend line). */
+    trend: number[];
+  }[];
+  /** The days the trend covers: the period's days so far, or the last 7 days for a day board. */
+  trendDays: string[];
 }
 
 export interface ScoreSheetDTO {
@@ -184,6 +195,23 @@ async function sums(teamId: string, metric: TargetMetric, userIds: string[], fro
 
 const dayDate = (day: string) => new Date(`${day}T00:00:00Z`);
 
+/** Each person's value per day over [from, to). */
+async function daily(teamId: string, metric: TargetMetric, userIds: string[], days: string[]) {
+  const out = new Map<string, number[]>(userIds.map((id) => [id, days.map(() => 0)]));
+  if (!userIds.length || !days.length) return out;
+  const rows = await prisma.score.findMany({
+    where: { teamId, metric, userId: { in: userIds }, day: { gte: dayDate(days[0]!), lte: dayDate(days[days.length - 1]!) } },
+    select: { userId: true, day: true, value: true },
+  });
+  const index = new Map(days.map((d, i) => [d, i]));
+  for (const r of rows) {
+    const i = index.get(r.day.toISOString().slice(0, 10));
+    const list = out.get(r.userId);
+    if (i !== undefined && list) list[i] = (list[i] ?? 0) + r.value;
+  }
+  return out;
+}
+
 export async function leaderboard(actor: Actor, input: unknown, now = new Date()): Promise<LeaderboardDTO> {
   const q = boardQuery.safeParse(input);
   if (!q.success) throw invalid("Choose a team.");
@@ -204,12 +232,23 @@ export async function leaderboard(actor: Actor, input: unknown, now = new Date()
 
   const people = await teamPeople(actor, teamId);
   const ids = people.map((p) => p.userId);
-  const [current, previous] = await Promise.all([
+  // Trend: the period's days up to today (a day board shows the 7 days ending on it).
+  const trendFrom = period === "DAY" ? addDays(from, -6) : from;
+  const trendTo = period === "DAY" ? to : addDays(today, 1) < to ? addDays(today, 1) : to;
+  const trendDays: string[] = [];
+  for (let d = trendFrom; d < trendTo && trendDays.length < 31; d = addDays(d, 1)) trendDays.push(d);
+  const [current, previous, trends] = await Promise.all([
     sums(teamId, metric, ids, from, to),
     sums(teamId, metric, ids, prevFrom, prevTo),
+    daily(teamId, metric, ids, trendDays),
   ]);
   const sorted = people
-    .map((p) => ({ ...p, value: current.get(p.userId) ?? 0, previous: previous.get(p.userId) ?? 0 }))
+    .map((p) => ({
+      ...p,
+      value: current.get(p.userId) ?? 0,
+      previous: previous.get(p.userId) ?? 0,
+      trend: trends.get(p.userId) ?? [],
+    }))
     .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
   // Ties share a rank (1, 2, 2, 4).
   const rows = sorted.map((r) => ({ ...r, rank: sorted.findIndex((x) => x.value === r.value) + 1 }));
@@ -225,6 +264,7 @@ export async function leaderboard(actor: Actor, input: unknown, now = new Date()
     previousTotal: rows.reduce((s, r) => s + r.previous, 0),
     partial,
     rows,
+    trendDays,
   };
 }
 

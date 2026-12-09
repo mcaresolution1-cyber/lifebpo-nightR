@@ -1,6 +1,8 @@
 "use client";
 
+import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useLocale } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 
@@ -43,7 +45,7 @@ export function Tabs<T extends string>({
 }: {
   value: T;
   onChange: (v: T) => void;
-  tabs: { value: T; label: string }[];
+  tabs: { value: T; label: string; icon?: LucideIcon }[];
   label: string;
 }) {
   return (
@@ -55,12 +57,13 @@ export function Tabs<T extends string>({
           aria-pressed={value === tab.value}
           onClick={() => onChange(tab.value)}
           className={cn(
-            "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
+            "-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors [&_svg]:size-4",
             value === tab.value
               ? "border-primary text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
           )}
         >
+          {tab.icon ? <tab.icon aria-hidden /> : null}
           {tab.label}
         </button>
       ))}
@@ -68,8 +71,19 @@ export function Tabs<T extends string>({
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">{children}</p>;
+/** A compact empty state: icon, the message, optional help and action. */
+export function Empty({
+  children,
+  icon,
+  description,
+  action,
+}: {
+  children: ReactNode;
+  icon?: LucideIcon;
+  description?: ReactNode;
+  action?: ReactNode;
+}) {
+  return <EmptyState compact icon={icon} title={children} description={description} action={action} />;
 }
 
 /** Compact segmented choice (radio group): for two to four short options such as a measure or a period. */
@@ -82,12 +96,12 @@ export function Segmented<T extends string>({
 }: {
   value: T;
   onChange: (v: T) => void;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; icon?: LucideIcon }[];
   label: string;
   className?: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("inline-flex h-9 rounded-md bg-muted p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} className={cn("inline-flex h-9 gap-1 rounded-full bg-muted p-1", className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -96,10 +110,13 @@ export function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "flex-1 rounded-[5px] px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-            value === o.value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            "inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring [&_svg]:size-3.5",
+            value === o.value
+              ? "bg-card font-semibold text-foreground shadow-card"
+              : "text-muted-foreground hover:text-foreground",
           )}
         >
+          {o.icon ? <o.icon aria-hidden /> : null}
           {o.label}
         </button>
       ))}

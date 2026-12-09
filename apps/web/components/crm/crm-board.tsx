@@ -3,9 +3,13 @@
 import type { CrmBoardDTO } from "@teamhub/core";
 import { money } from "@teamhub/core/crm-types";
 import { useQuery } from "@tanstack/react-query";
-import { TrophyIcon } from "lucide-react";
+import { BadgeDollarSignIcon, FileTextIcon, HandshakeIcon, PenLineIcon, TrophyIcon, UsersIcon } from "lucide-react";
+import { LayoutGroup } from "motion/react";
 import { useState } from "react";
-import { Segmented } from "@/components/ops/common";
+import { Empty, Segmented } from "@/components/ops/common";
+import { Podium, useCelebrations } from "@/components/ops/podium";
+import { LiveDot } from "@/components/ui/live-dot";
+import { StatCard } from "@/components/ui/stat-card";
 import { UserAvatar } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Page, PageHeader } from "@/components/ui/page";
@@ -15,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { crmApi } from "./crm-api";
 
 type Period = "today" | "week" | "month" | "custom";
-const MEDAL = ["bg-amber-400 text-amber-950", "bg-slate-300 text-slate-900", "bg-orange-300 text-orange-950"];
+const MEDAL = ["bg-gold text-[oklch(0.3_0.06_80)]", "bg-silver text-slate-900", "bg-bronze text-white"];
 
 /** Sales leaderboard: closers ranked by deals closed (then premium); writing agents alongside. No client data. */
 export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
@@ -33,8 +37,32 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
     refetchInterval: 60_000,
   });
   const d = q.data;
-  const top = d?.closers[0];
   const maxClosed = Math.max(1, ...(d?.closers.map((r) => r.closed) ?? [0]));
+  const podium =
+    tab === "closers"
+      ? (d?.closers ?? [])
+          .filter((r) => r.closed > 0)
+          .slice(0, 3)
+          .map((r) => ({
+            id: r.userId,
+            name: r.name,
+            image: r.image,
+            rank: r.rank,
+            value: r.closed,
+            caption: `${r.closed === 1 ? "deal" : "deals"} · ${money(r.premiumCents)}/mo${r.conversion != null ? ` · ${r.conversion}% conversion` : ""}`,
+          }))
+      : (d?.writers ?? [])
+          .filter((r) => r.closed > 0 || r.handled > 0)
+          .slice(0, 3)
+          .map((r) => ({
+            id: r.userId,
+            name: r.name,
+            image: r.image,
+            rank: r.rank,
+            value: r.closed,
+            caption: `closed · ${r.handled} handled`,
+          }));
+  const celebrate = useCelebrations(`${qs}:${tab}`, d ? podium.map((p) => p.id) : undefined);
 
   return (
     <Page size="wide">
@@ -45,7 +73,11 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
             ? `${d.from === d.to ? d.from : `${d.from} to ${d.to}`} · business days in ${d.timeZone}`
             : "Deals closed by each closer."
         }
-      />
+      >
+        <span className="inline-flex h-7 items-center gap-2 rounded-full bg-success/14 px-3 text-xs font-semibold text-success">
+          <LiveDot /> Live
+        </span>
+      </PageHeader>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label="Period"
@@ -74,11 +106,16 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
         </NativeSelect>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Deals closed" value={d?.totals.closed} />
-        <Stat label="Monthly premium closed" value={d ? money(d.totals.premiumCents) : undefined} />
-        <Stat label="Applications submitted" value={d?.totals.submitted} />
-        <Stat label="Top closer" value={top && top.closed ? top.name : "—"} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="Deals closed" icon={HandshakeIcon} tone="success" value={d?.totals.closed ?? 0} />
+        <StatCard
+          label="Monthly premium closed"
+          icon={BadgeDollarSignIcon}
+          tone="highlight"
+          value={d?.totals.premiumCents ?? 0}
+          format={(n) => money(Math.round(n))}
+        />
+        <StatCard label="Applications submitted" icon={FileTextIcon} tone="info" value={d?.totals.submitted ?? 0} />
       </div>
 
       <Segmented
@@ -86,15 +123,27 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
         value={tab}
         onChange={setTab}
         options={[
-          { value: "closers", label: "Closers" },
-          { value: "writers", label: "Writing agents" },
+          { value: "closers", label: "Closers", icon: UsersIcon },
+          { value: "writers", label: "Writing agents", icon: PenLineIcon },
         ]}
       />
 
-      <div className="overflow-x-auto rounded-lg border">
+      <LayoutGroup id={`crm-board-${tab}`}>
+        {d ? (
+          podium.length ? (
+            <Podium label="Podium" entries={podium} celebrate={celebrate} />
+          ) : (
+            <Empty icon={TrophyIcon} description="The podium fills up as deals are closed in this period.">
+              No deals closed yet
+            </Empty>
+          )
+        ) : null}
+      </LayoutGroup>
+
+      <div className="max-h-[70vh] overflow-auto rounded-xl border bg-card shadow-card">
         {tab === "closers" ? (
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-xs text-muted-foreground">
+          <table className="data-table zebra w-full text-sm">
+            <thead>
               <tr>
                 <th className="w-12 px-3 py-2 text-start font-medium">#</th>
                 <th className="px-3 py-2 text-start font-medium">Closer</th>
@@ -107,7 +156,7 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
             </thead>
             <tbody>
               {d?.closers.map((r) => (
-                <tr key={r.userId} className={cn("border-t", r.userId === myId && "bg-emerald-50/70 dark:bg-emerald-950/30")}>
+                <tr key={r.userId} className={cn("border-t", r.userId === myId && "!bg-primary/10")}>
                   <td className="px-3 py-2">
                     <Rank rank={r.rank} has={r.closed > 0} />
                   </td>
@@ -122,7 +171,7 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
                       <span className="w-6 text-end font-semibold tabular-nums">{r.closed || "–"}</span>
                       <span className="h-2 w-full max-w-40 rounded-full bg-muted">
                         <span
-                          className="block h-2 rounded-full bg-emerald-600"
+                          className="block h-2 rounded-full bg-success transition-[width] duration-500 motion-reduce:transition-none"
                           style={{ width: `${(r.closed / maxClosed) * 100}%` }}
                         />
                       </span>
@@ -140,8 +189,8 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
             </tbody>
           </table>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-xs text-muted-foreground">
+          <table className="data-table zebra w-full text-sm">
+            <thead>
               <tr>
                 <th className="w-12 px-3 py-2 text-start font-medium">#</th>
                 <th className="px-3 py-2 text-start font-medium">Writing agent</th>
@@ -153,7 +202,7 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
             </thead>
             <tbody>
               {d?.writers.map((r) => (
-                <tr key={r.userId} className={cn("border-t", r.userId === myId && "bg-emerald-50/70 dark:bg-emerald-950/30")}>
+                <tr key={r.userId} className={cn("border-t", r.userId === myId && "!bg-primary/10")}>
                   <td className="px-3 py-2">
                     <Rank rank={r.rank} has={r.closed > 0 || r.handled > 0} />
                   </td>
@@ -190,15 +239,6 @@ function duration(min: number) {
   return h < 48 ? `${h} h ${min % 60} min` : `${Math.round(h / 24)} days`;
 }
 
-function Stat({ label, value }: { label: string; value: string | number | undefined }) {
-  return (
-    <div className="rounded-lg border bg-card p-4">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 truncate text-xl font-semibold tabular-nums">{value ?? "—"}</p>
-    </div>
-  );
-}
-
 function Rank({ rank, has }: { rank: number; has: boolean }) {
   if (!has) return <span className="text-muted-foreground">–</span>;
   if (rank <= 3)
@@ -213,8 +253,8 @@ function Rank({ rank, has }: { rank: number; has: boolean }) {
 function EmptyRow({ cols }: { cols: number }) {
   return (
     <tr>
-      <td colSpan={cols} className="px-3 py-10 text-center text-muted-foreground">
-        Nobody on this leaderboard yet.
+      <td colSpan={cols} className="p-4">
+        <Empty icon={UsersIcon}>Nobody on this leaderboard yet.</Empty>
       </td>
     </tr>
   );

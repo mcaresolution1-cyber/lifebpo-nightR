@@ -1,5 +1,7 @@
 "use client";
 
+import { MailIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { JOB_TITLES, toJobTitle } from "@teamhub/core/job-titles";
 import { canAssignRole, canManageMember, ROLE_LABEL, ROLES } from "@teamhub/core/permissions";
 import type { Role } from "@teamhub/db";
@@ -15,6 +17,7 @@ import {
 } from "@/app/w/[slug]/actions";
 import { UserAvatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { MemberStatePill, RolePill } from "@/components/ui/status";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { NativeSelect } from "@/components/ui/select";
@@ -80,7 +83,12 @@ export function MembersAdmin({
             Pending invites ({invites.length})
           </h3>
           {invites.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No pending invites.</p>
+            <EmptyState
+              compact
+              icon={MailIcon}
+              title="No pending invites"
+              description="Invites you send appear here until they are accepted."
+            />
           ) : (
             <ul className="divide-y rounded-lg border">
               {invites.map((inv) => (
@@ -112,19 +120,22 @@ export function MembersAdmin({
         <h3 id="members" className="font-semibold">
           Members ({members.length})
         </h3>
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-card">
           {members.map((m) => {
             const manageable = canManage && m.userId !== actorId && canManageMember(actorRole, m.role);
             const roleOptions = ROLES.filter((r) => r === m.role || canAssignRole(actorRole, r));
             const tagsEditable = canManage && (m.userId === actorId || manageable);
             return (
-              <li key={m.userId} className="grid gap-3 p-3 md:grid-cols-[1fr_auto] md:items-center">
+              <li
+                key={m.userId}
+                className="grid gap-3 p-3 transition-colors hover:bg-primary/5 sm:px-4 md:grid-cols-[1fr_auto] md:items-center"
+              >
                 <div className="flex min-w-0 items-center gap-3">
                   <UserAvatar name={m.name} image={m.image} />
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 truncate text-sm font-medium">
                       {m.name}
-                      {m.status === "DEACTIVATED" ? <Badge variant="destructive">Deactivated</Badge> : null}
+                      {m.status === "DEACTIVATED" ? <MemberStatePill active={false} /> : null}
                       {m.userId === actorId ? <Badge variant="outline">You</Badge> : null}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">{m.email}</p>
@@ -184,7 +195,7 @@ export function MembersAdmin({
                       ))}
                     </NativeSelect>
                   ) : (
-                    <Badge variant={m.role === "OWNER" ? "default" : "secondary"}>{ROLE_LABEL[m.role]}</Badge>
+                    <RolePill role={m.role}>{ROLE_LABEL[m.role]}</RolePill>
                   )}
                   {manageable ? (
                     <>

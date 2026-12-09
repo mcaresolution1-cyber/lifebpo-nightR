@@ -13,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/chat/api-client";
 import { keys } from "@/lib/chat/keys";
 import { useChat } from "@/lib/chat/realtime-provider";
-import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
+import { RolePill } from "@/components/ui/status";
+import { SearchXIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import type { ShellMember } from "./types";
 import { useT } from "@/lib/i18n/client";
@@ -58,7 +60,9 @@ export function MemberList({ members, autoFocus = false }: { members: ShellMembe
           <MemberRow key={m.userId} m={m} />
         ))}
         {filtered.length === 0 ? (
-          <li className="px-2 py-6 text-center text-sm text-muted-foreground">{t("No one matches.")}</li>
+          <li className="px-2 py-2">
+            <EmptyState compact icon={SearchXIcon} title={t("No one matches.")} />
+          </li>
         ) : null}
       </ul>
     </div>
@@ -90,7 +94,7 @@ function MemberRow({ m }: { m: ShellMember }) {
   }
 
   return (
-    <li className="group flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
+    <li className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-primary/7">
       <span className="relative">
         <UserAvatar name={m.name} image={m.image} />
         <PresenceDot userId={m.userId} overlay />
@@ -106,7 +110,7 @@ function MemberRow({ m }: { m: ShellMember }) {
         </p>
       </div>
       <div className="flex flex-col items-end gap-1">
-        <Badge variant={m.role === "OWNER" || m.role === "ADMIN" ? "default" : "secondary"}>{t(ROLE_LABEL[m.role])}</Badge>
+        <RolePill role={m.role}>{t(ROLE_LABEL[m.role])}</RolePill>
         {m.jobTags[0] ? <span className="text-[11px] text-muted-foreground">{m.jobTags.join(", ")}</span> : null}
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={t("Message {name}", { name: m.name })} onClick={message} disabled={busy}>

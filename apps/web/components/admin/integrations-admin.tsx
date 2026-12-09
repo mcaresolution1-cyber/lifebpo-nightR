@@ -1,5 +1,6 @@
 "use client";
 
+import { EmptyState } from "@/components/ui/empty-state";
 import type { BotDTO } from "@teamhub/core";
 import { BotIcon, CopyIcon, KeyRoundIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -95,10 +96,11 @@ export function IntegrationsAdmin({
         </Button>
       </form>
       {bots.length === 0 ? (
-        <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-          No bots yet. A bot posts into the channels you add it to, from other systems: through its API token, an incoming webhook
-          URL, or by answering slash commands.
-        </p>
+        <EmptyState
+          icon={BotIcon}
+          title="No bots yet"
+          description="A bot posts into the channels you add it to, from other systems: through its API token, an incoming webhook URL, or by answering slash commands."
+        />
       ) : (
         bots.map((b) => <BotCard key={b.id} slug={slug} appUrl={appUrl} bot={b} channels={channels} onSecret={setSecret} />)
       )}

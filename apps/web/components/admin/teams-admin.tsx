@@ -1,5 +1,7 @@
 "use client";
 
+import { NetworkIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { TeamDTO } from "@teamhub/core";
 import { CrownIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -47,7 +49,7 @@ export function TeamsAdmin({ slug, teams, people }: { slug: string; teams: TeamD
             <NewTeam label={`New ${k.one}`} onCreate={(name) => call("", "POST", { kind: k.kind, name })} />
           </div>
           {teams.filter((t) => t.kind === k.kind).length === 0 ? (
-            <p className="text-sm text-muted-foreground">No {k.label.toLowerCase()} yet.</p>
+            <EmptyState compact icon={NetworkIcon} title={`No ${k.label.toLowerCase()} yet`} />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {teams

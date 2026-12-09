@@ -37,9 +37,12 @@ test("leaderboard: team leads enter results, the ranking and target follow", asy
   const owner = await userPage(browser, "owner1@acme.test");
   await sidebar(owner).getByRole("link", { name: "Leaderboard", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "Leaderboard" })).toBeVisible();
-  await owner.getByLabel("Team", { exact: true }).selectOption({ label: "Solar Day" });
+  await owner.getByRole("radiogroup", { name: "Team" }).getByRole("radio", { name: "Solar Day" }).click();
   await expect(owner.getByRole("region", { name: "Team target" })).toContainText("of 5");
-  await expect(owner.getByRole("radio", { name: "Sales" })).toHaveAttribute("aria-checked", "true");
+  await expect(owner.getByRole("radiogroup", { name: "Measure" }).getByRole("radio", { name: "Sales" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 
   // Enter a result that puts the first person on top.
   const results = owner.getByRole("region", { name: "Enter results" });
@@ -48,8 +51,9 @@ test("leaderboard: team leads enter results, the ranking and target follow", asy
   await first.fill("99");
   await expect(results.getByText("1 unsaved")).toBeVisible();
   await results.getByRole("button", { name: "Save results" }).click();
-  await expect(owner.getByRole("region", { name: "Top performer" })).toContainText(name);
-  await expect(owner.getByRole("region", { name: "Ranking" }).getByRole("row").nth(1)).toContainText(name);
+  // They take first place on the podium, and the ranked list below holds everyone else.
+  await expect(owner.getByRole("region", { name: "Podium" })).toContainText(`Place 1: ${name}`);
+  await expect(owner.getByRole("region", { name: "Ranking" })).not.toContainText(name);
 
   await owner.getByLabel("Per person").fill("2");
   await owner.getByRole("button", { name: "Save target" }).click();
