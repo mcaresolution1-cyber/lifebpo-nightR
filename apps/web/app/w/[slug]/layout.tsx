@@ -78,6 +78,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           createWorkspace: workspaces.some((w) => w.role === "OWNER"),
           createPublicChannel: can(actor, "channel.create.public"),
           createPrivateChannel: can(actor, "channel.create.private"),
+          startGroup: can(actor, "group.create"),
           postAnnouncements: can(actor, "announcement.post"),
           attendance: can(actor, "attendance.manage"),
           leaderboard: actor.role !== "GUEST",

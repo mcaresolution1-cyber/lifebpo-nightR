@@ -321,7 +321,12 @@ export function AppShell({
         <RemindersPanel currentConversationId={currentConversationId} onClose={() => setPanel(null)} />
       ) : null}
 
-      <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
+      <StartChatDialog
+        members={members}
+        canStartGroup={permissions.startGroup}
+        open={dialog === "start"}
+        onOpenChange={dialogSetter("start")}
+      />
       {canCreateChannel ? (
         <NewChannelDialog
           members={members}

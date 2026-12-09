@@ -26,6 +26,7 @@ calls with screen sharing, and the admin console with security controls and back
 | Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Assistant (Phase 8)                       |
 | Public, private and announcement channels; browse and join; channel admins; archive                |                                           |
 | Direct messages, group chats (up to 20), notes to yourself; pin and close chats                    |                                           |
+| Admin console: create channels and private groups, choose members and group admins                 |                                           |
 | Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"         |                                           |
 | Unread counts and divider, mark as unread, online / away / busy presence (auto-away)               |                                           |
 | Messages queue while offline and send on reconnect (no duplicates)                                 |                                           |
@@ -105,6 +106,13 @@ opens two hours before a rostered shift; people without a shift that day can sti
 own attendance; team leads see and plan their own teams. On the leaderboard, team leads (and managers above them)
 enter each person's sales and transfers for a day, up to two months back; everyone in the team sees the ranking for
 a day, week or month, compared with the period before, and progress toward the team's targets.
+
+Channels and groups: by default agents message one person at a time and chat in the channels they are given; team
+leads and above create private groups, start group chats and add people. Channel admins add and remove people in
+their own channels. Owners and admins see every channel and private group under Admin console → Channels and groups
+(names and members only, never messages), create one for a team without joining it, pick its admins, and add,
+remove or archive; those changes are written to the audit log. Each of these rights can be given to or taken from
+any role in Admin console → Permissions.
 
 Workflows: admins build request forms (Admin console → Workflows) with text, number, date, choice and tick-box
 fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, or the

@@ -183,9 +183,12 @@ Rooms: `user:{id}` (all of a user's devices), `conv:{id}` (members only), `ws:{i
 | Permission | Owner | Admin | HOD | Manager | Team Lead | Agent | Guest |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Send in channels they belong to | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Start DMs / group chats | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | only with members of shared channels |
+| Start one-to-one messages | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | only with members of shared channels |
+| Start group chats | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
+| Add people to public channels they are in | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
+| Manage every channel and private group (admin console) | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | Create public channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
-| Create private channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ |
+| Create private group (private channel) | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | Post in announcement channel | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ |
 | Use @channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | Use @all | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ |

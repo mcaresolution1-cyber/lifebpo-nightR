@@ -32,8 +32,11 @@ export type Scope = "all" | "dept" | "teams" | "team" | "assigned" | "self" | "n
 
 export const PERMISSIONS = {
   "channel.create.public": "Create public channels",
-  "channel.create.private": "Create private channels",
-  "dm.start": "Start DMs and group chats",
+  "channel.create.private": "Create private groups (private channels)",
+  "channel.members.add": "Add people to public channels they are in",
+  "channel.manage.any": "Manage every channel and private group (admin console)",
+  "dm.start": "Start one-to-one messages",
+  "group.create": "Start group chats with several people",
   "announcement.post": "Post in announcement channels",
   "mention.channel": "Use @channel",
   "mention.all": "Use @all",
@@ -69,8 +72,11 @@ const row = (o: Scope, a: Scope, h: Scope, m: Scope, tl: Scope, ag: Scope, g: Sc
 /** Default permission matrix (see docs/TEAMHUB_PLAN.md §5). Workspaces may override per role. */
 export const DEFAULT_MATRIX: Record<Permission, Row> = {
   "channel.create.public": row("all", "all", "all", "all", "all", "none", "none"),
-  "channel.create.private": row("all", "all", "all", "all", "all", "all", "none"),
+  "channel.create.private": row("all", "all", "all", "all", "all", "none", "none"),
+  "channel.members.add": row("all", "all", "all", "all", "all", "none", "none"),
+  "channel.manage.any": row("all", "all", "none", "none", "none", "none", "none"),
   "dm.start": row("all", "all", "all", "all", "all", "all", "assigned"),
+  "group.create": row("all", "all", "all", "all", "all", "none", "none"),
   "announcement.post": row("all", "all", "all", "none", "none", "none", "none"),
   "mention.channel": row("all", "all", "all", "all", "all", "none", "none"),
   "mention.all": row("all", "all", "all", "none", "none", "none", "none"),
