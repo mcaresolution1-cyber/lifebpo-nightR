@@ -43,7 +43,7 @@ export async function postCrmCard(workspaceId: string, slug: string, event: CrmC
     carrier: lead.carrier?.name ?? null,
     premiumCents: lead.monthlyPremiumCents,
     celebrate: event === "closed" && settings.celebrate,
-    link: `/w/${slug}/crm/applications?lead=${encodeURIComponent(lead.id)}`,
+    link: `/w/${slug}/crm?lead=${encodeURIComponent(lead.id)}`,
   };
   const msg = await prisma.$transaction(async (tx) => {
     const seq = await nextSeq(tx, channel.id);

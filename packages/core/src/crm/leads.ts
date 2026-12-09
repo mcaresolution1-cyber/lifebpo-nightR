@@ -742,10 +742,10 @@ export async function returnToCloser(actor: CrmActor, id: string, input: unknown
 
 /** Admins only: reopens a final lead (Not interested or Deal Closed). Reopening a closed deal reverses its credit. */
 export async function reopenLead(actor: CrmActor, id: string, input: unknown) {
-  const p = z.object({ reason: z.string().trim().min(3, "Give a reason for reopening.").max(1000) }).safeParse(input);
-  if (!p.success) throw invalid(p.error.issues[0]?.message ?? "Give a reason.");
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.reopen) throw forbidden();
+  const p = z.object({ reason: z.string().trim().min(3, "Give a reason for reopening.").max(1000) }).safeParse(input);
+  if (!p.success) throw invalid(p.error.issues[0]?.message ?? "Give a reason.");
   const lastFinal = await prisma.leadEvent.findFirst({
     where: { leadId: id, toStatus: lead.status, fromStatus: { not: null } },
     orderBy: { createdAt: "desc" },
@@ -869,7 +869,7 @@ async function notifyCrm(userId: string, slug: string, leadId: string, title: st
     kind: "crm",
     title,
     body,
-    url: `/w/${slug}/crm/applications?lead=${encodeURIComponent(leadId)}`,
+    url: `/w/${slug}/crm?lead=${encodeURIComponent(leadId)}`,
   }).catch(() => {});
 }
 

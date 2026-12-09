@@ -145,6 +145,36 @@ per connection, in memory. GIF search is not
 included: it needs an API key from a GIF provider and will be added as an optional integration. Search uses PostgreSQL
 full-text search behind a `SearchProvider` interface, so a dedicated engine can replace it later.
 
+## Closer CRM
+
+A separate, locked area of the app for final-expense applications, opened from **Closer CRM** in the sidebar. Only
+people given CRM access see it; everyone else gets "not found", in the page and in the API.
+
+- **Access:** a CRM admin gives each person a role (Closer, Writing Agent, Team Leader, Admin, Super Admin) and a
+  one-time access code (valid 72 hours by default). The person enters it once and chooses their own 6-digit CRM PIN.
+  The PIN unlocks the CRM on each new device and after 30 minutes idle. 5 wrong attempts lock the account until an
+  admin issues a new code. No two-factor authentication. Admins manage Closers and Writing Agents; the Super Admin
+  manages everyone.
+- **Flow:** a closer fills the one-page application (8 sections, autosaved, DNC screenshot required) and submits it.
+  It lands in Applications as "Awaiting review"; a leader or admin assigns a writing agent, who records the outcome
+  (Verified, Call again, Scheduled call, Unable to contact, Not interested, Deal closed) or returns it to the closer
+  with a reason. Follow-ups create reminders. Only admins reopen a final status. Every change is in the lead's
+  append-only audit trail.
+- **Who sees what:** closers see their own leads in full until they submit, then only a summary; writers see the
+  leads assigned to them; leaders see their team; admins see everything. CSV/PDF downloads are watermarked and logged,
+  and only the Super Admin can export full sensitive data.
+- **Data protection:** SSN, date of birth, medical notes, routing and account numbers and the DNC screenshots are
+  encrypted at rest (AES-256-GCM) with `CRM_ENCRYPTION_KEY`, shown masked, and revealed field by field (logged). Chat
+  cards, notifications and logs carry only the Lead ID, closer, carrier and premium, never client data.
+- **Chat and leaderboard:** pick a private channel under CRM Settings to get a card for each new application and
+  each closed deal. The CRM leaderboard ranks closers by deals closed, then premium (today, week, month or a range).
+
+**Set up:** `CRM_ENCRYPTION_KEY` must be in `.env` (`openssl rand -hex 32`; `setup-server.sh` adds one). **Back it up
+with your database backups**: without it, encrypted client data cannot be read. To rotate, move the old key to
+`CRM_ENCRYPTION_KEY_PREVIOUS` and set a new one. Then the workspace owner opens Admin console → Closer CRM →
+"Become the CRM Super Admin", uses the code shown there, and adds carriers, plans and people from inside the CRM.
+The development seed creates a CRM with fake data; every seeded CRM account uses PIN `582047`.
+
 ## Sign-in rules
 
 - Only addresses on `ALLOWED_EMAIL_DOMAINS` (exact match, comma-separated) can sign up or sign in. Changing the list
