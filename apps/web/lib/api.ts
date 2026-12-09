@@ -1,9 +1,9 @@
 import "server-only";
-import { type Actor, DomainError, loadActor, RateLimitError, rateLimit } from "@teamhub/core";
+import { type Actor, DomainError, loadActor, RateLimitError, rateLimit, UnauthorizedError } from "@teamhub/core";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
-import { env } from "./env";
+import { isTrustedOrigin } from "./env";
 
 type Ctx<P> = { params: Promise<P> };
 
@@ -30,7 +30,7 @@ export function workspaceRoute<P extends { slug: string }>(
     if (request.method !== "GET") {
       // CSRF defence: writes must be same-origin JSON requests.
       const origin = h.get("origin");
-      if (origin && origin !== new URL(env.appUrl).origin) return json(403, { error: "Cross-site request blocked." });
+      if (origin && !isTrustedOrigin(origin)) return json(403, { error: "Cross-site request blocked." });
       if (opts.rawBody) {
         // File uploads: a custom header forces a CORS preflight, so other sites cannot send one.
         if (!h.get("x-file-name")) return json(400, { error: "Missing file name." });
@@ -64,4 +64,34 @@ export function workspaceRoute<P extends { slug: string }>(
 
 export function asObject(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+/**
+ * Wraps a route called by other systems with a token (bot API, incoming webhooks): no session or cookies,
+ * so no CSRF check; JSON in and out, 401 for a bad token.
+ */
+export function integrationRoute<P>(handler: (args: { params: P; request: Request; body: unknown }) => Promise<unknown>) {
+  return async (request: Request, ctx: Ctx<P>) => {
+    const params = await ctx.params;
+    let body: unknown = undefined;
+    if (request.method !== "GET") {
+      if (!(request.headers.get("content-type") ?? "").includes("application/json"))
+        return json(415, { error: "Send JSON (Content-Type: application/json)." });
+      try {
+        body = await request.json();
+      } catch {
+        return json(400, { error: "Invalid JSON." });
+      }
+    }
+    try {
+      const data = await handler({ params, request, body });
+      return json(200, data ?? { ok: true });
+    } catch (e) {
+      if (e instanceof UnauthorizedError) return json(401, { error: e.message });
+      if (e instanceof RateLimitError) return json(429, { error: e.message });
+      if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
+      console.error(e);
+      return json(500, { error: "Something went wrong." });
+    }
+  };
 }

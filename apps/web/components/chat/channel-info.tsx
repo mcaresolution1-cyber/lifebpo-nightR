@@ -86,12 +86,14 @@ export function ChannelInfo({
   conversation,
   members,
   isWorkspaceManager,
+  canAdd,
   onClose,
   onAddPeople,
 }: {
   conversation: ConversationSummaryDTO;
   members: ShellMember[];
   isWorkspaceManager: boolean;
+  canAdd: boolean;
   onClose: () => void;
   onAddPeople: () => void;
 }) {
@@ -183,7 +185,7 @@ export function ChannelInfo({
           >
             {conversation.pinned ? <PinOffIcon /> : <PinIcon />} {conversation.pinned ? "Unpin" : "Pin"}
           </Button>
-          {isChannel && !conversation.archived && (conversation.visibility === "PUBLIC" || admin) ? (
+          {canAdd ? (
             <Button size="sm" variant="outline" onClick={onAddPeople}>
               <UserPlusIcon /> Add people
             </Button>

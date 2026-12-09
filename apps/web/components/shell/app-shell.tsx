@@ -12,7 +12,6 @@ import {
   HashIcon,
   ClockIcon,
   HomeIcon,
-  KanbanSquareIcon,
   TrophyIcon,
   ClipboardCheckIcon,
   MenuIcon,
@@ -160,7 +159,6 @@ export function AppShell({
     { href: base, label: t("Home"), icon: HomeIcon, exact: true },
     { href: `${base}/people`, label: t("People"), icon: UsersIcon },
     ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
-    ...(permissions.leads ? [{ href: `${base}/leads`, label: t("Leads"), icon: KanbanSquareIcon }] : []),
     ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
     ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
     ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
@@ -261,7 +259,22 @@ export function AppShell({
           <Button variant="ghost" size="icon-sm" aria-label={t("Open menu")} onClick={() => setNavOpen(true)}>
             <MenuIcon />
           </Button>
-          <span className="truncate text-sm font-semibold">{current.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{current.name}</span>
+          {/* The tools rail lives here on phones so the page keeps its full width. */}
+          <div className="flex shrink-0 items-center" role="group" aria-label={t("Tools")}>
+            {TOOLS.map((tool) => (
+              <Button
+                key={tool.id}
+                variant={panel === tool.id ? "secondary" : "ghost"}
+                size="icon-sm"
+                aria-label={t(tool.label)}
+                aria-pressed={panel === tool.id}
+                onClick={() => setPanel((p) => (p === tool.id ? null : tool.id))}
+              >
+                <tool.icon />
+              </Button>
+            ))}
+          </div>
         </div>
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}
@@ -271,7 +284,7 @@ export function AppShell({
       {panel === "directory" ? (
         <aside
           aria-label={t("Directory")}
-          className="fixed inset-y-0 end-12 z-30 flex w-[min(22rem,calc(100vw-3rem))] flex-col gap-3 border-s bg-background p-4 shadow-lg lg:static lg:shadow-none"
+          className="fixed inset-y-0 end-0 z-40 flex w-full flex-col gap-3 border-s bg-background p-4 md:end-12 md:z-30 md:w-[min(22rem,calc(100vw-3rem))] md:shadow-lg lg:static lg:shadow-none"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">{t("Directory")}</h2>
@@ -308,7 +321,12 @@ export function AppShell({
         <RemindersPanel currentConversationId={currentConversationId} onClose={() => setPanel(null)} />
       ) : null}
 
-      <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
+      <StartChatDialog
+        members={members}
+        canStartGroup={permissions.startGroup}
+        open={dialog === "start"}
+        onOpenChange={dialogSetter("start")}
+      />
       {canCreateChannel ? (
         <NewChannelDialog
           members={members}
@@ -326,7 +344,7 @@ export function AppShell({
       <IncomingCall />
       <CallWindow />
 
-      <nav aria-label={t("Tools")} className="flex w-12 shrink-0 flex-col items-center gap-1 border-s bg-sidebar py-3">
+      <nav aria-label={t("Tools")} className="hidden w-12 shrink-0 md:flex flex-col items-center gap-1 border-s bg-sidebar py-3">
         {TOOLS.map((tool) => (
           <Tooltip key={tool.id} label={tool.shortcut ? `${t(tool.label)} (${tool.shortcut})` : t(tool.label)} side="left">
             <Button

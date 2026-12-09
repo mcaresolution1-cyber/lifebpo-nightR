@@ -23,6 +23,12 @@ import { applyMessageToList, applyReceipt, setCacheUser, setMyReadSeq, upsertMes
 import { keys, type MessagesCache } from "./keys";
 import { type OutboxItem, typingKey, useConnection, useOutbox, usePresence, useTyping, useUploadStatus } from "./stores";
 
+export interface DrivePickerConfig {
+  apiKey: string;
+  clientId: string;
+  appId: string;
+}
+
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface ChatContext {
@@ -39,6 +45,12 @@ interface ChatContext {
   uploadsEnabled: boolean;
   /** False when no call server is configured: the call buttons are hidden. */
   callsEnabled: boolean;
+  /** Bot accounts in this workspace (their messages carry a "Bot" label). */
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
 }
 
 export interface ChatPermissions {
@@ -84,6 +96,11 @@ export function ChatProvider(props: {
   perms: ChatPermissions;
   uploadsEnabled: boolean;
   callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const [client] = useState(
@@ -104,6 +121,9 @@ function ChatProviderInner({
   perms,
   uploadsEnabled,
   callsEnabled,
+  botIds,
+  drivePicker,
+  assistant,
   children,
 }: {
   slug: string;
@@ -113,6 +133,11 @@ function ChatProviderInner({
   perms: ChatPermissions;
   uploadsEnabled: boolean;
   callsEnabled: boolean;
+  botIds: string[];
+  /** Google Drive picker settings, or null when not set up. */
+  drivePicker: DrivePickerConfig | null;
+  /** The AI assistant is turned on and this member may use it. */
+  assistant: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -203,7 +228,7 @@ function ChatProviderInner({
   function notify(n: NotificationDTO) {
     const p = prefsRef.current;
     // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
-    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "lead" && n.kind !== "workflow";
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "workflow";
     const lookingAtIt =
       aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
     if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
@@ -341,11 +366,7 @@ function ChatProviderInner({
     s.on("todo:deleted", () => void qc.invalidateQueries({ queryKey: ["todos", slug] }));
     s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
     s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
-    s.on("ops:changed", ({ area }) => {
-      void qc.invalidateQueries({ queryKey: keys.ops(slug, area) });
-      // Leaderboards count leads.
-      if (area === "leads") void qc.invalidateQueries({ queryKey: keys.ops(slug, "targets") });
-    });
+    s.on("ops:changed", ({ area }) => void qc.invalidateQueries({ queryKey: keys.ops(slug, area) }));
 
     // ── calls ──
     s.on("call:updated", ({ conversationId, call }) => {
@@ -447,7 +468,19 @@ function ChatProviderInner({
 
   return (
     <Ctx.Provider
-      value={{ socket, slug, myId, names, perms, uploadsEnabled, callsEnabled, flushOutbox: () => flushRef.current() }}
+      value={{
+        socket,
+        slug,
+        myId,
+        names,
+        perms,
+        uploadsEnabled,
+        callsEnabled,
+        botIds,
+        drivePicker,
+        assistant,
+        flushOutbox: () => flushRef.current(),
+      }}
     >
       {children}
     </Ctx.Provider>

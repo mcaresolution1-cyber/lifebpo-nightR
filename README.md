@@ -23,9 +23,10 @@ calls with screen sharing, and the admin console with security controls and back
 | Password reset and change (signs out other devices)                                                | Live cursors in notes                     |
 | Workspaces, workspace switcher with unread badges                                                  |                                           |
 | Roles (Owner → Guest) with a default permission matrix                                             |                                           |
-| Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Integrations, assistant (Phase 8)         |
+| Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Assistant (Phase 8)                       |
 | Public, private and announcement channels; browse and join; channel admins; archive                |                                           |
 | Direct messages, group chats (up to 20), notes to yourself; pin and close chats                    |                                           |
+| Admin console: create channels and private groups, choose members and group admins                 |                                           |
 | Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"         |                                           |
 | Unread counts and divider, mark as unread, online / away / busy presence (auto-away)               |                                           |
 | Messages queue while offline and send on reconnect (no duplicates)                                 |                                           |
@@ -63,12 +64,10 @@ calls with screen sharing, and the admin console with security controls and back
 | Nightly database and file backups with checksums; tested restore script                            |                                           |
 | Attendance: check in and out, breaks, late / absent / long-break / early-leave flags, team board   |                                           |
 | Shifts (overnight shifts supported) and a weekly roster; attendance CSV export                     |                                           |
-| Lead board: New → Verification → Validation → Closer → Converted / Rejected, history, assignee     |                                           |
-| Lead phone, birth date and address encrypted; masked by role; every reveal and export audited      |                                           |
-| Duplicate detection by phone number; stage changes post a card in the lead's channel               |                                           |
-| Number check: internal do-not-call list plus an optional lookup service; result and time saved     |                                           |
-| Leaderboards per team and campaign (leads created, conversions) with team and per-person targets   |                                           |
+| Leaderboards per team: sales and transfers entered by team leads, team and per-person targets      |                                           |
 | Workflows: request forms with ordered approval steps; My tasks and My processes; starter forms     |                                           |
+| Bots: API token, incoming webhooks, signed outgoing events, custom and built-in slash commands     |                                           |
+| Google Drive picker in the composer (optional; shares links to the chosen files)                   |                                           |
 
 Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
 tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
@@ -104,12 +103,16 @@ run daily in the `backup` service; see [infra/deploy/README.md](infra/deploy/REA
 Operations: shifts are set in the workspace's time zone (Asia/Karachi by default); a shift that ends before it
 starts runs past midnight, and check-ins after midnight count for the shift that started the evening before. Check-in
 opens two hours before a rostered shift; people without a shift that day can still check in. Agents see only their
-own attendance; team leads see and plan their own teams. Leads need `LEAD_ENCRYPTION_KEY` (the setup script makes
-one; back it up, because encrypted fields cannot be read without it). Agents see leads they created or are assigned
-to, and hand a lead on by reassigning it. Personal details stay masked until someone allowed to see them presses
-"Show personal details", which is written to the audit log, as is every export. A lead whose number is on a
-do-not-call list cannot go to the closer. To use an outside lookup service, set `NUMBER_CHECK_URL` (see
-`.env.example` for the request and answer format).
+own attendance; team leads see and plan their own teams. On the leaderboard, team leads (and managers above them)
+enter each person's sales and transfers for a day, up to two months back; everyone in the team sees the ranking for
+a day, week or month, compared with the period before, and progress toward the team's targets.
+
+Channels and groups: by default agents message one person at a time and chat in the channels they are given; team
+leads and above create private groups, start group chats and add people. Channel admins add and remove people in
+their own channels. Owners and admins see every channel and private group under Admin console → Channels and groups
+(names and members only, never messages), create one for a team without joining it, pick its admins, and add,
+remove or archive; those changes are written to the audit log. Each of these rights can be given to or taken from
+any role in Admin console → Permissions.
 
 Workflows: admins build request forms (Admin console → Workflows) with text, number, date, choice and tick-box
 fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, or the
@@ -118,6 +121,24 @@ their own request, and rejecting needs a reason. A request keeps the form and st
 workflow never changes requests already in flight. Approvers get an alert and find the request under "My tasks"; the
 requester follows it under "My processes". "Add starter workflows" adds leave, IT support, expense claim and hiring
 request forms to adjust.
+
+Integrations: admins add bots under Admin console → Integrations. A bot has its own name and posts with a "Bot"
+label, but it is not a workspace member: it never signs in, is not counted in headcount, and works only in the
+channels an admin added it to (public ones, or private ones that admin is in; members see a note when it joins).
+Other systems post through its API token (`Authorization: Bearer thb_…`, see the page for the endpoints) or an
+incoming webhook URL per channel. If the bot has an outgoing URL, new messages in its channels are POSTed there
+by the worker (retried 5 times) and its slash commands are answered from there within 5 seconds. Every request is
+signed (`X-TeamHub-Signature`, HMAC-SHA256 of timestamp and body). Outgoing URLs must be public https addresses;
+private-network addresses are refused when connecting. Built-in commands: `/help`, `/todo`, `/status`, `/mute`,
+`/unmute`. Tokens are stored hashed and shown once. The Google Drive picker appears when `GOOGLE_PICKER_API_KEY`
+and `GOOGLE_PICKER_APP_ID` are set (see `.env.example`); it shares links, and Drive keeps its own permissions.
+
+AI assistant (optional, off by default): with `ANTHROPIC_API_KEY` set and the switch on under Admin console →
+Integrations, members (not guests) get an Assistant button in each chat to summarize unread messages, draft a reply
+(placed in the message box for them to edit and send) and list action items (which can be added as to-dos). It reads
+only chats the member belongs to, and only when they ask. That chat text is sent to Anthropic's Claude API, with CNIC,
+SSN and card numbers removed first; each use is audited (`assistant.used`, without the text) and limited to 10 a minute
+per person. Check your company's policy before turning it on.
 
 Known limits so far: long message histories are paged (50 at a time) but not yet virtualized; socket rate limits are
 per connection, in memory. GIF search is not
@@ -132,6 +153,19 @@ full-text search behind a `SearchProvider` interface, so a dedicated engine can 
 - People can only invite to roles below their own; nobody can be invited as Owner except by `bootstrap:owner`.
 - Deactivating a member removes their access to that workspace on their next request.
 - No two-factor authentication (by decision for this deployment).
+
+## Try it in GitHub Codespaces (temporary test copy)
+
+Open https://codespaces.new/mcaresolution1-cyber/lifebpo-nightR?ref=claude/teamhub-phase-8-assistant (or
+**Code → Codespaces** on a branch that has `.devcontainer`) and create the codespace. On its first start,
+`infra/demo/codespace.sh` installs PostgreSQL and Redis, loads fake demo data and builds the app (about 5–10
+minutes; watch the terminal). TeamHub then opens on forwarded port 3000. Sign in as `owner1@acme.test` or
+`agent1@acme.test` with password `Demo-Password-123`. The link works only for you until you make port 3000
+public (Ports tab → right-click → Port visibility → Public); then anyone with the link can open it. If the page
+does not open, run `bash infra/demo/codespace.sh` in the codespace terminal. To get your own admin login, run
+`bash infra/demo/add-admin.sh you@yourcompany.com "Your Company"` in the codespace terminal: it allows your email
+domain, creates a workspace with you as Owner and prints a one-time link where you set your password. Stop or delete
+the codespace when done: it uses your free Codespaces hours. The demo leaves out virus scanning and calls. Never put real data in it.
 
 ## Run with Docker Compose
 

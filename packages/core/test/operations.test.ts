@@ -1,45 +1,26 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@teamhub/db";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  addDnc,
   addTeamMembers,
-  assignLead,
   attendanceBoard,
   attendanceCsv,
   checkIn,
   checkOut,
-  createChannel,
-  createLead,
   createTeam,
-  decryptField,
-  encryptField,
-  getLead,
   getRoster,
-  httpNumberCheckProvider,
-  internalDncProvider,
   leaderboard,
-  leadsCsv,
-  listLeads,
   localDay,
-  moveLead,
   myShift,
-  normalizePhone,
-  revealLead,
+  saveScores,
   saveShift,
+  scoreSheet,
   setBreak,
-  setNumberCheckProviders,
   setRoster,
   setTarget,
-  updateLead,
   zonedInstant,
 } from "../src/index";
 import { addMember, makeWorkspace } from "./helpers";
-
-beforeAll(() => {
-  process.env.LEAD_ENCRYPTION_KEY = randomBytes(32).toString("base64");
-});
-afterEach(() => setNumberCheckProviders(null));
 
 const TZ = "Asia/Karachi";
 
@@ -140,199 +121,86 @@ describe("shifts and attendance", () => {
   });
 });
 
-describe("lead personal data", () => {
-  it("encrypts fields and normalizes phone numbers", () => {
-    const enc = encryptField("1990-04-01");
-    expect(enc).not.toContain("1990");
-    expect(encryptField("1990-04-01")).not.toBe(enc);
-    expect(decryptField(enc)).toBe("1990-04-01");
-    // Flip one bit of the ciphertext itself (changing the last base64 character can touch only padding bits).
-    const [v, iv, tag, data] = enc.split(".") as [string, string, string, string];
-    const bytes = Buffer.from(data, "base64url");
-    bytes[0] = (bytes[0] ?? 0) ^ 1;
-    expect(() => decryptField([v, iv, tag, bytes.toString("base64url")].join("."))).toThrow();
-    expect(normalizePhone("+1 (555) 010-2030")).toBe("+15550102030");
-    expect(normalizePhone("0300 1234567")).toBe("03001234567");
-    expect(normalizePhone("call me")).toBeNull();
-    expect(normalizePhone("12")).toBeNull();
-  });
-});
+describe("leaderboard", () => {
+  async function boardSetup() {
+    const { ws, ownerActor } = await makeWorkspace();
+    const a = await addMember(ws.id, ws.slug, "AGENT");
+    const b = await addMember(ws.id, ws.slug, "AGENT");
+    const outsider = await addMember(ws.id, ws.slug, "AGENT");
+    const tl = await addMember(ws.id, ws.slug, "TEAM_LEAD");
+    const campaign = await createTeam(ownerActor, { kind: "CAMPAIGN", name: `Solar-${randomUUID().slice(0, 4)}` });
+    await addTeamMembers(ownerActor, campaign.id, [a.user.id, b.user.id, tl.user.id]);
+    return { ws, ownerActor, a, b, outsider, tl, campaign };
+  }
 
-async function leadSetup() {
-  const { ws, ownerActor } = await makeWorkspace();
-  const fronter = await addMember(ws.id, ws.slug, "AGENT");
-  const verifier = await addMember(ws.id, ws.slug, "AGENT");
-  const other = await addMember(ws.id, ws.slug, "AGENT");
-  const tl = await addMember(ws.id, ws.slug, "TEAM_LEAD");
-  const ch = await createChannel(ownerActor, {
-    name: `leads-${randomUUID().slice(0, 6)}`,
-    memberIds: [fronter.user.id, verifier.user.id, other.user.id, tl.user.id],
-  });
-  const campaign = await createTeam(ownerActor, { kind: "CAMPAIGN", name: `Solar-${randomUUID().slice(0, 4)}` });
-  await addTeamMembers(ownerActor, campaign.id, [fronter.user.id, verifier.user.id, tl.user.id]);
-  return { ws, ownerActor, fronter, verifier, other, tl, ch, campaign };
-}
-
-describe("lead board", () => {
-  it("stores personal data encrypted, masks it, and logs every reveal", async () => {
-    const { ws, ownerActor, fronter, other, ch, campaign } = await leadSetup();
-    const lead = await createLead(fronter.actor, {
-      customerName: "Jordan Fake",
-      phone: "+1 555 010 2030",
-      dob: "1980-05-06",
-      address: "12 Sample Street, Testville",
-      conversationId: ch.id,
-      campaignId: campaign.id,
-    });
-    expect(lead.ref).toBe("L-1001");
-    expect(lead.phone).toBe("•••• 2030");
-    expect(lead.dob).not.toContain("1980");
-    expect(lead.numberCheck.status).toBe("CLEAR");
-
-    const raw = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
-    expect(JSON.stringify(raw)).not.toMatch(/5550102030|1980-05-06|Sample Street/);
-
-    // The creator (scope "assigned") may reveal; another agent cannot even find the lead.
-    expect(await revealLead(fronter.actor, lead.id)).toEqual({
-      phone: "+15550102030",
-      dob: "1980-05-06",
-      address: "12 Sample Street, Testville",
-    });
-    await expect(revealLead(other.actor, lead.id)).rejects.toThrow(/not found/);
-    expect(await listLeads(other.actor)).toEqual([]);
-    await revealLead(ownerActor, lead.id);
-    const views = await prisma.auditLog.findMany({ where: { workspaceId: ws.id, action: "lead.pii_viewed" } });
-    expect(views.map((v) => v.actorId).sort()).toEqual([fronter.user.id, ownerActor.userId].sort());
-
-    // The card in the channel carries no personal data.
-    const card = await prisma.message.findFirstOrThrow({ where: { conversationId: ch.id, kind: "LEAD" } });
-    expect(card.body).toContain("L-1001");
-    expect(JSON.stringify(card)).not.toMatch(/2030|1980|Sample/);
-  });
-
-  it("detects duplicates by phone number", async () => {
-    const { fronter, verifier, ch } = await leadSetup();
-    const first = await createLead(fronter.actor, { customerName: "Sam One", phone: "(555) 010-9999", conversationId: ch.id });
-    await expect(
-      createLead(verifier.actor, { customerName: "Sam Again", phone: "+1 555-010-9999", conversationId: ch.id }),
-    ).rejects.toThrow(/already exists \(L-1001\)/);
-    const second = await createLead(verifier.actor, {
-      customerName: "Sam Again",
-      phone: "+1 555-010-9999",
-      conversationId: ch.id,
-      allowDuplicate: true,
-    });
-    expect(second.duplicateOf?.ref).toBe(first.ref);
-    // The verifier may not open the first lead, so only its reference is shared.
-    expect(second.duplicateOf?.id).toBeNull();
-    expect(
-      (
-        await createLead(fronter.actor, {
-          customerName: "Sam Three",
-          phone: "5550109999",
-          conversationId: ch.id,
-          allowDuplicate: true,
-        })
-      ).duplicateOf?.id,
-    ).toBe(first.id);
-    expect(second.duplicates).toBe(0);
-  });
-
-  it("moves through stages with cards, history, hand-offs and conversion credit", async () => {
-    const { ws, ownerActor, fronter, verifier, tl, ch, campaign } = await leadSetup();
-    const lead = await createLead(fronter.actor, {
-      customerName: "Alex Sample",
-      phone: "555 010 1111",
-      conversationId: ch.id,
-      campaignId: campaign.id,
-    });
-    await moveLead(fronter.actor, lead.id, { stage: "VERIFICATION" });
-    // Hand-off: the fronter assigns to the verifier and keeps seeing it as its creator.
-    await assignLead(fronter.actor, lead.id, verifier.user.id);
-    await moveLead(verifier.actor, lead.id, { stage: "VALIDATION" });
-    await moveLead(verifier.actor, lead.id, { stage: "CLOSER" });
-    const done = await moveLead(verifier.actor, lead.id, { stage: "CONVERTED", note: "Signed" });
-    expect(done.stage).toBe("CONVERTED");
-    await expect(moveLead(verifier.actor, lead.id, { stage: "CLOSER" })).rejects.toThrow(/reopen/);
-
-    const cards = await prisma.message.findMany({ where: { conversationId: ch.id, kind: "LEAD" }, orderBy: { seq: "asc" } });
-    expect(cards.map((c) => (c.meta as { stage: string }).stage)).toEqual([
-      "NEW",
-      "VERIFICATION",
-      "VALIDATION",
-      "CLOSER",
-      "CONVERTED",
+  it("adds up entered results, ranks ties together and compares with the previous period", async () => {
+    const { ws, a, b, tl, campaign } = await boardSetup();
+    const now = new Date("2026-03-04T08:00:00Z"); // Wednesday in Karachi.
+    const enter = (day: string, values: [string, number | null][]) =>
+      saveScores(
+        tl.actor,
+        { teamId: campaign.id, metric: "SALES", day, entries: values.map(([userId, value]) => ({ userId, value })) },
+        now,
+      );
+    await enter("2026-03-04", [
+      [a.user.id, 3],
+      [b.user.id, 3],
     ]);
-    const { events } = await getLead(ownerActor, lead.id);
-    expect(events.map((e) => e.kind)).toEqual(expect.arrayContaining(["CREATED", "STAGE", "ASSIGNED", "NUMBER_CHECK"]));
-
-    // Leaderboard: the conversion counts for the verifier (assignee), the lead for the fronter (creator).
-    const conv = await leaderboard(tl.actor, { teamId: campaign.id, metric: "LEADS_CONVERTED", period: "DAY" });
-    expect(conv.rows[0]).toMatchObject({ userId: verifier.user.id, value: 1, rank: 1 });
-    const created = await leaderboard(tl.actor, { teamId: campaign.id, metric: "LEADS_CREATED", period: "MONTH" });
-    expect(created.rows.find((r) => r.userId === fronter.user.id)?.value).toBe(1);
-    expect(created.total).toBe(1);
-
-    // Team leads set their team's targets; agents cannot.
-    await expect(
-      setTarget(fronter.actor, { teamId: campaign.id, metric: "LEADS_CONVERTED", period: "DAY", value: 5 }),
-    ).rejects.toThrow(/cannot set/);
-    await setTarget(tl.actor, { teamId: campaign.id, metric: "LEADS_CONVERTED", period: "DAY", value: 5, perPerson: 2 });
-    expect(
-      (await leaderboard(fronter.actor, { teamId: campaign.id, metric: "LEADS_CONVERTED", period: "DAY" })).target?.value,
-    ).toBe(5);
-    expect(await prisma.auditLog.count({ where: { workspaceId: ws.id, action: "lead.stage_changed" } })).toBe(4);
-  });
-
-  it("checks numbers against the do-not-call list and external providers", async () => {
-    const { ownerActor, fronter, ch } = await leadSetup();
-    const lead = await createLead(fronter.actor, {
-      customerName: "Pat Example",
-      phone: "+92 300 1234567",
-      conversationId: ch.id,
-    });
-    expect(lead.numberCheck.status).toBe("CLEAR");
-    await expect(addDnc(fronter.actor, { numbers: "03001234567" })).rejects.toThrow(/whole workspace/);
-    const added = await addDnc(ownerActor, {
-      numbers: "03001234567\nnot a number\n0300 1234567",
-      reason: "Asked not to be called",
-    });
-    expect(added).toEqual({ added: 1, invalid: 1, leadsFlagged: 1 });
-    const flagged = (await listLeads(fronter.actor))[0]!;
-    expect(flagged.numberCheck.status).toBe("FLAGGED");
-    expect(flagged.numberCheck.detail).toContain("Asked not to be called");
-    await moveLead(fronter.actor, lead.id, { stage: "VERIFICATION" });
-    await expect(moveLead(fronter.actor, lead.id, { stage: "CLOSER" })).rejects.toThrow(/do-not-call/);
-
-    // A failing external provider records an error rather than a clear result.
-    const failing = httpNumberCheckProvider({ url: "http://127.0.0.1:9/check", timeoutMs: 500 });
-    setNumberCheckProviders([internalDncProvider, failing]);
-    const other = await createLead(fronter.actor, { customerName: "Robin Test", phone: "555 010 4242", conversationId: ch.id });
-    expect(other.numberCheck.status).toBe("ERROR");
-    setNumberCheckProviders([
-      { name: "Stub list", check: async ({ phone }) => ({ listed: phone.endsWith("4242"), detail: "Litigator" }) },
+    await enter("2026-03-03", [
+      [a.user.id, 1],
+      [b.user.id, 4],
     ]);
-    const again = await updateLead(fronter.actor, other.id, { phone: "555 010 4243" });
-    expect(again.numberCheck.status).toBe("CLEAR");
+    await enter("2026-02-25", [[a.user.id, 2]]); // Last week.
+
+    const day = await leaderboard(tl.actor, { teamId: campaign.id, metric: "SALES", period: "DAY" }, now);
+    expect(day.total).toBe(6);
+    expect(day.previousTotal).toBe(5);
+    expect(
+      day.rows
+        .filter((r) => r.rank === 1)
+        .map((r) => r.userId)
+        .sort(),
+    ).toEqual([a.user.id, b.user.id].sort());
+    expect(day.rows.find((r) => r.userId === tl.user.id)).toMatchObject({ value: 0, rank: 3 });
+
+    const week = await leaderboard(a.actor, { teamId: campaign.id, metric: "SALES", period: "WEEK" }, now);
+    expect(week.rows[0]).toMatchObject({ userId: b.user.id, value: 7, rank: 1 });
+    // The week is still running: compared with Monday to Wednesday of last week.
+    expect(week.partial).toBe(true);
+    expect(week.previousTotal).toBe(2);
+    // Transfers are counted separately.
+    expect((await leaderboard(a.actor, { teamId: campaign.id, metric: "TRANSFERS", period: "WEEK" }, now)).total).toBe(0);
+
+    // Re-entering a day replaces it; null clears a person's result.
+    await enter("2026-03-04", [[a.user.id, null]]);
+    const sheet = await scoreSheet(tl.actor, { teamId: campaign.id, metric: "SALES", day: "2026-03-04" }, now);
+    expect(sheet.rows.find((r) => r.userId === a.user.id)?.value).toBeNull();
+    expect(sheet.rows.find((r) => r.userId === b.user.id)?.value).toBe(3);
+    expect(await prisma.auditLog.count({ where: { workspaceId: ws.id, action: "scores.entered" } })).toBe(4);
   });
 
-  it("masks exports unless personal data is allowed and asked for, and audits them", async () => {
-    const { ws, ownerActor, fronter, ch } = await leadSetup();
-    await createLead(fronter.actor, {
-      customerName: "Casey Demo",
-      phone: "555 010 7777",
-      dob: "1975-01-02",
-      conversationId: ch.id,
+  it("lets only the team's leads enter results and set targets, for members and past days", async () => {
+    const { a, outsider, tl, campaign } = await boardSetup();
+    const now = new Date("2026-03-04T08:00:00Z");
+    const entry = (userId: string, day = "2026-03-04") => ({
+      teamId: campaign.id,
+      metric: "SALES",
+      day,
+      entries: [{ userId, value: 1 }],
     });
-    await expect(leadsCsv(fronter.actor, { includePii: false })).rejects.toThrow(/permission/);
-    expect(await leadsCsv(ownerActor, { includePii: false })).not.toContain("5550107777");
-    const full = await leadsCsv(ownerActor, { includePii: true });
-    expect(full).toContain("5550107777");
-    expect(full).toContain("1975-01-02");
-    const audits = await prisma.auditLog.findMany({
-      where: { workspaceId: ws.id, action: "lead.exported" },
-      orderBy: { createdAt: "asc" },
-    });
-    expect(audits.map((a) => (a.meta as { withPersonalData: number }).withPersonalData)).toEqual([0, 1]);
+    await expect(saveScores(a.actor, entry(a.user.id), now)).rejects.toThrow(/cannot enter/);
+    await expect(scoreSheet(a.actor, { teamId: campaign.id, metric: "SALES" }, now)).rejects.toThrow(/cannot enter/);
+    await expect(saveScores(tl.actor, entry(outsider.user.id), now)).rejects.toThrow(/people in this team/);
+    await expect(saveScores(tl.actor, entry(a.user.id, "2026-03-05"), now)).rejects.toThrow(/future/);
+    await expect(saveScores(tl.actor, entry(a.user.id, "2025-12-01"), now)).rejects.toThrow(/older than two months/);
+    // Someone outside the team cannot even open its board.
+    await expect(leaderboard(outsider.actor, { teamId: campaign.id }, now)).rejects.toThrow(/not found/);
+
+    await expect(setTarget(a.actor, { teamId: campaign.id, metric: "SALES", period: "DAY", value: 5 })).rejects.toThrow(
+      /cannot set/,
+    );
+    await setTarget(tl.actor, { teamId: campaign.id, metric: "SALES", period: "DAY", value: 5, perPerson: 2 });
+    const board = await leaderboard(a.actor, { teamId: campaign.id, metric: "SALES", period: "DAY" }, now);
+    expect(board.target).toMatchObject({ value: 5, perPerson: 2 });
   });
 });

@@ -10,6 +10,7 @@ import { StatusSettings } from "@/components/settings/status-settings";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getT } from "@/lib/i18n/server";
 import { getSession, requireActor, requireUser } from "@/lib/session";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getT())("Profile and preferences") };
@@ -30,8 +31,8 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
   ]);
   const people = members.filter((m) => m.userId !== user.id).map((m) => ({ userId: m.userId, name: m.name }));
   return (
-    <div className="mx-auto grid max-w-2xl gap-6 p-6">
-      <h2 className="text-xl font-semibold">{t("Profile and preferences")}</h2>
+    <Page size="narrow">
+      <PageHeader title={t("Profile and preferences")} />
       <Card>
         <CardHeader>
           <CardTitle>{t("Profile")}</CardTitle>
@@ -105,6 +106,6 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
           <SessionsSettings slug={slug} initial={sessions} />
         </CardContent>
       </Card>
-    </div>
+    </Page>
   );
 }

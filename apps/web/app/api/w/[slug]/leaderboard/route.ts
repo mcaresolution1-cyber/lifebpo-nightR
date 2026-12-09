@@ -3,7 +3,7 @@ import { workspaceRoute } from "@/lib/api";
 
 const q = (request: Request) => new URL(request.url).searchParams;
 
-/** ?teamId=&metric=LEADS_CONVERTED|LEADS_CREATED&period=DAY|WEEK|MONTH&back=0 */
+/** ?teamId=&metric=SALES|TRANSFERS&period=DAY|WEEK|MONTH&back=0 */
 export const GET = workspaceRoute(async ({ actor, request }) => {
   const s = q(request);
   return leaderboard(actor, {

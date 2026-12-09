@@ -10,11 +10,13 @@ export function adminSections(actor: Actor): AdminSection[] {
   const s: AdminSection[] = [];
   if (can(actor, "member.manage") || can(actor, "member.invite")) s.push({ slug: "members", label: "Members and invites" });
   if (can(actor, "member.manage")) s.push({ slug: "teams", label: "Teams" });
+  if (can(actor, "channel.manage.any")) s.push({ slug: "channels", label: "Channels and groups" });
   if (can(actor, "headcount.view")) s.push({ slug: "headcount", label: "Headcount" });
   if (can(actor, "permissions.manage") || can(actor, "audit.view")) s.push({ slug: "permissions", label: "Permissions" });
   if (can(actor, "analytics.view")) s.push({ slug: "analytics", label: "Analytics" });
   if (can(actor, "audit.view")) s.push({ slug: "audit", label: "Audit log" });
   if (can(actor, "workspace.manage")) s.push({ slug: "workflows", label: "Workflows" });
+  if (can(actor, "workspace.manage")) s.push({ slug: "integrations", label: "Integrations" });
   if (can(actor, "workspace.manage")) s.push({ slug: "security", label: "Security" });
   return s;
 }
