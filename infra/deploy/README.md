@@ -20,7 +20,7 @@ Time needed: about 30 minutes, most of it waiting for the first build.
    - Create. If it says _Out of capacity_, choose another availability domain, or try again later.
 3. Note the instance's **public IP address**.
 
-## 2. Open ports 80 and 443 in Oracle's firewall
+## 2. Open the web and call ports in Oracle's firewall
 
 **Networking → Virtual cloud networks →** your network **→ Security → Default security list → Add ingress rules**:
 
@@ -28,8 +28,11 @@ Time needed: about 30 minutes, most of it waiting for the first build.
 | ----------- | ----------- | ---------------- |
 | `0.0.0.0/0` | TCP         | `80`             |
 | `0.0.0.0/0` | TCP         | `443`            |
+| `0.0.0.0/0` | TCP         | `7881`           |
+| `0.0.0.0/0` | UDP         | `7882`           |
 
-Do not open any other port. The setup script opens the same two ports in the server's own firewall.
+80 and 443 are the app; 7881 and 7882 carry call audio, video and screen sharing. Do not open any other port.
+The setup script opens the same ports in the server's own firewall.
 
 ## 3. Get a free domain name (for HTTPS)
 
@@ -91,13 +94,37 @@ To send real email, put an SMTP URL in `.env` (`SMTP_URL='smtps://user:password@
 
 Run these in the `teamhub` folder on the server.
 
-| What                      | Command                                                                   |
-| ------------------------- | ------------------------------------------------------------------------- |
-| Status of every service   | `docker compose ps`                                                       |
-| Logs                      | `docker compose logs -f web worker realtime`                              |
-| Update to the newest code | `git pull && docker compose up -d --build`                                |
-| Stop / start              | `docker compose stop` / `docker compose start`                            |
-| Back up the database      | `docker compose exec -T postgres pg_dump -U teamhub teamhub > backup.sql` |
+| What                      | Command                                        |
+| ------------------------- | ---------------------------------------------- |
+| Status of every service   | `docker compose ps`                            |
+| Logs                      | `docker compose logs -f web worker realtime`   |
+| Update to the newest code | `git pull && docker compose up -d --build`     |
+| Stop / start              | `docker compose stop` / `docker compose start` |
+| Back up right now         | `docker compose exec backup /backup/backup.sh` |
+| List backups              | `ls backups/`                                  |
+
+## Backups and restore
+
+The `backup` service saves the database and uploaded files every night at 02:30 into `backups/<date>/`
+(`db.dump`, `files.tar.gz` and a checksum file) and keeps 14 days (`BACKUP_AT`, `BACKUP_KEEP_DAYS` in `.env`).
+**Copy that folder off the server** regularly, for example to your PC with
+`scp -r ubuntu@<server-ip>:teamhub/backups ./teamhub-backups`, or to object storage: a backup on the same machine
+does not survive losing the machine. Every CI run restores a fresh backup into an empty database and compares every
+table, so the procedure below is tested continuously.
+
+To restore (this replaces all current data):
+
+```bash
+docker compose stop web realtime worker
+```
+
+```bash
+docker compose run --rm -e RESTORE_CONFIRM=yes --entrypoint /backup/restore.sh backup /backups/<date>
+```
+
+```bash
+docker compose start web realtime worker
+```
 
 ## Notes
 

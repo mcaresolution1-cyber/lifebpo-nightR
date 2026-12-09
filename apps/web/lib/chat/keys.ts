@@ -1,4 +1,4 @@
-import type { MessageDTO } from "@teamhub/core/realtime-types";
+import type { MessageDTO, OpsArea } from "@teamhub/core/realtime-types";
 
 export const keys = {
   conversations: (slug: string) => ["conversations", slug] as const,
@@ -18,6 +18,9 @@ export const keys = {
   notes: (conversationId: string) => ["notes", conversationId] as const,
   noteVersions: (noteId: string) => ["note-versions", noteId] as const,
   reminders: (slug: string) => ["reminders", slug] as const,
+  call: (conversationId: string) => ["call", conversationId] as const,
+  /** Operations pages; "ops:changed" invalidates a whole area. */
+  ops: (slug: string, area: OpsArea, ...rest: unknown[]) => ["ops", slug, area, ...rest] as const,
 };
 
 /** A contiguous window of the main timeline. `hasNewer` is true after jumping to an older message. */

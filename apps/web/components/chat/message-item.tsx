@@ -35,11 +35,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useMessageActions } from "@/lib/chat/hooks";
+import { useMessageActions, useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
 import { AttachmentList } from "./attachments";
+import { CallCard } from "./call";
 import { EmojiPicker, QUICK_REACTIONS } from "./emoji-picker";
 import { clockTime, shortTime } from "./format";
 import { ForwardDialog } from "./forward-dialog";
@@ -184,8 +185,9 @@ export const MessageItem = memo(function MessageItem({
   onDiscard: (clientMsgId: string) => void;
 }) {
   const t = useT();
-  const { myId, names, slug } = useChat();
+  const { myId, names, slug, botIds } = useChat();
   const actions = useMessageActions();
+  const restrictions = useRestrictions(m.conversationId);
   const [editing, setEditing] = useState(false);
   const [forwarding, setForwarding] = useState(false);
   const [dialog, setDialog] = useState<"todo" | "reminder" | null>(null);
@@ -214,6 +216,8 @@ export const MessageItem = memo(function MessageItem({
       </div>
     );
   }
+
+  if (m.kind === "CALL") return <CallCard m={m} />;
 
   if (m.kind === "SYSTEM") {
     return (
@@ -276,7 +280,13 @@ export const MessageItem = memo(function MessageItem({
         {compact ? null : (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderName}</span>
-            {m.senderId ? <StatusBadge userId={m.senderId} className="self-center text-sm" /> : null}
+            {m.senderId && botIds.includes(m.senderId) ? (
+              <span className="rounded bg-muted px-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                {t("Bot")}
+              </span>
+            ) : m.senderId ? (
+              <StatusBadge userId={m.senderId} className="self-center text-sm" />
+            ) : null}
             <span className="text-xs text-muted-foreground" title={new Date(m.createdAt).toLocaleString()}>
               {clockTime(m.createdAt)}
             </span>
@@ -418,9 +428,11 @@ export const MessageItem = memo(function MessageItem({
               ) : null}
               {!isPoll ? (
                 <>
-                  <DropdownMenuItem onSelect={() => setForwarding(true)}>
-                    <ForwardIcon /> {t("Forward")}
-                  </DropdownMenuItem>
+                  {restrictions.forward ? null : (
+                    <DropdownMenuItem onSelect={() => setForwarding(true)}>
+                      <ForwardIcon /> {t("Forward")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onSelect={async () => {
                       await navigator.clipboard.writeText(m.body);

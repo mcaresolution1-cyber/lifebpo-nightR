@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireActor, requireUser } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export default async function WorkspaceHome({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -22,14 +23,12 @@ export default async function WorkspaceHome({ params }: { params: Promise<{ slug
   ]);
 
   return (
-    <div className="mx-auto grid max-w-4xl gap-6 p-6">
-      <div>
-        <h2 className="text-2xl font-semibold">{t("Welcome, {name}", { name: user.name.split(" ")[0]! })}</h2>
-        <p className="text-muted-foreground">
-          {workspace.name} · {t("your role: {role}", { role: t(ROLE_LABEL[actor.role]) })}
-        </p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+    <Page>
+      <PageHeader
+        title={t("Welcome, {name}", { name: user.name.split(" ")[0]! })}
+        description={`${workspace.name} · ${t("your role: {role}", { role: t(ROLE_LABEL[actor.role]) })}`}
+      />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -59,6 +58,6 @@ export default async function WorkspaceHome({ params }: { params: Promise<{ slug
           </Card>
         ) : null}
       </div>
-    </div>
+    </Page>
   );
 }

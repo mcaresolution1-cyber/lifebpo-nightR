@@ -1,6 +1,13 @@
 export * from "./jobs";
 import { Emitter } from "@socket.io/redis-emitter";
-import { conversationRoom, type RealtimePublisher, type ServerToClientEvents, userRoom, workspaceRoom } from "@teamhub/core";
+import {
+  conversationRoom,
+  type RateLimiter,
+  type RealtimePublisher,
+  type ServerToClientEvents,
+  userRoom,
+  workspaceRoom,
+} from "@teamhub/core";
 import { Redis } from "ioredis";
 import type { Server } from "socket.io";
 
@@ -51,4 +58,22 @@ export function createServerPublisher(io: Server): RealtimePublisher {
       if (ids.length) io.in(ids.map(userRoom)).socketsLeave(conversationRoom(conversationId));
     },
   };
+}
+
+/** Fixed-window request counter in Redis, shared by every web instance. */
+export function createRedisRateLimiter(redisUrl: string): { limiter: RateLimiter; close: () => Promise<void> } {
+  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+  redis.on("error", (e) => console.error("[rate-limit] redis error:", e.message));
+  const limiter: RateLimiter = {
+    async hit(key, windowSec) {
+      const k = `rl:${key}:${Math.floor(Date.now() / 1000 / windowSec)}`;
+      const [[, n]] = (await redis
+        .multi()
+        .incr(k)
+        .expire(k, windowSec + 1)
+        .exec()) as [[Error | null, number]];
+      return n;
+    },
+  };
+  return { limiter, close: async () => void (await redis.quit()) };
 }

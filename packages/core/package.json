@@ -9,7 +9,8 @@
     "./email-policy": "./src/email-policy.ts",
     "./slug": "./src/slug.ts",
     "./realtime-types": "./src/realtime-types.ts",
-    "./content": "./src/content.ts"
+    "./content": "./src/content.ts",
+    "./sensitive": "./src/sensitive.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -17,9 +18,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@aws-sdk/client-s3": "^3.1186.0",
     "@aws-sdk/lib-storage": "^3.1186.0",
     "@teamhub/db": "workspace:*",
+    "livekit-server-sdk": "^2.20.1",
     "nodemailer": "^10.6.4",
     "yjs": "^13.6.33",
     "zod": "^4.6.7"

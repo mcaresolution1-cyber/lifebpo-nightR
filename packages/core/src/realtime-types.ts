@@ -68,7 +68,7 @@ export interface MessageDTO {
   seq: number;
   senderId: string | null;
   clientMsgId: string;
-  kind: "TEXT" | "SYSTEM" | "POLL";
+  kind: "TEXT" | "SYSTEM" | "POLL" | "CALL";
   /** Plain text (always present). */
   body: string;
   /** Rich text document, or null when the message is plain text. */
@@ -120,6 +120,12 @@ export interface ConversationSummaryDTO {
   /** While muted, only direct @mentions of me notify. */
   mutedUntil: string | null;
   archived: boolean;
+  /** Files can be previewed but not downloaded. */
+  restrictDownload: boolean;
+  /** Messages cannot be forwarded out of this chat. */
+  restrictForward: boolean;
+  /** Messages here are deleted after this many days (null: the workspace's setting). */
+  retentionDays: number | null;
   lastMessage: { body: string; senderId: string | null; senderName: string | null; createdAt: string; deleted: boolean } | null;
   lastMessageAt: string | null;
 }
@@ -139,7 +145,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -205,6 +211,26 @@ export interface ReminderDTO {
   createdAt: string;
 }
 
+export interface CallDTO {
+  id: string;
+  conversationId: string;
+  kind: "AUDIO" | "VIDEO";
+  startedById: string;
+  startedAt: string;
+  endedAt: string | null;
+  /** People in the call right now. */
+  participantIds: string[];
+}
+
+/** What a browser needs to join a call's media room. */
+export interface CallJoinDTO {
+  call: CallDTO;
+  /** LiveKit server address for browsers (wss://…). */
+  url: string;
+  /** Short-lived access token for this person and this call only. */
+  token: string;
+}
+
 export interface ReceiptDTO {
   conversationId: string;
   userId: string;
@@ -213,6 +239,8 @@ export interface ReceiptDTO {
 }
 
 /** Server → client events. */
+export type OpsArea = "attendance" | "targets" | "workflows";
+
 export interface ServerToClientEvents {
   "message:new": (m: MessageDTO) => void;
   "message:updated": (m: MessageDTO) => void;
@@ -225,6 +253,8 @@ export interface ServerToClientEvents {
   /** I was removed from (or left) a conversation. */
   "conversation:removed": (c: { conversationId: string }) => void;
   "session:revoked": () => void;
+  /** Some of my sessions were signed out: each tab checks whether it is still signed in. */
+  "session:check": () => void;
   /** One of my unsent uploads finished processing (scan result, thumbnail). */
   "attachment:updated": (a: AttachmentDTO) => void;
   /** My favorites changed on another device. */
@@ -246,6 +276,14 @@ export interface ServerToClientEvents {
   "note:editors": (p: { noteId: string; userIds: string[] }) => void;
   /** My reminders changed (created, delivered, deleted) on any device. */
   "reminders:changed": (p: Record<string, never>) => void;
+  /** A call started, changed (people joined or left) or ended (call: null) in a conversation. */
+  "call:updated": (p: { conversationId: string; call: CallDTO | null }) => void;
+  /** Someone is calling me (direct and group chats). */
+  "call:ring": (p: { call: CallDTO; fromName: string; title: string }) => void;
+  /** Someone declined my call. */
+  "call:declined": (p: { callId: string; userId: string }) => void;
+  /** Attendance, targets or results changed in this workspace: refetch (the API applies each person's access). */
+  "ops:changed": (p: { area: OpsArea }) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;
 }

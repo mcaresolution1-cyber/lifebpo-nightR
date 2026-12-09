@@ -10,6 +10,17 @@ export const env = {
   get appUrl() {
     return process.env.APP_URL ?? process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
   },
+  /**
+   * Browser origins allowed to sign in and write: the app's own, plus TRUSTED_ORIGINS (comma-separated; a "*"
+   * stands for one part of a host name, e.g. https://*.app.github.dev). Leave TRUSTED_ORIGINS empty in production.
+   */
+  get trustedOrigins(): string[] {
+    const extra = (process.env.TRUSTED_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim().replace(/\/+$/, ""))
+      .filter(Boolean);
+    return [new URL(this.appUrl).origin, ...extra];
+  },
   get appName() {
     return process.env.NEXT_PUBLIC_APP_NAME ?? "TeamHub";
   },
@@ -32,3 +43,18 @@ export const env = {
     return process.env.MAIL_FROM ?? "TeamHub <no-reply@localhost>";
   },
 };
+
+/** True when a browser Origin header is one of env.trustedOrigins ("*" matches one host-name label). */
+export function isTrustedOrigin(origin: string, patterns = env.trustedOrigins): boolean {
+  return patterns.some((p) => {
+    if (!p.includes("*")) return p === origin;
+    const re = new RegExp(
+      `^${p
+        .split("*")
+        .map((part) => part.replace(/[.+?^${}()|[\]\\/]/g, "\\$&"))
+        .join("[a-z0-9-]+")}$`,
+      "i",
+    );
+    return re.test(origin);
+  });
+}

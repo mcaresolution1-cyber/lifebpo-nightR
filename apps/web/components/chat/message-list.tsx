@@ -273,14 +273,10 @@ export function MessageList({
           return (
             <Fragment key={m.id}>
               {newDay ? (
-                <div
-                  className="sticky top-0 z-[1] flex justify-center py-2"
-                  role="separator"
-                  aria-label={t(dayLabel(m.createdAt))}
-                >
-                  <span className="rounded-full border bg-background px-3 py-0.5 text-xs font-medium text-muted-foreground shadow-xs">
-                    {t(dayLabel(m.createdAt))}
-                  </span>
+                <div className="my-2 flex items-center gap-3 px-4" role="separator" aria-label={t(dayLabel(m.createdAt))}>
+                  <span className="h-px flex-1 bg-border" />
+                  <span className="text-xs font-medium text-muted-foreground">{t(dayLabel(m.createdAt))}</span>
+                  <span className="h-px flex-1 bg-border" />
                 </div>
               ) : null}
               {showDivider ? (

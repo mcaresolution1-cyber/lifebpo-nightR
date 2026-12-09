@@ -8,6 +8,7 @@ import {
   noteRoom,
   conversationRoom,
   DomainError,
+  ipAllowed,
   listConversationIdsForUser,
   loadActorById,
   markDelivered,
@@ -135,19 +136,27 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
     return n.conversationId;
   }
 
+  /** The client's address: the first X-Forwarded-For hop set by the reverse proxy, else the TCP peer. */
+  function socketIp(socket: AppSocket): string | null {
+    const fwd = socket.handshake.headers["x-forwarded-for"];
+    const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
+    return first || socket.handshake.address || null;
+  }
+
   async function actorFor(socket: AppSocket, conversationId: string): Promise<Actor> {
     const workspaceId = await workspaceOf(conversationId);
     if (!workspaceId) throw new DomainError("Conversation not found.", "NOT_FOUND");
     // Re-read membership on every event: role changes and deactivation apply immediately.
-    return loadActorById(socket.data.identity.userId, workspaceId, socket.handshake.address);
+    return loadActorById(socket.data.identity.userId, workspaceId, socketIp(socket));
   }
 
-  async function activeWorkspaceIds(userId: string): Promise<string[]> {
+  /** Workspaces this socket may follow: active memberships whose IP allowlist admits the client's address. */
+  async function activeWorkspaceIds(userId: string, ip: string | null): Promise<string[]> {
     const rows = await prisma.workspaceMember.findMany({
       where: { userId, status: "ACTIVE", user: { isActive: true } },
-      select: { workspaceId: true },
+      select: { workspaceId: true, role: true, workspace: { select: { ipAllowlist: true } } },
     });
-    return rows.map((r) => r.workspaceId);
+    return rows.filter((r) => r.role === "OWNER" || ipAllowed(ip, r.workspace.ipAllowlist)).map((r) => r.workspaceId);
   }
 
   function broadcastPresence(socket: AppSocket, state: "online" | "away" | "busy" | "offline") {
@@ -160,7 +169,7 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
       const identity = await authenticate(sessionTokenFromCookie(socket.handshake.headers.cookie));
       if (!identity) return next(new Error("unauthorized"));
       socket.data.identity = identity;
-      socket.data.workspaceIds = await activeWorkspaceIds(identity.userId);
+      socket.data.workspaceIds = await activeWorkspaceIds(identity.userId, socketIp(socket));
       socket.data.openNotes = new Map();
       next();
     } catch (e) {
@@ -327,7 +336,7 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
       }, offlineGraceMs);
     });
 
-    const conversationIds = await listConversationIdsForUser(userId);
+    const conversationIds = await listConversationIdsForUser(userId, socket.data.workspaceIds);
     await socket.join([
       userRoom(userId),
       ...socket.data.workspaceIds.map(workspaceRoom),

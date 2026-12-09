@@ -1,4 +1,6 @@
 import {
+  assistantAvailable,
+  callsEnabled,
   can,
   canAssignRole,
   getStorage,
@@ -7,8 +9,10 @@ import {
   listMyWorkspaces,
   ROLE_LABEL,
   ROLES,
+  workspaceBots,
 } from "@teamhub/core";
 import { notFound } from "next/navigation";
+import { adminSections } from "@/lib/admin-sections";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { ChatProvider } from "@/lib/chat/realtime-provider";
@@ -18,10 +22,12 @@ export default async function WorkspaceLayout({ children, params }: { children: 
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
-  const [workspaces, members, conversations] = await Promise.all([
+  const [workspaces, members, conversations, bots, assistant] = await Promise.all([
     listMyWorkspaces(user.id),
     listMembers(actor),
     listMyConversations(actor),
+    workspaceBots(actor.workspaceId),
+    assistantAvailable(actor),
   ]);
   const current = workspaces.find((w) => w.slug === slug);
   if (!current) notFound();
@@ -30,7 +36,13 @@ export default async function WorkspaceLayout({ children, params }: { children: 
     (r) => canAssignRole(actor.role, r) && can(actor, r === "GUEST" ? "member.invite.guest" : "member.invite"),
   ).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
-  const names = Object.fromEntries(members.map((m) => [m.userId, m.name]));
+  const adminHome = adminSections(actor)[0];
+  const names = Object.fromEntries([...bots, ...members].map((m) => [m.userId, m.name]));
+  const g = {
+    apiKey: process.env.GOOGLE_PICKER_API_KEY,
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    appId: process.env.GOOGLE_PICKER_APP_ID,
+  };
 
   return (
     <ChatProvider
@@ -40,6 +52,10 @@ export default async function WorkspaceLayout({ children, params }: { children: 
       realtimeUrl={process.env.REALTIME_PUBLIC_URL ?? ""}
       perms={{ mentionChannel: can(actor, "mention.channel"), mentionAll: can(actor, "mention.all") }}
       uploadsEnabled={getStorage() !== null}
+      callsEnabled={callsEnabled()}
+      botIds={bots.map((b) => b.userId)}
+      assistant={assistant}
+      drivePicker={g.apiKey && g.clientId && g.appId ? { apiKey: g.apiKey, clientId: g.clientId, appId: g.appId } : null}
     >
       <AppShell
         workspaces={workspaces}
@@ -62,7 +78,12 @@ export default async function WorkspaceLayout({ children, params }: { children: 
           createWorkspace: workspaces.some((w) => w.role === "OWNER"),
           createPublicChannel: can(actor, "channel.create.public"),
           createPrivateChannel: can(actor, "channel.create.private"),
+          startGroup: can(actor, "group.create"),
           postAnnouncements: can(actor, "announcement.post"),
+          attendance: can(actor, "attendance.manage"),
+          leaderboard: actor.role !== "GUEST",
+          workflows: actor.role !== "GUEST",
+          adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
         }}
         conversations={conversations}
         inviteRoles={inviteRoles}

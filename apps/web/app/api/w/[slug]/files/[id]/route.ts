@@ -5,7 +5,9 @@ import { workspaceRoute } from "@/lib/api";
 /** Streams a file after an access check. ?variant=thumb for the preview, ?download=1 to force a download. */
 export const GET = workspaceRoute<{ slug: string; id: string }>(async ({ actor, params, request }) => {
   const q = new URL(request.url).searchParams;
-  const file = await openAttachment(actor, params.id, q.get("variant") === "thumb" ? "thumb" : "original");
+  const file = await openAttachment(actor, params.id, q.get("variant") === "thumb" ? "thumb" : "original", {
+    download: q.get("download") === "1",
+  });
   const inline = file.inline && q.get("download") !== "1";
   const encoded = encodeURIComponent(file.name);
   return new Response(Readable.toWeb(file.body) as ReadableStream, {

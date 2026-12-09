@@ -14,6 +14,8 @@
     "bootstrap-owner": "tsx scripts/bootstrap-owner.ts"
   },
   "dependencies": {
+    "@livekit/components-react": "^2.9.26",
+    "@livekit/components-styles": "^1.2.0",
     "@tanstack/react-query": "^5.108.6",
     "@teamhub/core": "workspace:*",
     "@teamhub/db": "workspace:*",
@@ -30,6 +32,7 @@
     "better-auth": "1.7.30",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "livekit-client": "^2.26.2",
     "lowlight": "^3.3.0",
     "lucide-react": "^1.88.0",
     "next": "16.5.1",
