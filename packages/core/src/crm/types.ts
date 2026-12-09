@@ -145,8 +145,11 @@ export interface SaveResult {
   masks: Masks;
   secretOk: SecretOk;
   age: number | null;
-  /** Another application has the same phone or SSN (no details shown). */
-  duplicate: { phone: boolean; ssn: boolean };
+  /**
+   * phone: another application has the same phone number (a warning only).
+   * ssn: the Lead ID that already has the SSN just entered; that SSN was not saved (one application per SSN).
+   */
+  duplicate: { phone: boolean; ssn: string | null };
 }
 
 export interface CrmMe {

@@ -150,10 +150,20 @@ const SECRETS = {
   account: "12345678",
 };
 
+// Each application needs its own SSN (one application per SSN). The first one in each test uses SECRETS.ssn.
+let ssnSerial = 0;
+const nextSsn = () => `${200 + (ssnSerial++ % 400)}-45-6789`;
+const usedFixedSsn = new WeakSet<Env>();
+function ssnFor(env: Env) {
+  if (usedFixedSsn.has(env)) return nextSsn();
+  usedFixedSsn.add(env);
+  return SECRETS.ssn;
+}
+
 /** A submitted application by `closer`. */
-async function submitted(env: Env, closer: CrmActor = env.closer.crm) {
+async function submitted(env: Env, closer: CrmActor = env.closer.crm, ssn = ssnFor(env)) {
   const { id } = await createLead(closer);
-  let { version } = await saveLead(closer, id, { version: 1, form: fullForm(env), secrets: SECRETS });
+  let { version } = await saveLead(closer, id, { version: 1, form: fullForm(env), secrets: { ...SECRETS, ssn } });
   ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
   await submitLead(closer, id, { version });
   return id;
@@ -367,16 +377,62 @@ describe("CRM leads: the permission table", () => {
     await saveLead(env.leader.crm, id, { version: first.version, form: fullForm(env) });
   });
 
-  it("submit lists missing fields; duplicates are flagged without details", async () => {
+  it("submit lists missing fields; a phone already used is flagged", async () => {
     const env = await setup();
     const { id } = await createLead(env.closer.crm);
     await expect(submitLead(env.closer.crm, id, { version: 1 })).rejects.toThrow(/DNC screenshot.*Full legal name/);
     await submitted(env);
     const { id: second } = await createLead(env.closer2.crm);
-    const r = await saveLead(env.closer2.crm, second, { version: 1, form: fullForm(env), secrets: { ssn: "123456789" } });
-    expect(r.duplicate).toEqual({ phone: true, ssn: true });
+    const r = await saveLead(env.closer2.crm, second, { version: 1, form: fullForm(env), secrets: { ssn: nextSsn() } });
+    expect(r.duplicate).toEqual({ phone: true, ssn: null });
     expect(validRouting("011000015")).toBe(true);
     expect(validRouting("011000016")).toBe(false);
+  });
+
+  it("one application per SSN: a SSN already in the CRM is refused, whoever has it", async () => {
+    const env = await setup();
+    const first = await submitted(env, env.closer.crm, "321-54-9876");
+    // Another closer, typed differently: refused, the rest of the form is still saved.
+    const { id: second } = await createLead(env.closer2.crm);
+    const r = await saveLead(env.closer2.crm, second, {
+      version: 1,
+      form: fullForm(env),
+      secrets: { ...SECRETS, ssn: "321549876" },
+    });
+    expect(r.duplicate.ssn).toBe(first);
+    expect(r.secretOk.ssn).toBe(false);
+    expect(r.masks.ssn).toBe("");
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { id: second } });
+    expect(lead.ssnIndex).toBeNull();
+    expect(lead.clientName).toBe("Jane Example");
+    const events = await prisma.leadEvent.findMany({ where: { leadId: second, kind: "edited" } });
+    expect(events.flatMap((e) => (e.meta as { fields: string[] }).fields)).not.toContain("ssn");
+    // It cannot be submitted without a SSN of its own.
+    let { version } = await uploadDnc(env.closer2.crm, second, Readable.from(PNG));
+    await expect(submitLead(env.closer2.crm, second, { version })).rejects.toThrow(/SSN/);
+    // The same closer cannot repeat their own lead either, even from a draft or after it closed.
+    await assignWriter(env.leader.crm, first, { writerId: env.writer.user.id });
+    await recordOutcome(env.writer.crm, first, { status: "NOT_INTERESTED" });
+    const { id: third } = await createLead(env.closer.crm);
+    expect(
+      (await saveLead(env.closer.crm, third, { version: 1, form: fullForm(env), secrets: { ssn: "321-54-9876" } })).duplicate.ssn,
+    ).toBe(first);
+    // A new SSN goes through; saving the lead's own SSN again is not a duplicate.
+    ({ version } = await saveLead(env.closer2.crm, second, {
+      version: version,
+      form: fullForm(env),
+      secrets: { ssn: "322-54-9876" },
+    }));
+    const again = await saveLead(env.closer2.crm, second, { version, form: fullForm(env), secrets: { ssn: "322-54-9876" } });
+    expect(again.duplicate.ssn).toBeNull();
+    await submitLead(env.closer2.crm, second, { version: again.version });
+    // The database refuses a second copy even if the check is skipped.
+    await expect(
+      prisma.lead.update({
+        where: { id: third },
+        data: { ssnIndex: (await prisma.lead.findUniqueOrThrow({ where: { id: first } })).ssnIndex },
+      }),
+    ).rejects.toMatchObject({ code: "P2002" });
   });
 
   it("follow-ups need a time and create a reminder; final statuses only reopen by admins", async () => {

@@ -134,3 +134,36 @@ test("the Super Admin sees every lead, the leaderboard ranks closers by closed d
   await owner.goto("/w/demo/crm/leaderboard");
   await expect(owner.getByText("Leaderboard").first()).toBeVisible();
 });
+
+test("an SSN already in the CRM is refused on a new application, in the form and by the API", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  const existing = (await list(owner, "closed")).leads[0]!;
+  const reveal = await owner.request.post(`/api/w/demo/crm/leads/${existing.id}/actions`, {
+    data: { action: "reveal", field: "ssn" },
+  });
+  const { value: ssn } = (await reveal.json()) as { value: string };
+  expect(ssn).toMatch(/^\d{9}$/);
+
+  const closer = await userPage(browser, "agent2@acme.test");
+  await unlock(closer);
+  const { id } = (await (await closer.request.post("/api/w/demo/crm/leads", { data: {} })).json()) as { id: string };
+  const draft = (await (await closer.request.get(`/api/w/demo/crm/leads/${id}`)).json()) as {
+    version: number;
+    form: unknown;
+  };
+  const res = await closer.request.put(`/api/w/demo/crm/leads/${id}`, {
+    data: { version: draft.version, form: draft.form, secrets: { ssn: `${ssn.slice(0, 3)}-${ssn.slice(3, 5)}-${ssn.slice(5)}` } },
+  });
+  expect(res.status()).toBe(200);
+  const saved = (await res.json()) as { duplicate: { ssn: string | null }; secretOk: { ssn: boolean } };
+  expect(saved.duplicate.ssn).toBe(existing.id);
+  expect(saved.secretOk.ssn).toBe(false);
+
+  // In the form: the SSN field says so as soon as the field is left.
+  await closer.goto(`/w/demo/crm/apply/${id}`);
+  const field = closer.getByLabel("SSN", { exact: false }).first();
+  await field.fill(ssn);
+  await field.blur();
+  await expect(closer.getByText(`This SSN is already in the CRM (Lead ${existing.id})`).first()).toBeVisible();
+});
