@@ -18,10 +18,20 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U teamhub" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub
       TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_test
       E2E_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_e2e
+      REALTIME_TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_rt_test
+      WORKER_TEST_DATABASE_URL: postgresql://teamhub:teamhub@localhost:5432/teamhub_worker_test
+      # Local S3 emulator for the storage driver test.
+      TEST_S3_ENDPOINT: http://localhost:5055
+      REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -34,6 +44,12 @@ jobs:
         run: |
           PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_test"
           PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_e2e"
+          PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_rt_test"
+          PGPASSWORD=teamhub psql -h localhost -U teamhub -c "CREATE DATABASE teamhub_worker_test"
+      - name: Start S3 emulator
+        run: |
+          pipx install "moto[server]"
+          nohup moto_server -p 5055 > /tmp/moto.log 2>&1 &
       - run: pnpm db:generate
       - run: pnpm format:check
       - run: pnpm lint
@@ -44,5 +60,27 @@ jobs:
         env:
           BETTER_AUTH_SECRET: ci-build-secret-0123456789abcdefghij
           ALLOWED_EMAIL_DOMAINS: acme.test
+      - name: Start LiveKit dev server (for call tests)
+        run: docker run -d --name livekit --network host livekit/livekit-server:v1.8 --dev --bind 0.0.0.0
       - run: pnpm --filter @teamhub/web exec playwright install --with-deps chromium
       - run: pnpm e2e
+        env:
+          E2E_LIVEKIT_URL: ws://localhost:7880
+      - name: Backup and restore drill (on the database the end-to-end tests filled)
+        # Use the client tools that match the server, as the backup container does; newer
+        # pg_dump writes settings (transaction_timeout) that a 16 server rejects on restore.
+        run: |
+          # pg_dump, pg_restore and psql from the postgres:16 image, run as this user on the host network.
+          shims="$(mktemp -d)"
+          for tool in pg_dump pg_restore psql; do
+            printf '#!/bin/sh\nexec docker run --rm --network host --user "%s" -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -v /tmp:/tmp -v "$PWD:$PWD" -w "$PWD" postgres:16-alpine %s "$@"\n' "$(id -u):$(id -g)" "$tool" > "$shims/$tool"
+            chmod +x "$shims/$tool"
+          done
+          export PATH="$shims:$PATH"
+          pg_dump --version
+          infra/backup/test-restore.sh
+        env:
+          PGHOST: localhost
+          PGUSER: teamhub
+          PGPASSWORD: teamhub
+          SOURCE_DB: teamhub_e2e

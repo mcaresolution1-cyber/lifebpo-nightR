@@ -52,6 +52,8 @@ test("sign out everywhere ends the member's sessions", async ({ page, browser })
   await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByText("Sessions reset")).toBeVisible();
 
-  await agentPage.reload();
+  // The open tab is sent to sign-in live, over the socket, without a reload.
+  await expect(agentPage).toHaveURL(/\/login/);
+  await agentPage.goto("/w/demo");
   await expect(agentPage).toHaveURL(/\/login/);
 });

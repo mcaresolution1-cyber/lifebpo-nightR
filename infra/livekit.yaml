@@ -1,0 +1,16 @@
+# LiveKit media server for voice and video calls. API keys come from LIVEKIT_KEYS (set by docker-compose.yml from .env).
+port: 7880
+rtc:
+  # Media: UDP 7882 (preferred) and TCP 7881 as a fallback for networks that block UDP. Open both on the server.
+  tcp_port: 7881
+  udp_port: 7882
+  # Find the server's public address (works behind cloud NAT, e.g. Oracle Cloud and most VPS providers).
+  use_external_ip: true
+redis:
+  address: redis:6379
+room:
+  # Close rooms nobody is in; TeamHub's worker ends the call record as well.
+  empty_timeout: 60
+  departure_timeout: 20
+logging:
+  level: info

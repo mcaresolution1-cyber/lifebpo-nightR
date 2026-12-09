@@ -4,6 +4,7 @@ import {
   changeMemberRole,
   createInvite,
   createWorkspace,
+  importInvites,
   invalid,
   resetMemberSessions,
   revokeInvite,
@@ -18,6 +19,49 @@ import { env } from "@/lib/env";
 import { mailConfigured, sendMail, simpleHtml } from "@/lib/mailer";
 import { clientIp, requireActor, requireUser } from "@/lib/session";
 
+/** Emails an invite link if mail is set up. Returns whether it was delivered. */
+async function emailInvite(actor: { workspaceId: string; userId: string }, to: string, link: string): Promise<boolean> {
+  if (!mailConfigured()) return false;
+  const [workspace, inviter] = await Promise.all([
+    prisma.workspace.findUniqueOrThrow({ where: { id: actor.workspaceId }, select: { name: true } }),
+    prisma.user.findUniqueOrThrow({ where: { id: actor.userId }, select: { name: true } }),
+  ]);
+  try {
+    const { delivered } = await sendMail({
+      to,
+      subject: `${inviter.name} invited you to ${workspace.name} on ${env.appName}`,
+      text: `${inviter.name} invited you to join ${workspace.name} on ${env.appName}.\n\nCreate your account: ${link}\n\nThis link expires in 7 days.`,
+      html: simpleHtml(
+        `Join ${workspace.name}`,
+        `${inviter.name} invited you to join ${workspace.name}. The link expires in 7 days.`,
+        { label: "Accept invite", url: link },
+      ),
+    });
+    return delivered;
+  } catch (e) {
+    console.error("Invite email failed", e);
+    return false;
+  }
+}
+
+/** Bulk import from a people CSV: invites every valid row and emails the links. */
+export async function importMembersAction(
+  slug: string,
+  csv: string,
+): Promise<ActionResult<{ invited: { email: string; link: string; emailed: boolean }[]; skipped: number }>> {
+  return runAction(async () => {
+    const actor = await requireActor(slug);
+    const { invites, skipped } = await importInvites(actor, csv);
+    const invited = [];
+    for (const invite of invites) {
+      const link = `${env.appUrl}/invite/${invite.token}`;
+      invited.push({ email: invite.email, link, emailed: await emailInvite(actor, invite.email, link) });
+    }
+    revalidatePath(`/w/${slug}/admin/members`);
+    return { invited, skipped: skipped.length };
+  });
+}
+
 export async function inviteMemberAction(
   slug: string,
   input: { email: string; role: Role },
@@ -26,30 +70,7 @@ export async function inviteMemberAction(
     const actor = await requireActor(slug);
     const invite = await createInvite(actor, input);
     const link = `${env.appUrl}/invite/${invite.token}`;
-    const [workspace, inviter] = await Promise.all([
-      prisma.workspace.findUniqueOrThrow({ where: { id: actor.workspaceId }, select: { name: true } }),
-      prisma.user.findUniqueOrThrow({ where: { id: actor.userId }, select: { name: true } }),
-    ]);
-    let emailed = false;
-    if (mailConfigured()) {
-      try {
-        ({ delivered: emailed } = await sendMail({
-          to: invite.email,
-          subject: `${inviter.name} invited you to ${workspace.name} on ${env.appName}`,
-          text: `${inviter.name} invited you to join ${workspace.name} on ${env.appName}.\n\nCreate your account: ${link}\n\nThis link expires in 7 days.`,
-          html: simpleHtml(
-            `Join ${workspace.name}`,
-            `${inviter.name} invited you to join ${workspace.name}. The link expires in 7 days.`,
-            {
-              label: "Accept invite",
-              url: link,
-            },
-          ),
-        }));
-      } catch (e) {
-        console.error("Invite email failed", e);
-      }
-    }
+    const emailed = await emailInvite(actor, invite.email, link);
     revalidatePath(`/w/${slug}/admin/members`);
     return { link, emailed, email: invite.email };
   });
