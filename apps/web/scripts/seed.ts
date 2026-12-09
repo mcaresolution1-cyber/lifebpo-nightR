@@ -10,15 +10,13 @@ import {
   createChannel,
   createNote,
   createPoll,
-  createLead,
   createTodo,
   getAllowedDomains,
   loadActorById,
   localDay,
-  moveLead,
-  piiConfigured,
   saveShift,
   setRoster,
+  saveScores,
   setTarget,
   periodStart,
   addDays,
@@ -142,7 +140,7 @@ async function main() {
   }
   await createNote(ownerActor, general.id, { title: "Team handbook" });
 
-  // Operations: shifts with this week's roster, campaign leads with fake customers, and targets.
+  // Operations: shifts with this week's roster, targets, and two weeks of fake sales and transfers.
   const morning = await saveShift(ownerActor, null, { name: "Morning", startMinute: 9 * 60, endMinute: 18 * 60 });
   const night = await saveShift(ownerActor, null, { name: "Night", startMinute: 20 * 60, endMinute: 5 * 60, breakMinutes: 45 });
   const [nightTeam, solarTeam] = [teams[5]!, teams[6]!];
@@ -164,9 +162,8 @@ async function main() {
       });
   }
 
-  const solarPeople = await teamOf(solarTeam.id);
-  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CONVERTED", period: "DAY", value: 5, perPerson: 1 });
-  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "LEADS_CREATED", period: "WEEK", value: 40 });
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "SALES", period: "DAY", value: 5, perPerson: 1 });
+  await setTarget(ownerActor, { teamId: solarTeam.id, metric: "TRANSFERS", period: "WEEK", value: 40 });
   // Workflows: the starter request forms, with a couple of requests in flight.
   await addStarterWorkflows(ownerActor);
   const forms = new Map((await listWorkflowTemplates(ownerActor)).map((t) => [t.name, t.id]));
@@ -191,27 +188,20 @@ async function main() {
     }).catch(() => undefined); // Skipped when the agent has no team lead to approve the first step.
   }
 
-  if (piiConfigured()) {
-    const leadsChannel = await createChannel(ownerActor, {
-      name: "solar-leads",
-      category: "PROJECT",
-      purpose: "Solar Day lead updates",
-      memberIds: solarPeople,
-    });
-    const solarAgents = accounts.filter((a) => a.role === "AGENT" && solarPeople.includes(a.userId));
-    const path = ["VERIFICATION", "VALIDATION", "CLOSER", "CONVERTED"] as const;
-    for (let i = 0; i < 8 && solarAgents.length; i++) {
-      const creator = await loadActorById(solarAgents[i % solarAgents.length]!.userId, ws.id);
-      // 555-01xx numbers are reserved for fiction.
-      const lead = await createLead(creator, {
-        customerName: faker.person.fullName(),
-        phone: `+1 202 555 01${String(10 + i).padStart(2, "0")}`,
-        dob: faker.date.birthdate({ min: 30, max: 75, mode: "age" }).toISOString().slice(0, 10),
-        address: `${faker.location.streetAddress()}, ${faker.location.city()}`,
-        conversationId: leadsChannel.id,
-        campaignId: solarTeam.id,
-      });
-      for (const stage of path.slice(0, i % 5)) await moveLead(creator, lead.id, { stage });
+  const today = localDay("Asia/Karachi");
+  for (const team of [solarTeam, nightTeam]) {
+    const people = await teamOf(team.id);
+    if (!people.length) continue;
+    for (let d = 13; d >= 0; d--) {
+      for (const metric of ["SALES", "TRANSFERS"] as const) {
+        const most = metric === "SALES" ? 3 : 9;
+        await saveScores(ownerActor, {
+          teamId: team.id,
+          metric,
+          day: addDays(today, -d),
+          entries: people.map((userId) => ({ userId, value: faker.number.int({ min: 0, max: most }) })),
+        });
+      }
     }
   }
 

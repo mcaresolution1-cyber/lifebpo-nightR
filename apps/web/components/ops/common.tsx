@@ -32,14 +32,7 @@ export const clockToMinutes = (v: string) => {
   return (h ?? 0) * 60 + (m ?? 0);
 };
 
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-xl font-semibold">{title}</h2>
-      {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
-    </div>
-  );
-}
+export { PageHeader } from "@/components/ui/page";
 
 /** Simple accessible tab strip (buttons with aria-pressed; each panel is labelled by its heading). */
 export function Tabs<T extends string>({
@@ -54,7 +47,7 @@ export function Tabs<T extends string>({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-1 border-b">
+    <div role="group" aria-label={label} className="-mx-1 flex gap-1 overflow-x-auto border-b px-1 [scrollbar-width:none]">
       {tabs.map((tab) => (
         <button
           key={tab.value}
@@ -62,7 +55,7 @@ export function Tabs<T extends string>({
           aria-pressed={value === tab.value}
           onClick={() => onChange(tab.value)}
           className={cn(
-            "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
+            "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
             value === tab.value
               ? "border-primary text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
@@ -76,5 +69,40 @@ export function Tabs<T extends string>({
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">{children}</p>;
+  return <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">{children}</p>;
+}
+
+/** Compact segmented choice (radio group): for two to four short options such as a measure or a period. */
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  className,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cn("inline-flex h-9 rounded-md bg-muted p-0.5", className)}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            "flex-1 rounded-[5px] px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+            value === o.value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
 }

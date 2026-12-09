@@ -34,9 +34,8 @@ export interface ShellPermissions {
   createPublicChannel: boolean;
   createPrivateChannel: boolean;
   postAnnouncements: boolean;
-  /** Operations pages: shifts and attendance, the lead board, team leaderboards. */
+  /** Operations pages: shifts and attendance, team leaderboards. */
   attendance: boolean;
-  leads: boolean;
   leaderboard: boolean;
   /** Request forms with approval steps. */
   workflows: boolean;

@@ -8,7 +8,10 @@ import { cn } from "@/lib/utils";
 export function AdminNav({ slug, sections }: { slug: string; sections: AdminSection[] }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="Admin console" className="flex shrink-0 flex-wrap gap-1 border-b px-4 py-2">
+    <nav
+      aria-label="Admin console"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 [scrollbar-width:none] sm:px-4 lg:px-6"
+    >
       {sections.map((s) => {
         const href = `/w/${slug}/admin/${s.slug}`;
         const active = pathname.startsWith(href);
@@ -18,8 +21,10 @@ export function AdminNav({ slug, sections }: { slug: string; sections: AdminSect
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "rounded-md px-3 py-1.5 text-sm whitespace-nowrap hover:bg-accent",
-              active ? "bg-secondary font-medium" : "text-muted-foreground",
+              "-mb-px shrink-0 border-b-2 px-3 py-3 text-sm whitespace-nowrap transition-colors",
+              active
+                ? "border-primary font-medium text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             {s.label}
