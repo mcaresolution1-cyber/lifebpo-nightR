@@ -17,6 +17,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
       slug={slug}
       canManage={canManage}
       canEditShifts={scope === "all"}
+      isOwner={actor.role === "OWNER"}
       teams={canManage ? (await teamOptions(actor)).map(({ id, name }) => ({ id, name })) : []}
     />
   );

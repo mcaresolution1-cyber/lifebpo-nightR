@@ -11,6 +11,7 @@ import {
   runDueReminders,
   runEmailDigests,
   runRetention,
+  deleteExpiredScreenshots,
   scanningEnabled,
   sendMail,
   setRealtimePublisher,
@@ -67,6 +68,7 @@ const notifyWorker = new Worker<NotifyJobData>(
     if (job.name === "reminders") return runDueReminders(deps);
     if (job.name === "calls") return calls ? reconcileCalls(calls) : 0;
     if (job.name === "retention") return runRetention();
+    if (job.name === "screenshots") return deleteExpiredScreenshots();
     const sent = await deliverMessageNotifications(job.data.messageId, deps);
     // Bots that asked for new messages in this chat get a signed POST, retried with backoff.
     for (const id of await planMessageDeliveries(job.data.messageId))
@@ -92,6 +94,8 @@ await scheduler.upsertJobScheduler(
   { pattern: "15 3 * * *", tz: "Asia/Karachi" },
   { name: "retention", data: { messageId: "" } },
 );
+// Activity monitoring: screenshots past the workspace's retention period are deleted every hour.
+await scheduler.upsertJobScheduler("screenshots", { every: 60 * 60_000 }, { name: "screenshots", data: { messageId: "" } });
 closers.push(() => scheduler.close());
 console.log(`[worker] calls ${calls ? "on" : "off (set LIVEKIT_*)"}`);
 console.log(`[worker] notifications and reminders on (web push ${push ? "on" : "off: set VAPID keys"})`);

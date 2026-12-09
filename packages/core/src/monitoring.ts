@@ -322,7 +322,7 @@ export async function uploadScreenshot(actor: Actor, body: Readable, meta: { sur
       deleteAfter: new Date(now.getTime() + state.policy.retentionDays * 86_400_000),
     },
   });
-  realtime().toUsers([actor.userId], "ops:changed", { area: "activity" });
+  realtime().toUsers([actor.userId], "ops:changed", { area: "monitoring" });
   return { id: sample.id, capturedAt: sample.capturedAt.toISOString() };
 }
 
@@ -541,7 +541,7 @@ export async function requestRawAccess(actor: Actor, input: unknown, now = new D
     ),
     url: `/w/${actor.workspaceSlug}/attendance?tab=activity`,
   }).catch(() => {});
-  realtime().toUsers([d.subjectId], "ops:changed", { area: "activity" });
+  realtime().toUsers([d.subjectId], "ops:changed", { area: "monitoring" });
   return { grantId: grant.id, expiresAt: grant.expiresAt.toISOString() };
 }
 

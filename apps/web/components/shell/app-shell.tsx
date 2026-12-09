@@ -35,6 +35,7 @@ import { NotesPanel } from "@/components/chat/notes";
 import { RemindersPanel } from "@/components/chat/reminders";
 import { FavoritesPanel, FilesPanel, SearchPanel } from "@/components/chat/side-panels";
 import { TodosPanel } from "@/components/chat/todos";
+import { MonitoringBar } from "@/components/ops/monitoring";
 import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -278,6 +279,7 @@ export function AppShell({
             ))}
           </div>
         </div>
+        <MonitoringBar slug={current.slug} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}
         </main>
