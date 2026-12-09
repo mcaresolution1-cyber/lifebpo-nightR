@@ -148,25 +148,32 @@ model Workspace {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  members       WorkspaceMember[]
-  teams         Team[]
-  invites       Invite[]
-  grants        PermissionGrant[]
-  auditEvents   AuditLog[]
-  conversations Conversation[]
-  todos         Todo[]
-  reminders     Reminder[]
-  shifts        Shift[]
-  targets       Target[]
-  scores        Score[]
-  workflows     WorkflowTemplate[]
-  bots          Bot[]
-  slashCommands SlashCommand[]
-  requests      WorkflowRequest[]
-  crmMembers    CrmMember[]
-  crmSettings   CrmSettings?
-  crmCarriers   CrmCarrier[]
-  leads         Lead[]
+  members            WorkspaceMember[]
+  teams              Team[]
+  invites            Invite[]
+  grants             PermissionGrant[]
+  auditEvents        AuditLog[]
+  conversations      Conversation[]
+  todos              Todo[]
+  reminders          Reminder[]
+  shifts             Shift[]
+  monitoringPolicy   MonitoringPolicy?
+  breakTypes         BreakType[]
+  monitoringConsents MonitoringConsent[]
+  activitySamples    ActivitySample[]
+  activityHours      ActivityHour[]
+  monitorStatuses    MonitorStatus[]
+  rawAccessGrants    RawAccessGrant[]
+  targets            Target[]
+  scores             Score[]
+  workflows          WorkflowTemplate[]
+  bots               Bot[]
+  slashCommands      SlashCommand[]
+  requests           WorkflowRequest[]
+  crmMembers         CrmMember[]
+  crmSettings        CrmSettings?
+  crmCarriers        CrmCarrier[]
+  leads              Lead[]
 
   @@map("workspaces")
 }
@@ -875,9 +882,166 @@ model AttendanceBreak {
   attendance   Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
   startedAt    DateTime
   endedAt      DateTime?
+  /// The break type at the time (copied, so later edits to the type keep history). Null for older breaks.
+  breakTypeId  String?    @db.Uuid
+  typeName     String?
+  paid         Boolean    @default(false)
+  maxMinutes   Int?
 
   @@index([attendanceId])
   @@map("attendance_breaks")
+}
+
+// ── Attendance: break types and transparent activity monitoring ────────────────────────────────────
+// Monitoring is disclosed and visible to the person monitored: everything captured about someone is shown to
+// them in My Activity, every view of it by someone else is recorded and shown to them, and nothing is captured
+// without their current consent or outside clocked-in, non-break time.
+
+/// Lunch, short break, bio break...: paid or unpaid, with a time limit. Monitoring pauses during these breaks.
+model BreakType {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  paid        Boolean   @default(false)
+  maxMinutes  Int       @default(30)
+  sort        Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, name])
+  @@map("break_types")
+}
+
+model MonitoringPolicy {
+  workspaceId     String    @id @db.Uuid
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  enabled         Boolean   @default(false)
+  /// A screenshot every N minutes while capture is on.
+  captureMinutes  Int       @default(10)
+  /// No input for N minutes counts as idle.
+  idleMinutes     Int       @default(5)
+  retentionDays   Int       @default(30)
+  /// Whether team leads / admins may open someone's screenshots (always with a logged reason).
+  rawAccessLeads  Boolean   @default(false)
+  rawAccessAdmins Boolean   @default(false)
+  monitoredRoles  Role[]    @default([AGENT])
+  /// Raised when anything people agreed to changes; everyone is asked again.
+  termsVersion    Int       @default(1)
+  updatedById     String?
+  updatedAt       DateTime  @updatedAt
+
+  @@map("monitoring_policies")
+}
+
+enum ConsentDecision {
+  AGREED
+  DECLINED
+  WITHDRAWN
+}
+
+/// Every consent decision, kept (append-only). The latest one for the current terms version counts.
+model MonitoringConsent {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  workspaceId  String          @db.Uuid
+  workspace    Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId       String
+  termsVersion Int
+  decision     ConsentDecision
+  at           DateTime        @default(now())
+  ip           String?
+  userAgent    String?
+
+  @@index([workspaceId, userId, at])
+  @@map("monitoring_consents")
+}
+
+/// One screenshot (encrypted file) with the activity counted since the previous one.
+model ActivitySample {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  workspaceId  String    @db.Uuid
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId       String
+  attendanceId String    @db.Uuid
+  capturedAt   DateTime
+  /// What was shared, as the browser reports it (e.g. "Entire screen"); browsers do not reveal app names.
+  surface      String    @default("")
+  fileKey      String
+  sizeBytes    Int
+  deleteAfter  DateTime
+
+  @@index([workspaceId, userId, capturedAt])
+  @@index([deleteAfter])
+  @@map("activity_samples")
+}
+
+/// Active and idle time per person per hour. Reports use only this; it holds no screenshots.
+model ActivityHour {
+  workspaceId     String    @db.Uuid
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId          String
+  hour            DateTime
+  activeSeconds   Int       @default(0)
+  idleSeconds     Int       @default(0)
+  /// Seconds clocked in and working but with no screen shared (capture off): visible to admins.
+  unsharedSeconds Int       @default(0)
+
+  @@id([workspaceId, userId, hour])
+  @@map("activity_hours")
+}
+
+/// Live state for the team board: last check-in from the browser, idle and sharing.
+model MonitorStatus {
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String
+  lastTickAt  DateTime
+  idle        Boolean   @default(false)
+  sharing     Boolean   @default(false)
+  /// "system" when the browser's idle detection is allowed, "page" when only activity in TeamHub counts.
+  idleSource  String    @default("page")
+
+  @@id([workspaceId, userId])
+  @@map("monitor_statuses")
+}
+
+enum RawAccessReason {
+  PERFORMANCE_REVIEW
+  DISPUTE
+  INVESTIGATION
+  OTHER
+}
+
+/// Permission for one person to open another's screenshots for a stated reason, for a limited time.
+model RawAccessGrant {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  workspaceId String          @db.Uuid
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  viewerId    String
+  subjectId   String
+  reason      RawAccessReason
+  details     String
+  /// Screenshots taken between these instants.
+  fromAt      DateTime
+  toAt        DateTime
+  expiresAt   DateTime
+  createdAt   DateTime        @default(now())
+  views       RawAccessView[]
+
+  @@index([workspaceId, subjectId, createdAt])
+  @@index([workspaceId, viewerId, createdAt])
+  @@map("raw_access_grants")
+}
+
+model RawAccessView {
+  id       String         @id @default(uuid(7)) @db.Uuid
+  grantId  String         @db.Uuid
+  grant    RawAccessGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  sampleId String         @db.Uuid
+  at       DateTime       @default(now())
+
+  @@index([grantId])
+  @@map("raw_access_views")
 }
 
 // ── Operations: targets ─────────────────────────────────────────────────────────────────────────────
@@ -1283,15 +1447,15 @@ model Lead {
   events   LeadEvent[]
   comments LeadComment[]
 
+  /// One application per phone number in a workspace (NULLs do not clash).
+  @@unique([workspaceId, phoneIndex])
+  /// One application per SSN in a workspace (NULLs, i.e. no SSN yet, do not clash).
+  @@unique([workspaceId, ssnIndex])
   @@index([workspaceId, status, updatedAt])
   @@index([workspaceId, closerId])
   @@index([workspaceId, writerId])
   @@index([workspaceId, teamId])
   @@index([workspaceId, creditDay])
-  /// One application per phone number in a workspace (NULLs do not clash).
-  @@unique([workspaceId, phoneIndex])
-  /// One application per SSN in a workspace (NULLs, i.e. no SSN yet, do not clash).
-  @@unique([workspaceId, ssnIndex])
   @@map("leads")
 }
 

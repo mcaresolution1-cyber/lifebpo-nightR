@@ -145,7 +145,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow" | "crm";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow" | "crm" | "activity";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -239,7 +239,7 @@ export interface ReceiptDTO {
 }
 
 /** Server → client events. */
-export type OpsArea = "attendance" | "targets" | "workflows";
+export type OpsArea = "attendance" | "targets" | "workflows" | "monitoring" | "activity";
 
 export interface ServerToClientEvents {
   "message:new": (m: MessageDTO) => void;

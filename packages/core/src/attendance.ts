@@ -32,8 +32,21 @@ export interface AttendanceDTO {
   checkOutAt: string | null;
   lateMinutes: number;
   breakMinutes: number;
+  /** Break time that counts as working time (paid break types). */
+  paidBreakMinutes: number;
   onBreakSince: string | null;
+  /** The break running now, with its type and limit. */
+  currentBreak: { typeName: string | null; paid: boolean; maxMinutes: number | null; since: string } | null;
+  /** Breaks that went over their type's limit. */
+  overLimitBreaks: number;
   note: string;
+}
+
+export interface BreakTypeDTO {
+  id: string;
+  name: string;
+  paid: boolean;
+  maxMinutes: number;
 }
 
 export interface MyShiftDTO {
@@ -43,6 +56,7 @@ export interface MyShiftDTO {
   shift: (ShiftDTO & { date: string; start: string; end: string }) | null;
   attendance: AttendanceDTO | null;
   breakAllowance: number;
+  breakTypes: BreakTypeDTO[];
 }
 
 export interface BoardRowDTO {
@@ -50,7 +64,7 @@ export interface BoardRowDTO {
   name: string;
   shift: { id: string; name: string; start: string; end: string } | null;
   attendance: AttendanceDTO | null;
-  flags: ("late" | "absent" | "over_break" | "left_early" | "on_break" | "not_rostered")[];
+  flags: ("late" | "absent" | "over_break" | "left_early" | "on_break" | "not_rostered" | "idle" | "not_sharing")[];
 }
 
 export interface RosterDTO {
@@ -76,10 +90,20 @@ export const toShiftDTO = (s: Shift): ShiftDTO => ({
 
 type AttendanceRow = Attendance & { breaks: AttendanceBreak[] };
 
-function breakMinutes(a: AttendanceRow, now: Date): number {
+function breakMinutes(a: AttendanceRow, now: Date, only?: (b: AttendanceBreak) => boolean): number {
   let ms = 0;
-  for (const b of a.breaks) ms += (b.endedAt ?? now).getTime() - b.startedAt.getTime();
+  for (const b of a.breaks) if (!only || only(b)) ms += (b.endedAt ?? now).getTime() - b.startedAt.getTime();
   return Math.round(ms / 60_000);
+}
+
+const overLimit = (b: AttendanceBreak, now: Date) =>
+  b.maxMinutes !== null && (b.endedAt ?? now).getTime() - b.startedAt.getTime() > b.maxMinutes * 60_000;
+
+/** Minutes worked: checked-in time minus unpaid breaks (paid breaks count as work). */
+export function workedMinutes(a: AttendanceRow, now = new Date()): number {
+  const end = a.checkOutAt ?? now;
+  const total = Math.round((end.getTime() - a.checkInAt.getTime()) / 60_000);
+  return Math.max(0, total - breakMinutes(a, now, (b) => !b.paid));
 }
 
 function toAttendanceDTO(a: AttendanceRow, now = new Date()): AttendanceDTO {
@@ -93,7 +117,13 @@ function toAttendanceDTO(a: AttendanceRow, now = new Date()): AttendanceDTO {
     checkOutAt: a.checkOutAt?.toISOString() ?? null,
     lateMinutes: a.lateMinutes,
     breakMinutes: breakMinutes(a, now),
+    paidBreakMinutes: breakMinutes(a, now, (b) => b.paid),
     onBreakSince: a.breaks.find((b) => !b.endedAt)?.startedAt.toISOString() ?? null,
+    currentBreak: (() => {
+      const b = a.checkOutAt ? undefined : a.breaks.find((x) => !x.endedAt);
+      return b ? { typeName: b.typeName, paid: b.paid, maxMinutes: b.maxMinutes, since: b.startedAt.toISOString() } : null;
+    })(),
+    overLimitBreaks: a.breaks.filter((b) => overLimit(b, now)).length,
     note: a.note,
   };
 }
@@ -343,6 +373,7 @@ export async function myShift(actor: Actor, now = new Date()): Promise<MyShiftDT
     shift: shift && w ? { ...toShiftDTO(shift), date: day, start: w.start.toISOString(), end: w.end.toISOString() } : null,
     attendance: attendance ? toAttendanceDTO(attendance, now) : null,
     breakAllowance: shift?.breakMinutes ?? 60,
+    breakTypes: await activeBreakTypes(actor.workspaceId),
   };
 }
 
@@ -389,13 +420,26 @@ export async function checkOut(actor: Actor, now = new Date()): Promise<MyShiftD
   return myShift(actor, now);
 }
 
-export async function setBreak(actor: Actor, on: boolean, now = new Date()): Promise<MyShiftDTO> {
+/** Starts a break of a type (lunch, short break...) or ends the current one. Monitoring pauses during breaks. */
+export async function setBreak(actor: Actor, on: boolean, now = new Date(), breakTypeId?: string | null): Promise<MyShiftDTO> {
   const open = await openAttendance(actor);
   if (!open) throw conflict("Check in first.");
   const current = open.breaks.find((b) => !b.endedAt);
   if (on) {
     if (current) throw conflict("You are already on a break.");
-    await prisma.attendanceBreak.create({ data: { attendanceId: open.id, startedAt: now } });
+    const types = await activeBreakTypes(actor.workspaceId);
+    const type = breakTypeId ? types.find((t) => t.id === breakTypeId) : types[0];
+    if (breakTypeId && !type) throw invalid("Choose a break type.");
+    await prisma.attendanceBreak.create({
+      data: {
+        attendanceId: open.id,
+        startedAt: now,
+        breakTypeId: type?.id ?? null,
+        typeName: type?.name ?? null,
+        paid: type?.paid ?? false,
+        maxMinutes: type?.maxMinutes ?? null,
+      },
+    });
   } else {
     if (!current) throw conflict("You are not on a break.");
     await prisma.attendanceBreak.update({ where: { id: current.id }, data: { endedAt: now } });
@@ -417,6 +461,76 @@ export async function setAttendanceNote(actor: Actor, id: string, note: unknown)
   }
   await prisma.attendance.update({ where: { id }, data: { note: text.data } });
   changed(actor.workspaceId);
+}
+
+// ── Break types ───────────────────────────────────────────────────────────────────────────────────
+
+const DEFAULT_BREAK_TYPES = [
+  { name: "Lunch", paid: false, maxMinutes: 60, sort: 0 },
+  { name: "Short break", paid: true, maxMinutes: 15, sort: 1 },
+  { name: "Bio break", paid: true, maxMinutes: 10, sort: 2 },
+];
+
+/** The workspace's break types; the defaults are created the first time. */
+export async function activeBreakTypes(workspaceId: string): Promise<BreakTypeDTO[]> {
+  if ((await prisma.breakType.count({ where: { workspaceId } })) === 0)
+    await prisma.breakType.createMany({
+      data: DEFAULT_BREAK_TYPES.map((t) => ({ ...t, workspaceId })),
+      skipDuplicates: true,
+    });
+  const rows = await prisma.breakType.findMany({
+    where: { workspaceId, archivedAt: null },
+    orderBy: [{ sort: "asc" }, { name: "asc" }],
+  });
+  return rows.map((t) => ({ id: t.id, name: t.name, paid: t.paid, maxMinutes: t.maxMinutes }));
+}
+
+const breakTypeInput = z.object({
+  name: z.string().trim().min(1, "Give the break type a name.").max(40),
+  paid: z.boolean(),
+  maxMinutes: z.number().int().min(1, "The limit must be at least 1 minute.").max(240),
+});
+
+export async function saveBreakType(actor: Actor, id: string | null, input: unknown): Promise<BreakTypeDTO[]> {
+  assertManagesAll(actor);
+  const p = breakTypeInput.safeParse(input);
+  if (!p.success) throw invalid(p.error.issues[0]?.message ?? "Invalid break type.");
+  await activeBreakTypes(actor.workspaceId); // creates the defaults first, so a new type is added to them
+  try {
+    if (id) {
+      const r = await prisma.breakType.updateMany({ where: { id, workspaceId: actor.workspaceId }, data: p.data });
+      if (r.count !== 1) throw notFound("Break type not found.");
+    } else {
+      const count = await prisma.breakType.count({ where: { workspaceId: actor.workspaceId } });
+      await prisma.breakType.create({ data: { ...p.data, workspaceId: actor.workspaceId, sort: count } });
+    }
+  } catch (e) {
+    if ((e as { code?: string }).code === "P2002") throw conflict("A break type with that name already exists.");
+    throw e;
+  }
+  await prisma.$transaction(async (tx) =>
+    appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "attendance.break_type_saved",
+      targetType: "workspace",
+      targetId: actor.workspaceId,
+      meta: { ...p.data },
+    }),
+  );
+  changed(actor.workspaceId);
+  return activeBreakTypes(actor.workspaceId);
+}
+
+export async function archiveBreakType(actor: Actor, id: string): Promise<BreakTypeDTO[]> {
+  assertManagesAll(actor);
+  const r = await prisma.breakType.updateMany({
+    where: { id, workspaceId: actor.workspaceId, archivedAt: null },
+    data: { archivedAt: new Date() },
+  });
+  if (r.count !== 1) throw notFound("Break type not found.");
+  changed(actor.workspaceId);
+  return activeBreakTypes(actor.workspaceId);
 }
 
 // ── Boards and reports ─────────────────────────────────────────────────────────────────────────────
@@ -446,6 +560,10 @@ export async function attendanceBoard(
       include: withBreaks,
     }),
   ]);
+  const statuses = await prisma.monitorStatus.findMany({
+    where: { workspaceId: actor.workspaceId, userId: { in: ids } },
+  });
+  const statusOf = new Map(statuses.map((st) => [st.userId, st]));
   const shiftOf = new Map(roster.map((r) => [r.userId, r.shift]));
   const recordOf = new Map(records.map((r) => [r.userId, r]));
   const rows: BoardRowDTO[] = [];
@@ -460,7 +578,17 @@ export async function attendanceBoard(
       if (rec.lateMinutes > 0) flags.push("late");
       if (rec.breaks.some((b) => !b.endedAt) && !rec.checkOutAt) flags.push("on_break");
       const allowance = shift?.breakMinutes ?? 60;
-      if (breakMinutes(rec, now) > allowance) flags.push("over_break");
+      if (breakMinutes(rec, now) > allowance || rec.breaks.some((b) => overLimit(b, now))) flags.push("over_break");
+      const live = statusOf.get(p.userId);
+      if (
+        !rec.checkOutAt &&
+        !rec.breaks.some((b) => !b.endedAt) &&
+        live &&
+        now.getTime() - live.lastTickAt.getTime() < 3 * 60_000
+      ) {
+        if (live.idle) flags.push("idle");
+        if (!live.sharing) flags.push("not_sharing");
+      }
       const end = rec.shiftEnd ?? w?.end;
       if (rec.checkOutAt && end && rec.checkOutAt.getTime() < end.getTime() - 5 * 60_000) flags.push("left_early");
     } else if (shift && w && now.getTime() > w.start.getTime() + shift.graceMinutes * 60_000) flags.push("absent");
@@ -519,20 +647,71 @@ export async function attendanceCsv(actor: Actor, input: unknown): Promise<strin
       meta: { from: q.data.from, to: q.data.to, rows: rows.length },
     }),
   );
+  // Active and idle minutes come from the hourly activity totals (only for people who agreed to monitoring).
+  const hours = rows.length
+    ? await prisma.activityHour.findMany({
+        where: {
+          workspaceId: actor.workspaceId,
+          userId: { in: [...names.keys()] },
+          hour: { gte: new Date(rows[0]!.checkInAt.getTime() - 3600_000) },
+        },
+      })
+    : [];
+  const activity = (r: AttendanceRow) => {
+    const end = r.checkOutAt ?? new Date();
+    let active = 0;
+    let idle = 0;
+    for (const h of hours)
+      if (h.userId === r.userId && h.hour.getTime() + 3600_000 > r.checkInAt.getTime() && h.hour < end) {
+        active += h.activeSeconds;
+        idle += h.idleSeconds;
+      }
+    return { active: Math.round(active / 60), idle: Math.round(idle / 60) };
+  };
+  const mins = (ms: number) => String(Math.max(0, Math.round(ms / 60_000)));
   return csvFile(
-    ["Date", "Name", "Shift", "Shift start", "Shift end", "Checked in", "Checked out", "Minutes late", "Break minutes", "Note"],
-    rows.map((r) => [
-      dateToDay(r.date),
-      names.get(r.userId) ?? "",
-      r.shiftName ?? "",
-      time(r.shiftStart),
-      time(r.shiftEnd),
-      time(r.checkInAt),
-      time(r.checkOutAt),
-      String(r.lateMinutes),
-      String(breakMinutes(r, r.checkOutAt ?? new Date())),
-      r.note,
-    ]),
+    [
+      "Date",
+      "Name",
+      "Shift",
+      "Shift start",
+      "Shift end",
+      "Checked in",
+      "Checked out",
+      "Minutes late",
+      "Left early (minutes)",
+      "Overtime (minutes)",
+      "Paid break minutes",
+      "Unpaid break minutes",
+      "Breaks over limit",
+      "Worked minutes",
+      "Active minutes",
+      "Idle minutes",
+      "Note",
+    ],
+    rows.map((r) => {
+      const now = r.checkOutAt ?? new Date();
+      const act = activity(r);
+      return [
+        dateToDay(r.date),
+        names.get(r.userId) ?? "",
+        r.shiftName ?? "",
+        time(r.shiftStart),
+        time(r.shiftEnd),
+        time(r.checkInAt),
+        time(r.checkOutAt),
+        String(r.lateMinutes),
+        r.checkOutAt && r.shiftEnd ? mins(r.shiftEnd.getTime() - r.checkOutAt.getTime()) : "",
+        r.checkOutAt && r.shiftEnd ? mins(r.checkOutAt.getTime() - r.shiftEnd.getTime()) : "",
+        String(breakMinutes(r, now, (b) => b.paid)),
+        String(breakMinutes(r, now, (b) => !b.paid)),
+        String(r.breaks.filter((b) => overLimit(b, now)).length),
+        String(workedMinutes(r, now)),
+        String(act.active),
+        String(act.idle),
+        r.note,
+      ];
+    }),
   );
 }
 

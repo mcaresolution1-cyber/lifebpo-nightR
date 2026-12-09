@@ -13,7 +13,8 @@
     "./sensitive": "./src/sensitive.ts",
     "./crm-form": "./src/crm/form.ts",
     "./crm-types": "./src/crm/types.ts",
-    "./job-titles": "./src/job-titles.ts"
+    "./job-titles": "./src/job-titles.ts",
+    "./monitoring-types": "./src/monitoring-types.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
