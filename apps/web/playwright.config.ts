@@ -22,8 +22,6 @@ const env = {
   LOCAL_STORAGE_DIR: path.join(tmpdir(), "teamhub-e2e-files"),
   FILE_SCANNING: "off",
   API_WRITE_RATE_LIMIT: "5000",
-  // Test-only key for lead personal data.
-  LEAD_ENCRYPTION_KEY: "ZTJlLW9ubHktbGVhZC1rZXktMDEyMzQ1Njc4OWFiY2Q=",
   // The integration tests answer slash commands from a server on this machine.
   INTEGRATIONS_ALLOW_PRIVATE_URLS: "true",
   // Calls run against a LiveKit dev server when one is given (CI starts one); otherwise call buttons are hidden.

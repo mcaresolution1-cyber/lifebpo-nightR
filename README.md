@@ -26,6 +26,7 @@ calls with screen sharing, and the admin console with security controls and back
 | Members admin: change role, job titles, deactivate, sign out everywhere (live)                     | Assistant (Phase 8)                       |
 | Public, private and announcement channels; browse and join; channel admins; archive                |                                           |
 | Direct messages, group chats (up to 20), notes to yourself; pin and close chats                    |                                           |
+| Admin console: create channels and private groups, choose members and group admins                 |                                           |
 | Live messages, edit and delete, typing indicator, sent / delivered / read ticks, "Seen by"         |                                           |
 | Unread counts and divider, mark as unread, online / away / busy presence (auto-away)               |                                           |
 | Messages queue while offline and send on reconnect (no duplicates)                                 |                                           |
@@ -63,11 +64,7 @@ calls with screen sharing, and the admin console with security controls and back
 | Nightly database and file backups with checksums; tested restore script                            |                                           |
 | Attendance: check in and out, breaks, late / absent / long-break / early-leave flags, team board   |                                           |
 | Shifts (overnight shifts supported) and a weekly roster; attendance CSV export                     |                                           |
-| Lead board: New → Verification → Validation → Closer → Converted / Rejected, history, assignee     |                                           |
-| Lead phone, birth date and address encrypted; masked by role; every reveal and export audited      |                                           |
-| Duplicate detection by phone number; stage changes post a card in the lead's channel               |                                           |
-| Number check: internal do-not-call list plus an optional lookup service; result and time saved     |                                           |
-| Leaderboards per team and campaign (leads created, conversions) with team and per-person targets   |                                           |
+| Leaderboards per team: sales and transfers entered by team leads, team and per-person targets      |                                           |
 | Workflows: request forms with ordered approval steps; My tasks and My processes; starter forms     |                                           |
 | Bots: API token, incoming webhooks, signed outgoing events, custom and built-in slash commands     |                                           |
 | Google Drive picker in the composer (optional; shares links to the chosen files)                   |                                           |
@@ -106,12 +103,16 @@ run daily in the `backup` service; see [infra/deploy/README.md](infra/deploy/REA
 Operations: shifts are set in the workspace's time zone (Asia/Karachi by default); a shift that ends before it
 starts runs past midnight, and check-ins after midnight count for the shift that started the evening before. Check-in
 opens two hours before a rostered shift; people without a shift that day can still check in. Agents see only their
-own attendance; team leads see and plan their own teams. Leads need `LEAD_ENCRYPTION_KEY` (the setup script makes
-one; back it up, because encrypted fields cannot be read without it). Agents see leads they created or are assigned
-to, and hand a lead on by reassigning it. Personal details stay masked until someone allowed to see them presses
-"Show personal details", which is written to the audit log, as is every export. A lead whose number is on a
-do-not-call list cannot go to the closer. To use an outside lookup service, set `NUMBER_CHECK_URL` (see
-`.env.example` for the request and answer format).
+own attendance; team leads see and plan their own teams. On the leaderboard, team leads (and managers above them)
+enter each person's sales and transfers for a day, up to two months back; everyone in the team sees the ranking for
+a day, week or month, compared with the period before, and progress toward the team's targets.
+
+Channels and groups: by default agents message one person at a time and chat in the channels they are given; team
+leads and above create private groups, start group chats and add people. Channel admins add and remove people in
+their own channels. Owners and admins see every channel and private group under Admin console → Channels and groups
+(names and members only, never messages), create one for a team without joining it, pick its admins, and add,
+remove or archive; those changes are written to the audit log. Each of these rights can be given to or taken from
+any role in Admin console → Permissions.
 
 Workflows: admins build request forms (Admin console → Workflows) with text, number, date, choice and tick-box
 fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, or the

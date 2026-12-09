@@ -165,7 +165,7 @@ export async function runAssistant(actor: Actor, input: unknown, now = new Date(
     where: {
       conversationId,
       deletedAt: null,
-      kind: { in: ["TEXT", "LEAD", "POLL"] },
+      kind: { in: ["TEXT", "POLL"] },
       ...(unreadOnly ? { seq: { gt: me.lastReadSeq } } : {}),
     },
     orderBy: { seq: "desc" },

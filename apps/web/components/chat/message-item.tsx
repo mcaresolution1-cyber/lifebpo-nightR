@@ -1,6 +1,5 @@
 "use client";
 
-import { LeadCard } from "@/components/ops/lead-card";
 import { plainTextToDoc, type RichDoc } from "@teamhub/core/content";
 import type { MessageDTO, ReactionDTO } from "@teamhub/core/realtime-types";
 import {
@@ -219,7 +218,6 @@ export const MessageItem = memo(function MessageItem({
   }
 
   if (m.kind === "CALL") return <CallCard m={m} />;
-  if (m.kind === "LEAD") return <LeadCard m={m} />;
 
   if (m.kind === "SYSTEM") {
     return (

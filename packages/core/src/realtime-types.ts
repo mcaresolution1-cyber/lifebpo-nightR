@@ -68,7 +68,7 @@ export interface MessageDTO {
   seq: number;
   senderId: string | null;
   clientMsgId: string;
-  kind: "TEXT" | "SYSTEM" | "POLL" | "CALL" | "LEAD";
+  kind: "TEXT" | "SYSTEM" | "POLL" | "CALL";
   /** Plain text (always present). */
   body: string;
   /** Rich text document, or null when the message is plain text. */
@@ -145,7 +145,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "lead" | "workflow";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -239,7 +239,7 @@ export interface ReceiptDTO {
 }
 
 /** Server → client events. */
-export type OpsArea = "leads" | "attendance" | "targets" | "workflows";
+export type OpsArea = "attendance" | "targets" | "workflows";
 
 export interface ServerToClientEvents {
   "message:new": (m: MessageDTO) => void;
@@ -282,7 +282,7 @@ export interface ServerToClientEvents {
   "call:ring": (p: { call: CallDTO; fromName: string; title: string }) => void;
   /** Someone declined my call. */
   "call:declined": (p: { callId: string; userId: string }) => void;
-  /** Lead board, attendance or targets changed in this workspace: refetch (the API applies each person's access). */
+  /** Attendance, targets or results changed in this workspace: refetch (the API applies each person's access). */
   "ops:changed": (p: { area: OpsArea }) => void;
   /** Sent once rooms are joined after connecting; clients sync missed messages after this. */
   ready: () => void;

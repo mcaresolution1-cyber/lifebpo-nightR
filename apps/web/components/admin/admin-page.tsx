@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Page, PageHeader } from "@/components/ui/page";
 
 /** Heading and description shared by the admin console pages. */
 export function AdminPage({
@@ -15,15 +16,11 @@ export function AdminPage({
   children: ReactNode;
 }) {
   return (
-    <div className={`mx-auto grid gap-6 p-6 ${wide ? "max-w-6xl" : "max-w-4xl"}`}>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">{title}</h2>
-          <p className="text-sm text-muted-foreground">{description}</p>
-        </div>
+    <Page size={wide ? "wide" : "default"}>
+      <PageHeader title={title} description={description}>
         {actions}
-      </div>
+      </PageHeader>
       {children}
-    </div>
+    </Page>
   );
 }

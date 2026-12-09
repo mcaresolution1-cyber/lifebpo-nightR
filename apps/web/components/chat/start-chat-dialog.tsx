@@ -18,10 +18,12 @@ import { PeoplePicker } from "./people-picker";
 /** Opens with the "Start a chat" button or Ctrl/Cmd+K. Pick one person for a DM, several for a group, or jump to a channel. */
 export function StartChatDialog({
   members,
+  canStartGroup,
   open,
   onOpenChange,
 }: {
   members: ShellMember[];
+  canStartGroup: boolean;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
@@ -66,9 +68,20 @@ export function StartChatDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Start a chat</DialogTitle>
-          <DialogDescription>Choose one person for a direct message, or several for a group chat.</DialogDescription>
+          <DialogDescription>
+            {canStartGroup
+              ? "Choose one person for a direct message, or several for a group chat."
+              : "Choose a person to message. Group chats are started by managers and admins."}
+          </DialogDescription>
         </DialogHeader>
-        <PeoplePicker members={members} selected={selected} onChange={setSelected} exclude={[myId]} autoFocus />
+        <PeoplePicker
+          members={members}
+          selected={selected}
+          // Without the right to start groups, picking someone replaces the earlier choice.
+          onChange={(ids) => setSelected(canStartGroup ? ids : ids.slice(-1))}
+          exclude={[myId]}
+          autoFocus
+        />
         {channels.length ? (
           <div className="grid gap-1">
             <p className="text-xs font-medium text-muted-foreground">Your channels</p>

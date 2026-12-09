@@ -17,6 +17,7 @@ import { keys } from "@/lib/chat/keys";
 import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 import { Empty, PageHeader, Tabs, useZonedFormat } from "./common";
+import { Page } from "@/components/ui/page";
 
 type View = "new" | "tasks" | "mine";
 type Answer = string | number | boolean | null;
@@ -57,8 +58,8 @@ export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: stri
   });
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-4 p-4 md:p-6">
-      <PageHeader title={t("Workflows")} />
+    <Page>
+      <PageHeader title={t("Workflows")} description={t("Ask for leave, equipment or approvals, and follow your requests.")} />
       <Tabs
         label={t("Workflows")}
         value={view}
@@ -77,7 +78,7 @@ export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: stri
         <MyProcesses slug={slug} timeZone={timeZone} onOpen={open} />
       )}
       {openId ? <RequestDialog slug={slug} id={openId} timeZone={timeZone} onClose={() => open(null)} /> : null}
-    </div>
+    </Page>
   );
 }
 

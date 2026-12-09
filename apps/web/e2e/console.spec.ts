@@ -151,3 +151,51 @@ test("agents have no admin console", async ({ page }) => {
   expect(res?.status()).toBe(404);
   expect((await page.request.get("/api/w/demo/admin/audit")).status()).toBe(403);
 });
+
+test("admins create a private group for a team without joining it; agents cannot start groups", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await owner.goto("/w/demo/admin/channels");
+  await expect(owner.getByRole("heading", { name: "Channels and groups" })).toBeVisible();
+  const name = `night-team-${uid()}`;
+  await owner.getByRole("button", { name: "New channel or group" }).click();
+  const create = owner.getByRole("dialog", { name: "New channel or group" });
+  await expect(create.getByRole("radio", { name: "Private group" })).toHaveAttribute("aria-checked", "true");
+  await create.getByLabel("Name").fill(name);
+  const search = create.getByRole("textbox", { name: "Search people to add" });
+  await search.fill("teamlead2@");
+  await create.getByRole("option").first().click();
+  // The team lead runs the group: they can add and remove people.
+  await create
+    .getByRole("group", { name: /Admins/ })
+    .getByRole("button")
+    .first()
+    .click();
+  await search.fill("agent5@");
+  await create.getByRole("option").first().click();
+  await create.getByRole("checkbox", { name: "Add me as an admin" }).uncheck();
+  await create.getByRole("button", { name: "Create" }).click();
+  await expect(create).toBeHidden();
+
+  const list = owner.getByRole("region", { name: "Channels and groups" });
+  await list.getByRole("button", { name: `Manage ${name}` }).click();
+  const manage = owner.getByRole("dialog", { name: name });
+  await expect(manage.getByRole("heading", { name: "2 members" })).toBeVisible();
+  await manage.getByRole("button", { name: "Done" }).click();
+
+  // The team lead sees the group in their sidebar.
+  const lead = await userPage(browser, "teamlead2@acme.test");
+  await expect(sidebar(lead).getByRole("link", { name: new RegExp(name) })).toBeVisible();
+
+  // Agents message one person at a time.
+  const agent = await userPage(browser, "agent5@acme.test");
+  await agent.keyboard.press("Control+k");
+  const start = agent.getByRole("dialog", { name: "Start a chat" });
+  await expect(start).toContainText("Group chats are started by managers and admins.");
+  const people = start.getByRole("textbox", { name: "Search people" });
+  await people.fill("agent6@");
+  await start.getByRole("option").first().click();
+  await people.fill("agent7@");
+  await start.getByRole("option").first().click();
+  await expect(start.getByRole("option", { selected: true })).toHaveCount(1);
+  await expect(start.getByRole("button", { name: "Open chat" })).toBeVisible();
+});

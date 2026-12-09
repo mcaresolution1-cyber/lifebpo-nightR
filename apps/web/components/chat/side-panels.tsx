@@ -85,8 +85,9 @@ export function PanelFrame({
     <aside
       aria-label={title}
       className={cn(
-        "fixed inset-y-0 end-12 z-30 flex flex-col border-s bg-background shadow-lg lg:static lg:shadow-none",
-        wide ? "w-[min(48rem,calc(100vw-3rem))]" : "w-[min(24rem,calc(100vw-3rem))]",
+        // Full screen on phones; beside the tools rail on tablets; part of the layout on wide screens.
+        "fixed inset-y-0 end-0 z-40 flex w-full flex-col border-s bg-background md:end-12 md:z-30 md:shadow-lg lg:static lg:shadow-none",
+        wide ? "md:w-[min(48rem,calc(100vw-3rem))]" : "md:w-[min(24rem,calc(100vw-3rem))]",
       )}
       data-testid={`panel-${testId ?? title.toLowerCase()}`}
     >
