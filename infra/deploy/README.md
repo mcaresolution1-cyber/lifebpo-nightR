@@ -109,7 +109,9 @@ The `backup` service saves the database and uploaded files every night at 02:30 
 (`db.dump`, `files.tar.gz` and a checksum file) and keeps 14 days (`BACKUP_AT`, `BACKUP_KEEP_DAYS` in `.env`).
 **Copy that folder off the server** regularly, for example to your PC with
 `scp -r ubuntu@<server-ip>:teamhub/backups ./teamhub-backups`, or to object storage: a backup on the same machine
-does not survive losing the machine. Every CI run restores a fresh backup into an empty database and compares every
+does not survive losing the machine. **Also keep a copy of `.env`** somewhere safe and separate: its
+`CRM_ENCRYPTION_KEY` is needed to read Closer CRM client data, and a restored database is unreadable without it.
+Every CI run restores a fresh backup into an empty database and compares every
 table, so the procedure below is tested continuously.
 
 To restore (this replaces all current data):

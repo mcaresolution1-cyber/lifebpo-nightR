@@ -10,7 +10,9 @@
     "./slug": "./src/slug.ts",
     "./realtime-types": "./src/realtime-types.ts",
     "./content": "./src/content.ts",
-    "./sensitive": "./src/sensitive.ts"
+    "./sensitive": "./src/sensitive.ts",
+    "./crm-form": "./src/crm/form.ts",
+    "./crm-types": "./src/crm/types.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

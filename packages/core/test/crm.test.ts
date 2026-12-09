@@ -1,0 +1,529 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { prisma, type CrmRole } from "@teamhub/db";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  activateCrm,
+  addComment,
+  assignWriter,
+  bootstrapCrmSuperAdmin,
+  type CrmActor,
+  createLead,
+  createRecordingPublisher,
+  crmGate,
+  crmLeaderboard,
+  dncLink,
+  exportLeadPdf,
+  exportLeadsCsv,
+  getLead,
+  grantCrmAccess,
+  leadAudience,
+  listCrmMembers,
+  listLeads,
+  LocalDiskStorage,
+  lockCrm,
+  readDnc,
+  recordOutcome,
+  regenerateCrmCode,
+  reopenLead,
+  requireCrm,
+  returnToCloser,
+  revealSecret,
+  saveCarrier,
+  saveLead,
+  savePlan,
+  setCrmMemberStatus,
+  setRealtimePublisher,
+  setStorage,
+  submitLead,
+  unlockCrm,
+  updateCrmSettings,
+  uploadDnc,
+  validRouting,
+  verifyAuditChain,
+  callbackLead,
+  listCarriers,
+} from "../src/index";
+import { addMember, makeWorkspace } from "./helpers";
+
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "hex",
+);
+
+let recorder = createRecordingPublisher();
+
+beforeAll(() => {
+  setStorage(new LocalDiskStorage(mkdtempSync(path.join(tmpdir(), "crm-test-"))));
+});
+
+beforeEach(() => {
+  recorder = createRecordingPublisher();
+  setRealtimePublisher(recorder.publisher);
+});
+
+async function setup() {
+  const { ws, owner, ownerActor } = await makeWorkspace();
+  const teamA = await prisma.team.create({ data: { workspaceId: ws.id, kind: "CAMPAIGN", name: "Medicare A" } });
+  const teamB = await prisma.team.create({ data: { workspaceId: ws.id, kind: "CAMPAIGN", name: "Medicare B" } });
+  const { code } = await bootstrapCrmSuperAdmin(ownerActor);
+  await activateCrm(ownerActor, "s-owner", { code, pin: "482913" });
+  const superAdmin = await requireCrm(ownerActor, "s-owner");
+
+  async function person(role: CrmRole, teamId: string | null = teamA.id, by: CrmActor = superAdmin) {
+    const { user, actor } = await addMember(ws.id, ws.slug, "AGENT");
+    const { code: c } = await grantCrmAccess(by, { userId: user.id, role, teamId });
+    await activateCrm(actor, `s-${user.id}`, { code: c, pin: "582047" });
+    return { user, actor, crm: await requireCrm(actor, `s-${user.id}`) };
+  }
+  const admin = await person("ADMIN");
+  const leader = await person("LEADER");
+  const leaderB = await person("LEADER", teamB.id);
+  const closer = await person("CLOSER");
+  const closer2 = await person("CLOSER");
+  const closerB = await person("CLOSER", teamB.id);
+  const writer = await person("WRITER");
+  const writer2 = await person("WRITER");
+  await saveCarrier(superAdmin, { name: "Mutual Example" });
+  const carrier = (await listCarriers(superAdmin))[0]!;
+  await savePlan(superAdmin, { carrierId: carrier.id, name: "Final Expense Level", planType: "Level" });
+  const plan = (await listCarriers(superAdmin))[0]!.plans[0]!;
+  return {
+    ws,
+    owner,
+    ownerActor,
+    superAdmin,
+    admin,
+    leader,
+    leaderB,
+    closer,
+    closer2,
+    closerB,
+    writer,
+    writer2,
+    carrier,
+    plan,
+    teamA,
+    teamB,
+  };
+}
+
+type Env = Awaited<ReturnType<typeof setup>>;
+
+function fullForm(env: Env) {
+  return {
+    customer: {
+      fullName: "Jane Example",
+      phone: "(555) 010-2030",
+      email: "jane@example.test",
+      birthState: "TX",
+      address: "1 Test Street",
+      city: "Austin",
+      state: "TX",
+      zip: "73301",
+      height: "5'6\"",
+      weight: "150",
+      smoker: "NO",
+    },
+    doctor: { name: "Dr. Test", phone: "", clinic: "", clinicAddress: "" },
+    beneficiaries: [{ fullName: "John Example", relationship: "Spouse", phone: "", address: "" }],
+    plan: { carrierId: env.carrier.id, planId: env.plan.id, planType: "Level", faceAmount: "10,000", monthlyPremium: "45.50" },
+    banking: {
+      bankName: "Test Bank",
+      accountTitle: "Jane Example",
+      bankAddress: "",
+      accountType: "CHECKING",
+      draftDate: "01/15/2027",
+      futureDraftDate: "",
+    },
+    comments: "",
+  };
+}
+
+const SECRETS = {
+  ssn: "123-45-6789",
+  dob: "03/04/1950",
+  medical: "Hypertension; lisinopril",
+  routing: "011000015",
+  account: "12345678",
+};
+
+/** A submitted application by `closer`. */
+async function submitted(env: Env, closer: CrmActor = env.closer.crm) {
+  const { id } = await createLead(closer);
+  let { version } = await saveLead(closer, id, { version: 1, form: fullForm(env), secrets: SECRETS });
+  ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
+  await submitLead(closer, id, { version });
+  return id;
+}
+
+describe("CRM access: codes, PIN, lockout", () => {
+  it("activates with the person's own code and PIN; the code works once", async () => {
+    const env = await setup();
+    const { user, actor } = await addMember(env.ws.id, env.ws.slug, "AGENT");
+    const { code } = await grantCrmAccess(env.admin.crm, { userId: user.id, role: "CLOSER" });
+    expect(code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect((await crmGate(actor, "dev1")).state).toBe("activate");
+    await expect(requireCrm(actor, "dev1")).rejects.toThrow("CRM_LOCKED");
+    await expect(activateCrm(actor, "dev1", { code, pin: "123456" })).rejects.toThrow(/harder to guess/);
+    await activateCrm(actor, "dev1", { code: code.toLowerCase().replace(/-/g, ""), pin: "735190" });
+    expect((await crmGate(actor, "dev1")).state).toBe("open");
+    // Stored hashed, not in clear; the code is consumed.
+    const m = await prisma.crmMember.findFirstOrThrow({ where: { userId: user.id } });
+    expect(m.codeHash).toBeNull();
+    expect(m.pinHash).not.toContain("735190");
+    await expect(activateCrm(actor, "dev1", { code, pin: "735190" })).rejects.toThrow(/already set up/);
+  });
+
+  it("asks for the PIN on a new device and after the idle timeout", async () => {
+    const env = await setup();
+    const a = env.closer.actor;
+    expect((await crmGate(a, "another-device")).state).toBe("pin");
+    await unlockCrm(a, "another-device", { pin: "582047" });
+    expect((await crmGate(a, "another-device")).state).toBe("open");
+    const later = new Date(Date.now() + 31 * 60_000);
+    expect((await crmGate(a, "another-device", later)).state).toBe("pin");
+    await expect(requireCrm(a, "another-device", later)).rejects.toThrow("CRM_LOCKED");
+    await lockCrm(a, "another-device");
+    expect((await crmGate(a, "another-device")).state).toBe("pin");
+  });
+
+  it("locks after 5 wrong attempts until an admin issues a new code", async () => {
+    const env = await setup();
+    const a = env.closer.actor;
+    for (let i = 0; i < 4; i++) await expect(unlockCrm(a, "x", { pin: "000001" })).rejects.toThrow(/not right/);
+    await expect(unlockCrm(a, "x", { pin: "000001" })).rejects.toThrow(/locked/);
+    await expect(unlockCrm(a, "x", { pin: "582047" })).rejects.toThrow(/locked/);
+    expect((await crmGate(a, "x")).state).toBe("locked");
+    const m = await prisma.crmMember.findFirstOrThrow({ where: { userId: env.closer.user.id } });
+    const { code } = await regenerateCrmCode(env.admin.crm, m.id);
+    await activateCrm(a, "x", { code, pin: "915372" });
+    expect((await crmGate(a, "x")).state).toBe("open");
+    const actions = (await prisma.auditLog.findMany({ where: { workspaceId: env.ws.id } })).map((l) => l.action);
+    expect(actions).toEqual(
+      expect.arrayContaining(["crm.pin_failed", "crm.locked", "crm.code_regenerated", "crm.activated", "crm.access_granted"]),
+    );
+    expect(await verifyAuditChain(env.ws.id)).toBeNull();
+  });
+
+  it("revoking or suspending ends CRM sessions immediately", async () => {
+    const env = await setup();
+    const m = await prisma.crmMember.findFirstOrThrow({ where: { userId: env.writer.user.id } });
+    await setCrmMemberStatus(env.admin.crm, m.id, "SUSPENDED");
+    await expect(requireCrm(env.writer.actor, `s-${env.writer.user.id}`)).rejects.toThrow("CRM_LOCKED");
+    expect(recorder.events).toContainEqual(
+      expect.objectContaining({ target: `user:${env.writer.user.id}`, event: "crm:access" }),
+    );
+    await setCrmMemberStatus(env.admin.crm, m.id, "ACTIVE");
+    await unlockCrm(env.writer.actor, "s2", { pin: "582047" });
+    await setCrmMemberStatus(env.admin.crm, m.id, "REVOKED");
+    // Revoked: the CRM does not exist for them.
+    await expect(requireCrm(env.writer.actor, "s2")).rejects.toThrow(/Not found/);
+    expect((await crmGate(env.writer.actor, "s2")).state).toBe("none");
+  });
+
+  it("people without CRM access cannot reach it, whatever their workspace role", async () => {
+    const env = await setup();
+    const { actor } = await addMember(env.ws.id, env.ws.slug, "ADMIN");
+    await expect(requireCrm(actor, "s")).rejects.toThrow(/Not found/);
+    await expect(unlockCrm(actor, "s", { pin: "123456" })).rejects.toThrow(/Not found/);
+    // The workspace owner can only bootstrap while there is no Super Admin.
+    await expect(bootstrapCrmSuperAdmin(env.ownerActor)).rejects.toThrow(/already has/);
+  });
+
+  it("only a Super Admin manages Admins and Super Admins; admins manage closers and writers", async () => {
+    const env = await setup();
+    const { user } = await addMember(env.ws.id, env.ws.slug, "AGENT");
+    await expect(grantCrmAccess(env.admin.crm, { userId: user.id, role: "ADMIN" })).rejects.toThrow(/Super Admin/);
+    await expect(grantCrmAccess(env.admin.crm, { userId: user.id, role: "LEADER" })).rejects.toThrow(/Super Admin/);
+    await expect(grantCrmAccess(env.leader.crm, { userId: user.id, role: "CLOSER" })).rejects.toThrow(/permission/);
+    await expect(grantCrmAccess(env.closer.crm, { userId: user.id, role: "CLOSER" })).rejects.toThrow(/permission/);
+    await expect(grantCrmAccess(env.writer.crm, { userId: user.id, role: "CLOSER" })).rejects.toThrow(/permission/);
+    await grantCrmAccess(env.admin.crm, { userId: user.id, role: "WRITER" });
+    const { user: other } = await addMember(env.ws.id, env.ws.slug, "AGENT");
+    await grantCrmAccess(env.superAdmin, { userId: other.id, role: "ADMIN" });
+    const adminRow = await prisma.crmMember.findFirstOrThrow({ where: { userId: other.id } });
+    await expect(regenerateCrmCode(env.admin.crm, adminRow.id)).rejects.toThrow(/Super Admin/);
+    await expect(setCrmMemberStatus(env.admin.crm, adminRow.id, "REVOKED")).rejects.toThrow(/Super Admin/);
+    const own = await prisma.crmMember.findFirstOrThrow({ where: { userId: env.admin.user.id } });
+    await expect(setCrmMemberStatus(env.admin.crm, own.id, "REVOKED")).rejects.toThrow(/own/);
+    await regenerateCrmCode(env.superAdmin, adminRow.id);
+    await expect(listCrmMembers(env.closer.crm)).rejects.toThrow(/permission/);
+    await expect(listCrmMembers(env.writer.crm)).rejects.toThrow(/permission/);
+    await expect(updateCrmSettings(env.leader.crm, { idleMinutes: 10 })).rejects.toThrow(/permission/);
+    await expect(saveCarrier(env.closer.crm, { name: "X" })).rejects.toThrow(/permission/);
+  });
+});
+
+describe("CRM leads: the permission table", () => {
+  it("encrypts sensitive fields at rest and masks them by default", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    const row = await prisma.lead.findUniqueOrThrow({ where: { id } });
+    const raw = JSON.stringify(row);
+    for (const v of ["123456789", "011000015", "12345678", "Hypertension", "1950"]) expect(raw).not.toContain(v);
+    expect(row.ssnLast4).toBe("6789");
+    expect(id).toMatch(/^FE-\d{8}-[0-9A-F]{12}$/);
+    const d = await getLead(env.admin.crm, id);
+    expect(d.masks).toMatchObject({ ssn: "•••• 6789", routing: "•••• 0015", account: "•••• 5678", medical: "Hidden" });
+    expect(d.age).toBeGreaterThan(70);
+    expect(JSON.stringify(d)).not.toContain("123456789");
+    // The stored file is encrypted too.
+    expect(row.dncType).toBe("image/png");
+    const { value } = await revealSecret(env.admin.crm, id, "ssn");
+    expect(value).toBe("123456789");
+    const events = await prisma.leadEvent.findMany({ where: { leadId: id, kind: "revealed" } });
+    expect(events).toHaveLength(1);
+  });
+
+  it("closer: own leads only, summary after submit, full again when returned", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    const mine = await getLead(env.closer.crm, id);
+    expect(mine.limited).toBe(true);
+    expect(mine.form).toBeNull();
+    expect(mine.masks).toBeNull();
+    expect(mine.carrier).toBeNull();
+    await expect(saveLead(env.closer.crm, id, { version: mine.version, form: fullForm(env) })).rejects.toThrow(/locked/);
+    await expect(revealSecret(env.closer.crm, id, "ssn")).rejects.toThrow(/permission/);
+    await expect(getLead(env.closer2.crm, id)).rejects.toThrow(/not found/i);
+    await expect(assignWriter(env.closer.crm, id, { writerId: env.writer.user.id })).rejects.toThrow(/permission/);
+    await expect(recordOutcome(env.closer.crm, id, { status: "VERIFIED" })).rejects.toThrow(/cannot/);
+    await expect(exportLeadPdf(env.closer.crm, id)).rejects.toThrow(/permission/);
+    await expect(exportLeadsCsv(env.closer.crm, { ids: [id] })).rejects.toThrow(/cannot download/);
+    expect((await listLeads(env.closer2.crm, {})).leads).toHaveLength(0);
+
+    await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    await returnToCloser(env.writer.crm, id, { reason: "Beneficiary DOB missing" });
+    const back = await getLead(env.closer.crm, id);
+    expect(back.limited).toBe(false);
+    expect(back.returnReason).toBe("Beneficiary DOB missing");
+    expect(back.rights.submit).toBe(true);
+    await submitLead(env.closer.crm, id, { version: back.version });
+    const after = await getLead(env.closer.crm, id);
+    expect(after.limited).toBe(true);
+    expect(after.writer?.id).toBe(env.writer.user.id); // back to the same writing agent
+    expect((await getLead(env.writer.crm, id)).returned).toBe(false);
+  });
+
+  it("writers see only assigned leads; leaders only their team; admins everything", async () => {
+    const env = await setup();
+    const a = await submitted(env);
+    const b = await submitted(env, env.closerB.crm);
+    await expect(getLead(env.writer.crm, a)).rejects.toThrow(/not found/i);
+    await assignWriter(env.admin.crm, a, { writerId: env.writer.user.id });
+    expect((await getLead(env.writer.crm, a)).rights).toMatchObject({
+      view: "full",
+      outcome: true,
+      assign: false,
+      download: false,
+      reopen: false,
+    });
+    await expect(getLead(env.writer2.crm, a)).rejects.toThrow(/not found/i);
+    await expect(assignWriter(env.writer.crm, a, { writerId: env.writer2.user.id })).rejects.toThrow(/permission/);
+    await expect(exportLeadPdf(env.writer.crm, a)).rejects.toThrow(/permission/);
+
+    await expect(getLead(env.leader.crm, b)).rejects.toThrow(/not found/i);
+    await expect(assignWriter(env.leader.crm, b, { writerId: env.writer.user.id })).rejects.toThrow(/not found/i);
+    expect((await listLeads(env.leader.crm, {})).leads.map((l) => l.id)).toEqual([a]);
+    expect((await listLeads(env.leaderB.crm, {})).leads.map((l) => l.id)).toEqual([b]);
+    expect((await listLeads(env.admin.crm, {})).leads.map((l) => l.id).sort()).toEqual([a, b].sort());
+    await expect(exportLeadsCsv(env.leader.crm, { ids: [a, b] })).rejects.toThrow(/cannot download/);
+    const csv = await exportLeadsCsv(env.leader.crm, { ids: [a] });
+    expect(csv.csv).toContain("****6789");
+    expect(csv.csv).not.toContain("123456789");
+    await expect(exportLeadsCsv(env.admin.crm, { ids: [a], includeSensitive: true })).rejects.toThrow(/Super Admin/);
+    expect((await exportLeadsCsv(env.superAdmin, { ids: [a], includeSensitive: true })).csv).toContain("123456789");
+    const pdf = await exportLeadPdf(env.leader.crm, a);
+    expect(pdf.pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.pdf.toString("latin1")).toContain("CONFIDENTIAL - exported by");
+    expect(pdf.pdf.toString("latin1")).not.toContain("123456789");
+  });
+
+  it("CSV neutralises spreadsheet formulas", async () => {
+    const env = await setup();
+    const { id } = await createLead(env.closer.crm);
+    const form = fullForm(env);
+    form.customer.fullName = '=HYPERLINK("http://x")';
+    await saveLead(env.closer.crm, id, { version: 1, form });
+    const { csv } = await exportLeadsCsv(env.admin.crm, { ids: [id] });
+    expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`);
+  });
+
+  it("writing agents cannot create applications", async () => {
+    const env = await setup();
+    await expect(createLead(env.writer.crm)).rejects.toThrow(/cannot create/);
+  });
+
+  it("refuses silent overwrites (version check) and shows who is editing", async () => {
+    const env = await setup();
+    const { id } = await createLead(env.closer.crm);
+    const first = await saveLead(env.closer.crm, id, { version: 1, form: fullForm(env) });
+    await expect(saveLead(env.leader.crm, id, { version: 1, form: fullForm(env) })).rejects.toThrow(/changed/);
+    const seen = await getLead(env.leader.crm, id);
+    expect(seen.editing?.id).toBe(env.closer.user.id);
+    await saveLead(env.leader.crm, id, { version: first.version, form: fullForm(env) });
+  });
+
+  it("submit lists missing fields; duplicates are flagged without details", async () => {
+    const env = await setup();
+    const { id } = await createLead(env.closer.crm);
+    await expect(submitLead(env.closer.crm, id, { version: 1 })).rejects.toThrow(/DNC screenshot.*Full legal name/);
+    await submitted(env);
+    const { id: second } = await createLead(env.closer2.crm);
+    const r = await saveLead(env.closer2.crm, second, { version: 1, form: fullForm(env), secrets: { ssn: "123456789" } });
+    expect(r.duplicate).toEqual({ phone: true, ssn: true });
+    expect(validRouting("011000015")).toBe(true);
+    expect(validRouting("011000016")).toBe(false);
+  });
+
+  it("follow-ups need a time and create a reminder; final statuses only reopen by admins", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    await expect(recordOutcome(env.writer.crm, id, { status: "CALL_AGAIN" })).rejects.toThrow(/follow-up/);
+    const at = new Date(Date.now() + 3600_000).toISOString();
+    await recordOutcome(env.writer.crm, id, { status: "CALL_AGAIN", at });
+    const rem = await prisma.reminder.findFirstOrThrow({ where: { userId: env.writer.user.id } });
+    expect(rem.text).toBe(`Follow up on lead ${id} (Call again)`);
+    await recordOutcome(env.writer.crm, id, { status: "NOT_INTERESTED" });
+    expect(await prisma.reminder.count({ where: { userId: env.writer.user.id, nextRunAt: { not: null } } })).toBe(0);
+    const final = await getLead(env.writer.crm, id);
+    expect(final.rights).toMatchObject({ edit: false, outcome: false, returnToCloser: false, reopen: false });
+    await expect(reopenLead(env.leader.crm, id, { reason: "Customer called back" })).rejects.toThrow(/permission/);
+    await reopenLead(env.admin.crm, id, { reason: "Customer called back" });
+    expect((await getLead(env.admin.crm, id)).status).toBe("CALL_AGAIN");
+    // Immutable audit trail.
+    await expect(prisma.leadEvent.updateMany({ where: { leadId: id }, data: { note: "x" } })).rejects.toThrow(/append-only/);
+    await expect(prisma.leadEvent.deleteMany({ where: { leadId: id } })).rejects.toThrow(/append-only/);
+  });
+
+  it("closer callback keeps the partial application with a time", async () => {
+    const env = await setup();
+    const { id } = await createLead(env.closer.crm);
+    const at = new Date(Date.now() + 7200_000).toISOString();
+    await callbackLead(env.closer.crm, id, { version: 1, at });
+    const d = await getLead(env.closer.crm, id);
+    expect(d.status).toBe("CALLBACK");
+    expect(d.rights.edit).toBe(true);
+  });
+
+  it("the DNC screenshot opens only through a short-lived link for that person", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await expect(uploadDnc(env.admin.crm, id, Readable.from(Buffer.from("not an image")))).rejects.toThrow(/PNG, JPG or WebP/);
+    const link = await dncLink(env.admin.crm, id);
+    const u = new URL(link.url, "http://x");
+    const file = await readDnc(env.admin.crm, id, u.searchParams.get("exp"), u.searchParams.get("sig"));
+    expect(file.bytes.equals(PNG)).toBe(true);
+    await expect(readDnc(env.leader.crm, id, u.searchParams.get("exp"), u.searchParams.get("sig"))).rejects.toThrow(
+      /Invalid link/,
+    );
+    await expect(
+      readDnc(env.admin.crm, id, u.searchParams.get("exp"), u.searchParams.get("sig"), new Date(Date.now() + 120_000)),
+    ).rejects.toThrow(/expired/);
+    await expect(dncLink(env.closer.crm, id)).rejects.toThrow(/Not found/);
+    const stored = await prisma.lead.findUniqueOrThrow({ where: { id } });
+    expect(stored.dncKey).toBeTruthy();
+  });
+});
+
+describe("CRM realtime, notifications and chat", () => {
+  it("lead events go only to people who may see the lead, with no client details", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    const audience = await leadAudience(env.ws.id, {
+      closerId: env.closer.user.id,
+      writerId: env.writer.user.id,
+      teamId: env.teamA.id,
+    });
+    expect(audience).toEqual(
+      expect.arrayContaining([env.closer.user.id, env.writer.user.id, env.leader.user.id, env.admin.user.id, env.owner.id]),
+    );
+    for (const outsider of [env.closer2, env.closerB, env.writer2, env.leaderB]) expect(audience).not.toContain(outsider.user.id);
+    await new Promise((r) => setTimeout(r, 50));
+    const crmEvents = recorder.events.filter((e) => e.event === "crm:lead");
+    expect(crmEvents.length).toBeGreaterThan(0);
+    for (const e of crmEvents) {
+      expect(e.payload).toEqual({ leadId: id });
+      expect([
+        `user:${env.closer2.user.id}`,
+        `user:${env.closerB.user.id}`,
+        `user:${env.writer2.user.id}`,
+        `user:${env.leaderB.user.id}`,
+      ]).not.toContain(e.target);
+    }
+    const notes = recorder.events.filter((e) => e.event === "notification");
+    expect(notes).toContainEqual(expect.objectContaining({ target: `user:${env.writer.user.id}` }));
+    expect(JSON.stringify(notes)).not.toMatch(/Jane|6789|Austin|1950/);
+  });
+
+  it("posts cards with only Lead ID, closer, carrier and premium in the CRM channel", async () => {
+    const env = await setup();
+    const channel = await prisma.conversation.create({
+      data: { workspaceId: env.ws.id, kind: "CHANNEL", visibility: "PRIVATE", name: "crm-deals", createdById: env.owner.id },
+    });
+    await expect(updateCrmSettings(env.admin.crm, { channelId: channel.id })).resolves.toMatchObject({ channelId: channel.id });
+    const id = await submitted(env);
+    await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    await recordOutcome(env.writer.crm, id, { status: "DEAL_CLOSED" });
+    const msgs = await prisma.message.findMany({ where: { conversationId: channel.id }, orderBy: { seq: "asc" } });
+    expect(msgs.map((m) => m.body)).toEqual([
+      `New application: ${id} · Closer: ${env.closer.user.name} · Mutual Example · $45.50/mo`,
+      `🎉 Deal closed: ${id} · Closer: ${env.closer.user.name} · Mutual Example · $45.50/mo`,
+    ]);
+    expect(JSON.stringify(msgs)).not.toMatch(/Jane|6789|Austin|1950|Hypertension/);
+  });
+
+  it("comments are threaded per lead for people who can see it", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await addComment(env.leader.crm, id, { body: "Please verify the bank" });
+    await expect(addComment(env.closer.crm, id, { body: "hi" })).rejects.toThrow(/permission/);
+    expect((await getLead(env.admin.crm, id)).comments.map((c) => c.body)).toEqual(["Please verify the bank"]);
+  });
+});
+
+describe("CRM leaderboard", () => {
+  it("ranks closers by deals closed, credits once, and reverses on reopen", async () => {
+    const env = await setup();
+    const a = await submitted(env);
+    const b = await submitted(env);
+    const c = await submitted(env, env.closer2.crm);
+    for (const id of [a, b, c]) await assignWriter(env.admin.crm, id, { writerId: env.writer.user.id });
+    await recordOutcome(env.writer.crm, a, { status: "DEAL_CLOSED" });
+    await recordOutcome(env.writer.crm, b, { status: "DEAL_CLOSED" });
+    await recordOutcome(env.writer.crm, c, { status: "VERIFIED" });
+    let board = await crmLeaderboard(env.closer.crm, { period: "today" });
+    expect(board.closers[0]).toMatchObject({
+      userId: env.closer.user.id,
+      closed: 2,
+      premiumCents: 9100,
+      submitted: 2,
+      conversion: 100,
+      rank: 1,
+    });
+    expect(board.closers.find((r) => r.userId === env.closer2.user.id)).toMatchObject({
+      closed: 0,
+      verified: 1,
+      submitted: 1,
+      conversion: 0,
+    });
+    expect(board.writers[0]).toMatchObject({ userId: env.writer.user.id, closed: 2, handled: 3 });
+    expect(board.totals).toMatchObject({ closed: 2, premiumCents: 9100 });
+    expect(JSON.stringify(board)).not.toMatch(/Jane|FE-/);
+
+    await reopenLead(env.admin.crm, a, { reason: "Chargeback" });
+    board = await crmLeaderboard(env.admin.crm, { period: "week" });
+    expect(board.closers[0]).toMatchObject({ closed: 1 });
+    // Closing again credits the original day once.
+    await recordOutcome(env.writer.crm, a, { status: "DEAL_CLOSED" });
+    board = await crmLeaderboard(env.admin.crm, { period: "month", teamId: env.teamA.id });
+    expect(board.closers[0]).toMatchObject({ closed: 2 });
+    board = await crmLeaderboard(env.admin.crm, { period: "today", teamId: env.teamB.id });
+    expect(board.totals.closed).toBe(0);
+  });
+});

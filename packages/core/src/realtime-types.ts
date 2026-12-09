@@ -145,7 +145,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow" | "crm";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */
@@ -261,6 +261,12 @@ export interface ServerToClientEvents {
   "favorites:changed": (p: Record<string, never>) => void;
   /** Something I should be told about (mention, direct message, thread reply). Not sent during Do Not Disturb. */
   notification: (n: NotificationDTO) => void;
+  /** A CRM lead I may see changed (only its ID; refetch it). Sent only to people allowed to see the lead. */
+  "crm:lead": (p: { leadId: string }) => void;
+  /** A deal was closed or reopened: refresh the CRM leaderboard. */
+  "crm:board": (p: Record<string, never>) => void;
+  /** My CRM access changed (role, suspended, revoked, new code): re-check it. */
+  "crm:access": (p: { state: "changed" }) => void;
   /** A coworker's custom status changed (sent to their workspaces). */
   "status:changed": (s: { userId: string; status: CustomStatusDTO | null }) => void;
   /** My notification preferences changed on another device. */

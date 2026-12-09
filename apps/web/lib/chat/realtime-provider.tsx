@@ -367,6 +367,12 @@ function ChatProviderInner({
     s.on("note:changed", (p) => void qc.invalidateQueries({ queryKey: keys.notes(p.conversationId) }));
     s.on("reminders:changed", () => void qc.invalidateQueries({ queryKey: keys.reminders(slug) }));
     s.on("ops:changed", ({ area }) => void qc.invalidateQueries({ queryKey: keys.ops(slug, area) }));
+    s.on("crm:lead", () => void qc.invalidateQueries({ queryKey: keys.crm(slug) }));
+    s.on("crm:board", () => void qc.invalidateQueries({ queryKey: keys.crm(slug, "board") }));
+    // My CRM access changed (revoked, suspended, new code): the CRM pages re-check it on the server.
+    s.on("crm:access", () => {
+      if (window.location.pathname.startsWith(`/w/${slug}/crm`)) window.location.reload();
+    });
 
     // ── calls ──
     s.on("call:updated", ({ conversationId, call }) => {

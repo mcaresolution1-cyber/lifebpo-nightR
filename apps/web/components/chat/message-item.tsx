@@ -219,6 +219,8 @@ export const MessageItem = memo(function MessageItem({
 
   if (m.kind === "CALL") return <CallCard m={m} />;
 
+  if (m.kind === "SYSTEM" && meta?.type === "crm") return <CrmCard m={m} />;
+
   if (m.kind === "SYSTEM") {
     return (
       <div className="px-4 py-1 text-center text-xs text-muted-foreground" data-seq={m.seq} data-message-id={m.id}>
@@ -528,3 +530,46 @@ export const MessageItem = memo(function MessageItem({
     </div>
   );
 });
+
+/** Closer CRM card in the CRM channel: a new application or a closed deal. Carries no client data. */
+function CrmCard({ m }: { m: MessageDTO }) {
+  const meta = m.meta as {
+    event: "submitted" | "closed";
+    leadId: string;
+    closer: string;
+    carrier: string | null;
+    premiumCents: number | null;
+    celebrate?: boolean;
+    link: string;
+  };
+  const closed = meta.event === "closed";
+  return (
+    <div className="px-4 py-1" data-seq={m.seq} data-message-id={m.id} data-testid="crm-card">
+      <div
+        className={cn(
+          "mx-auto flex max-w-xl items-center gap-3 rounded-md border px-3 py-2 text-sm",
+          closed ? "border-emerald-300/70 bg-emerald-50 dark:border-emerald-400/30 dark:bg-emerald-400/10" : "bg-card",
+        )}
+      >
+        <span aria-hidden className="text-lg">
+          {closed ? (meta.celebrate ? "🎉" : "✅") : "📝"}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">
+            {closed ? "Deal closed" : "New application"} · <span className="font-mono">{meta.leadId}</span>
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {meta.closer}
+            {meta.carrier ? ` · ${meta.carrier}` : ""}
+            {meta.premiumCents !== null ? ` · $${(meta.premiumCents / 100).toFixed(2)}/mo` : ""} · {clockTime(m.createdAt)}
+          </p>
+        </div>
+        {meta.link?.startsWith("/w/") ? (
+          <a href={meta.link} className="shrink-0 text-xs font-medium underline">
+            Open in CRM
+          </a>
+        ) : null}
+      </div>
+    </div>
+  );
+}

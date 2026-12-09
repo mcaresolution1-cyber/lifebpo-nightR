@@ -157,6 +157,13 @@ else
   fi
 fi
 
+# Closer CRM field encryption key (added to existing installs too). Without it nobody can read CRM data:
+# keep a copy of .env somewhere safe, outside this server.
+if [[ -z $(get_env CRM_ENCRYPTION_KEY) ]]; then
+  say "Creating the CRM encryption key (back up .env: CRM data cannot be read without it)"
+  set_env CRM_ENCRYPTION_KEY "$(openssl rand -hex 32)"
+fi
+
 # ── 5. Build and start ─────────────────────────────────────────────────────────────
 say "Building and starting TeamHub (the first build takes 5–15 minutes)"
 docker compose up -d --build
