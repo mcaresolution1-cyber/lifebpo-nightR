@@ -63,7 +63,7 @@ teamhub/
 │  │  │  ├─ (auth)/login, invite/[token], forgot-password, reset-password
 │  │  │  ├─ (app)/w/[workspaceSlug]/
 │  │  │  │  ├─ c/[conversationId]/          chat view (+ ?thread=, ?msg= deep links)
-│  │  │  │  ├─ ops/attendance, leads, targets
+│  │  │  │  ├─ ops/attendance, targets
 │  │  │  │  └─ layout.tsx                    rail + sidebar + right rail shell
 │  │  │  ├─ (admin)/w/[workspaceSlug]/admin/ users, roles, teams, permissions,
 │  │  │  │                                   headcount, analytics, audit, retention, security
@@ -124,8 +124,8 @@ teamhub/
 - `Reminder` id, userId, conversationId?, messageId?, text, rrule?, nextRunAt, jobId
 
 **Workflows & integrations**
-- `WorkflowTemplate` (form schema json, approval steps json), `WorkflowRequest`, `WorkflowStep` (approverId|role, decision, comment, decidedAt)
-- `Bot`, `IncomingWebhook` (tokenHash, conversationId), `OutgoingWebhook` (url, secret, events), `SlashCommand`
+- `WorkflowTemplate` (form fields json, approval steps json), `WorkflowRequest` (snapshot of fields and steps, answers, status, current step), `WorkflowAction` (submitted / approved / rejected / commented / cancelled, with step and comment)
+- `Bot` (its own `User` with `isBot`, never a workspace member; tokenHash, outgoingUrl, signingSecret, events), `IncomingWebhook` (tokenHash, conversationId), `SlashCommand`, `WebhookDelivery` (recent outgoing requests and their outcome)
 
 **Notifications & presence**
 - `PushSubscription` userId, endpoint, keys; `NotificationPref` userId, sound, desktop, emailDigest, dndSchedule json, coworkerOnlineWatch[]
@@ -137,9 +137,9 @@ teamhub/
 - `RetentionPolicy` workspaceId, scope (WORKSPACE|CONVERSATION), days
 
 **Operations**
-- `Shift`, `ShiftAssignment`, `Attendance` (checkIn, checkOut, lateMinutes), `Break`
-- `Lead` id, workspaceId, campaignTeamId, stage (NEW|VERIFICATION|VALIDATION|CLOSER|CONVERTED|REJECTED), assigneeId, fullName, phoneEnc, phoneHash (for duplicate detection), dobEnc, addressEnc, fields json; `LeadEvent` (stage history); `NumberCheck` leadId, provider, result, checkedAt
-- `Target` teamId, period, metric, value
+- `Shift` (start/end minutes in the workspace time zone, grace, break allowance), `RosterEntry` (person, day, shift), `Attendance` (day, copied shift times, checkIn, checkOut, lateMinutes, note), `AttendanceBreak`
+- `Score` teamId, userId, metric (SALES|TRANSFERS), day, value: daily results entered by team leads; the leaderboard sums them (Leads were removed)
+- `Target` teamId, metric (LEADS_CREATED|LEADS_CONVERTED), period (DAY|WEEK|MONTH), value, perPerson
 
 Sensitive fields are encrypted with AES-256-GCM (app-level envelope keys from the environment / KMS), and blind-indexed with HMAC for duplicate lookup.
 
@@ -183,9 +183,12 @@ Rooms: `user:{id}` (all of a user's devices), `conv:{id}` (members only), `ws:{i
 | Permission | Owner | Admin | HOD | Manager | Team Lead | Agent | Guest |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Send in channels they belong to | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Start DMs / group chats | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | only with members of shared channels |
+| Start one-to-one messages | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | only with members of shared channels |
+| Start group chats | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
+| Add people to public channels they are in | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
+| Manage every channel and private group (admin console) | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | Create public channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
-| Create private channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ |
+| Create private group (private channel) | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | Post in announcement channel | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ |
 | Use @channel | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | Use @all | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ |
@@ -197,14 +200,13 @@ Rooms: `user:{id}` (all of a user's devices), `conv:{id}` (members only), `ws:{i
 | Export messages / data | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | View headcount directory | ✔ | ✔ | own dept | own teams | own team | ✖ | ✖ |
 | Export headcount | ✔ | ✔ | own dept | ✖ | ✖ | ✖ | ✖ |
-| View unmasked lead PII | ✔ | ✔ | ✔ | ✔ | ✖ (masked) | assigned leads only | ✖ |
-| Manage leads / move stage | ✔ | ✔ | ✔ | ✔ | ✔ | assigned leads | ✖ |
 | Manage shifts / attendance | ✔ | ✔ | ✔ | ✔ | own team | self check-in | ✖ |
+| Set team targets / enter results | ✔ | ✔ | own dept | own teams | own team | ✖ | ✖ |
 | View analytics | ✔ | ✔ | own dept | own teams | ✖ | ✖ | ✖ |
 | View audit log / set retention | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | Manage integrations / bots | ✔ | ✔ | ✖ | ✖ | ✖ | ✖ | ✖ |
 
-Channel-level admins can additionally rename, set the purpose, add or remove members, pin, and archive their channel. Every view and export of unmasked PII is written to `SensitiveAccessLog` and the audit log.
+Channel-level admins can additionally rename, set the purpose, add or remove members, pin, and archive their channel. Every view and export of unmasked PII is written to the audit log (`lead.pii_viewed`, `lead.exported`).
 
 ---
 
@@ -217,7 +219,7 @@ Channel-level admins can additionally rename, set the purpose, add or remove mem
 5. **Assistant:** off by default; uses the Claude API through a server-side key when enabled by an admin. Data only from conversations the user can read.
 6. **Virus scanning:** ClamAV container; files stay "scanning" (not downloadable) until marked clean.
 7. **Push:** Web Push with self-generated VAPID keys (no third-party push service).
-8. **Number check:** the `NumberCheckProvider` interface ships with a manual/CSV-blacklist provider; a real DNC provider is plugged in once you choose one and supply credentials.
+8. **Leads:** removed at the owner's request; the leaderboard uses results entered by team leads.
 
 ## 7. Phase delivery
 

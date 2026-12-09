@@ -61,12 +61,12 @@ export function UserMenu({
   user,
   slug,
   roleLabel,
-  showAdmin,
+  adminHref,
 }: {
   user: ShellUser;
   slug: string;
   roleLabel: string;
-  showAdmin: boolean;
+  adminHref: string | null;
 }) {
   const router = useRouter();
   const t = useT();
@@ -178,10 +178,10 @@ export function UserMenu({
               <SettingsIcon /> {t("Profile and preferences")}
             </Link>
           </DropdownMenuItem>
-          {showAdmin ? (
+          {adminHref ? (
             <DropdownMenuItem asChild>
-              <Link href={`/w/${slug}/admin/members`}>
-                <ShieldIcon /> {t("Members and invites")}
+              <Link href={adminHref}>
+                <ShieldIcon /> {t("Admin console")}
               </Link>
             </DropdownMenuItem>
           ) : null}

@@ -1,17 +1,22 @@
 "use client";
 
 import { docToPlainText, type RichDoc } from "@teamhub/core/content";
+import { findSensitive, SENSITIVE_LABEL, type SensitiveKind } from "@teamhub/core/sensitive";
 import { type AttachmentDTO, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "@teamhub/core/realtime-types";
-import { PaperclipIcon, QuoteIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { BarChart3Icon, PaperclipIcon, QuoteIcon, SendHorizontalIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMembers, useSendMessage } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
-import { typingKey, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
+import { typingKey, useComposerFill, useComposerFocus, useQuote, useUploadStatus } from "@/lib/chat/stores";
 import { discardUploaded, type UploadHandle, uploadFile } from "@/lib/chat/uploads";
 import { FileCard } from "./attachments";
+import { DrivePickerButton } from "./drive-picker";
 import { EmojiPicker } from "./emoji-picker";
+import { PollDialog } from "./poll";
+import { COMMAND_RE, CommandSuggestions, EphemeralNote, runCommand, useSlashCommands } from "./slash-commands";
 import { type Mentionable, MessageEditor, type MessageEditorHandle } from "./message-editor";
 import { useT } from "@/lib/i18n/client";
 
@@ -66,8 +71,9 @@ export function Composer({
   compact?: boolean;
 }) {
   const t = useT();
-  const { socket, slug, names, myId, perms, uploadsEnabled } = useChat();
+  const { socket, slug, names, myId, perms, uploadsEnabled, drivePicker } = useChat();
   const send = useSendMessage(conversationId);
+  const [pollOpen, setPollOpen] = useState(false);
   const key = typingKey(conversationId, threadId);
   const { data: members } = useMembers(conversationId);
   const quote = useQuote((s) => s.byKey[key]);
@@ -77,6 +83,11 @@ export function Composer({
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [initialDraft] = useState(() => (typeof window === "undefined" ? null : loadDraft(key)));
   const [empty, setEmpty] = useState(() => !initialDraft);
+  const [plainText, setPlainText] = useState("");
+  const [ephemeral, setEphemeral] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const commandPrefix = /^\/([\w-]*)$/.exec(plainText)?.[1];
+  const commands = useSlashCommands(slug, commandPrefix !== undefined);
   const lastTypingSent = useRef(0);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -100,6 +111,18 @@ export function Composer({
   useEffect(() => {
     if (focusAt) editor.current?.focus();
   }, [focusAt]);
+
+  // Text from the assistant replaces what is in the box; the person edits it and sends it themselves.
+  const fillAt = useComposerFill((s) => (s.key === key ? s.at : 0));
+  useEffect(() => {
+    if (!fillAt) return;
+    const lines = useComposerFill.getState().text.split("\n");
+    editor.current?.setDoc({
+      type: "doc",
+      content: lines.map((l) => (l ? { type: "paragraph", content: [{ type: "text", text: l }] } : { type: "paragraph" })),
+    });
+    editor.current?.focus();
+  }, [fillAt]);
 
   const mentionables = useCallback((): Mentionable[] => {
     const people = (members ?? [])
@@ -153,6 +176,7 @@ export function Composer({
   const ready = uploads.flatMap((u) => (u.attachment ? [statusById[u.attachment.id] ?? u.attachment] : []));
   const blocked = ready.some((a) => a.status === "INFECTED" || a.status === "FAILED");
 
+  const [sensitiveWarning, setSensitiveWarning] = useState<{ doc: RichDoc; plain: string; kinds: SensitiveKind[] } | null>(null);
   const submit = (doc: RichDoc, plain: string): boolean => {
     if (uploading) {
       toast.message(t("Wait for the upload to finish."));
@@ -163,10 +187,36 @@ export function Composer({
       return false;
     }
     if (!plain.trim() && !ready.length) return false;
+    if (COMMAND_RE.test(plain.trim()) && !ready.length) {
+      if (running) return false;
+      setRunning(true);
+      runCommand(slug, { conversationId, text: plain.trim(), ...(threadId ? { threadId } : {}) })
+        .then((r) => {
+          editor.current?.clear();
+          saveDraft(key, null);
+          setEmpty(true);
+          setPlainText("");
+          setEphemeral(r.ephemeral);
+        })
+        .catch((e: unknown) => toast.error(e instanceof Error ? e.message : t("That command did not work.")))
+        .finally(() => setRunning(false));
+      return false;
+    }
     if (plain.length > MAX_MESSAGE_LENGTH) {
       toast.error(t("Messages can be up to {n} characters.", { n: MAX_MESSAGE_LENGTH.toLocaleString() }));
       return false;
     }
+    // Card numbers and national IDs: ask first. The editor keeps the text until they decide.
+    const sensitive = findSensitive(plain);
+    if (sensitive.length) {
+      setSensitiveWarning({ doc, plain, kinds: sensitive });
+      return false;
+    }
+    dispatch(doc, plain);
+    return true;
+  };
+
+  const dispatch = (doc: RichDoc, plain: string) => {
     send({ content: doc, body: plain, parentId: threadId, quotedId: quote?.id, attachments: ready });
     setUploads([]);
     useQuote.getState().set(key, null);
@@ -174,7 +224,6 @@ export function Composer({
     saveDraft(key, null);
     setEmpty(true);
     stopTyping();
-    return true;
   };
 
   if (disabledReason) {
@@ -195,6 +244,7 @@ export function Composer({
         addFiles(Array.from(e.dataTransfer.files));
       }}
     >
+      {pollOpen ? <PollDialog conversationId={conversationId} open onOpenChange={setPollOpen} /> : null}
       <div className="rounded-lg border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
         {quote ? (
           <div
@@ -245,6 +295,18 @@ export function Composer({
             ))}
           </div>
         ) : null}
+        {ephemeral ? <EphemeralNote text={ephemeral} onDismiss={() => setEphemeral(null)} /> : null}
+        {commandPrefix !== undefined && commands.data ? (
+          <CommandSuggestions
+            commands={commands.data}
+            prefix={commandPrefix}
+            onPick={(c) => {
+              editor.current?.clear();
+              editor.current?.insertText(`/${c} `);
+              editor.current?.focus();
+            }}
+          />
+        ) : null}
         <MessageEditor
           key={key}
           ref={editor}
@@ -259,6 +321,7 @@ export function Composer({
           onEscape={quote ? () => useQuote.getState().set(key, null) : undefined}
           onChange={(doc, plain) => {
             setEmpty(!plain.trim());
+            setPlainText(plain);
             clearTimeout(draftTimer.current);
             draftTimer.current = setTimeout(() => saveDraft(key, plain.trim() ? doc : null), 400);
             const now = Date.now();
@@ -272,6 +335,26 @@ export function Composer({
           actions={
             <>
               <EmojiPicker align="end" onPick={(e) => editor.current?.insertText(e)} label={t("Insert emoji")} />
+              {!threadId ? (
+                <button
+                  type="button"
+                  aria-label={t("Create a poll")}
+                  title={t("Create a poll")}
+                  className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => setPollOpen(true)}
+                >
+                  <BarChart3Icon className="size-4" />
+                </button>
+              ) : null}
+              {drivePicker ? (
+                <DrivePickerButton
+                  config={drivePicker}
+                  onPick={(links) => {
+                    editor.current?.insertText(links.map((l) => `${l.name}: ${l.url}`).join("\n"));
+                    editor.current?.focus();
+                  }}
+                />
+              ) : null}
               {uploadsEnabled ? (
                 <>
                   <button
@@ -318,6 +401,41 @@ export function Composer({
           {uploadsEnabled ? ` · ${t("paste or drop files to attach")}` : ""}
         </p>
       )}
+      <Dialog open={sensitiveWarning !== null} onOpenChange={(o) => !o && setSensitiveWarning(null)}>
+        <DialogContent data-testid="sensitive-warning">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlertIcon className="size-5 text-warning" aria-hidden /> {t("Sensitive information")}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "This message looks like it contains {what}. Chat is not the place for customer card or ID numbers: anyone in this chat can read and copy them.",
+                {
+                  what: (sensitiveWarning?.kinds ?? []).map((k) => t(SENSITIVE_LABEL[k])).join(", "),
+                },
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">{t("If you send it anyway, that is recorded in the audit log.")}</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSensitiveWarning(null)} autoFocus>
+              {t("Edit message")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const w = sensitiveWarning;
+                setSensitiveWarning(null);
+                if (!w) return;
+                dispatch(w.doc, w.plain);
+                editor.current?.clear();
+              }}
+            >
+              {t("Send anyway")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

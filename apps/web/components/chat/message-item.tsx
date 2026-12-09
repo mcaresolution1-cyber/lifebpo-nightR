@@ -3,7 +3,9 @@
 import { plainTextToDoc, type RichDoc } from "@teamhub/core/content";
 import type { MessageDTO, ReactionDTO } from "@teamhub/core/realtime-types";
 import {
+  AlarmClockIcon,
   AlertCircleIcon,
+  ListTodoIcon,
   CheckCheckIcon,
   CheckIcon,
   ClockIcon,
@@ -33,16 +35,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useMessageActions } from "@/lib/chat/hooks";
+import { useMessageActions, useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
 import { AttachmentList } from "./attachments";
+import { CallCard } from "./call";
 import { EmojiPicker, QUICK_REACTIONS } from "./emoji-picker";
 import { clockTime, shortTime } from "./format";
 import { ForwardDialog } from "./forward-dialog";
 import { messageHref } from "./links";
 import { MessageEditor } from "./message-editor";
+import { PollCard } from "./poll";
+import { ReminderDialog, RemindAboutMessageItems } from "./reminders";
+import { TodoDialog } from "./todos";
 import { RichText } from "./rich-text";
 import { StatusBadge } from "./custom-status";
 import { useT } from "@/lib/i18n/client";
@@ -179,10 +185,39 @@ export const MessageItem = memo(function MessageItem({
   onDiscard: (clientMsgId: string) => void;
 }) {
   const t = useT();
-  const { myId, names, slug } = useChat();
+  const { myId, names, slug, botIds } = useChat();
   const actions = useMessageActions();
+  const restrictions = useRestrictions(m.conversationId);
   const [editing, setEditing] = useState(false);
   const [forwarding, setForwarding] = useState(false);
+  const [dialog, setDialog] = useState<"todo" | "reminder" | null>(null);
+
+  const meta = m.meta as { type?: string; link?: string; userId?: string } | null;
+  if (m.kind === "SYSTEM" && meta?.type === "reminder") {
+    return (
+      <div className="px-4 py-1" data-seq={m.seq} data-message-id={m.id} data-testid="reminder-message">
+        <div className="mx-auto flex max-w-xl items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm dark:border-amber-400/30 dark:bg-amber-400/10">
+          <AlarmClockIcon className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="break-words">{m.body}</p>
+            <p className="text-xs text-muted-foreground">
+              {meta.userId && meta.userId !== myId
+                ? t("Set by {name}", { name: names[meta.userId] ?? t("a former member") })
+                : null}
+              {meta.link?.startsWith("/w/") ? (
+                <a href={meta.link} className="underline">
+                  {t("View message")}
+                </a>
+              ) : null}{" "}
+              · {clockTime(m.createdAt)}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (m.kind === "CALL") return <CallCard m={m} />;
 
   if (m.kind === "SYSTEM") {
     return (
@@ -195,7 +230,8 @@ export const MessageItem = memo(function MessageItem({
   const deleted = m.deletedAt !== null;
   const live = !m.pending && !deleted;
   const canDelete = live && !readOnly && (mine || canModerate);
-  const canEdit = live && !readOnly && mine;
+  const isPoll = m.kind === "POLL" && m.poll !== null;
+  const canEdit = live && !readOnly && mine && !isPoll;
   const D = delivery ? DELIVERY_ICON[delivery] : null;
   // In the thread panel quotes go to the thread composer; in the timeline to the main one.
   const composerKey = typingKey(m.conversationId, inThread ? (m.parentId ?? m.id) : undefined);
@@ -244,7 +280,13 @@ export const MessageItem = memo(function MessageItem({
         {compact ? null : (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderName}</span>
-            {m.senderId ? <StatusBadge userId={m.senderId} className="self-center text-sm" /> : null}
+            {m.senderId && botIds.includes(m.senderId) ? (
+              <span className="rounded bg-muted px-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                {t("Bot")}
+              </span>
+            ) : m.senderId ? (
+              <StatusBadge userId={m.senderId} className="self-center text-sm" />
+            ) : null}
             <span className="text-xs text-muted-foreground" title={new Date(m.createdAt).toLocaleString()}>
               {clockTime(m.createdAt)}
             </span>
@@ -282,6 +324,8 @@ export const MessageItem = memo(function MessageItem({
           </div>
         ) : deleted ? (
           <p className="text-sm text-muted-foreground italic">{t("This message was deleted.")}</p>
+        ) : isPoll ? (
+          <PollCard m={m} readOnly={readOnly} canClose={mine || canModerate} />
         ) : (
           <div className={cn("flex items-end gap-1.5", m.pending && "text-muted-foreground")}>
             {m.body || m.content ? (
@@ -382,17 +426,28 @@ export const MessageItem = memo(function MessageItem({
                   <QuoteIcon /> {t("Reply with quote")}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem onSelect={() => setForwarding(true)}>
-                <ForwardIcon /> {t("Forward")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={async () => {
-                  await navigator.clipboard.writeText(m.body);
-                  toast.success(t("Copied"));
-                }}
-              >
-                <CopyIcon /> {t("Copy text")}
-              </DropdownMenuItem>
+              {!isPoll ? (
+                <>
+                  {restrictions.forward ? null : (
+                    <DropdownMenuItem onSelect={() => setForwarding(true)}>
+                      <ForwardIcon /> {t("Forward")}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={async () => {
+                      await navigator.clipboard.writeText(m.body);
+                      toast.success(t("Copied"));
+                    }}
+                  >
+                    <CopyIcon /> {t("Copy text")}
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+              {!readOnly ? (
+                <DropdownMenuItem onSelect={() => setDialog("todo")}>
+                  <ListTodoIcon /> {t("Create to-do")}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem
                 onSelect={async () => {
                   await navigator.clipboard.writeText(`${window.location.origin}${messageHref(slug, m)}`);
@@ -424,6 +479,8 @@ export const MessageItem = memo(function MessageItem({
                   <MailIcon /> {t("Mark unread from here")}
                 </DropdownMenuItem>
               ) : null}
+              <DropdownMenuSeparator />
+              <RemindAboutMessageItems messageId={m.id} onCustom={() => setDialog("reminder")} />
               {canEdit ? (
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <PencilIcon /> {t("Edit")}
@@ -458,6 +515,15 @@ export const MessageItem = memo(function MessageItem({
           </DropdownMenu>
         </div>
       ) : null}
+      {dialog === "todo" ? (
+        <TodoDialog
+          open
+          onOpenChange={(o) => !o && setDialog(null)}
+          conversationId={m.conversationId}
+          source={{ messageId: m.id, text: m.poll?.question ?? m.body }}
+        />
+      ) : null}
+      {dialog === "reminder" ? <ReminderDialog open onOpenChange={(o) => !o && setDialog(null)} messageId={m.id} /> : null}
       {forwarding ? <ForwardDialog messageId={m.id} preview={m.body} open={forwarding} onOpenChange={setForwarding} /> : null}
     </div>
   );

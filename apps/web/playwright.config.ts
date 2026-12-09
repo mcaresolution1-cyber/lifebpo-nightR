@@ -21,6 +21,13 @@ const env = {
   STORAGE_DRIVER: "local",
   LOCAL_STORAGE_DIR: path.join(tmpdir(), "teamhub-e2e-files"),
   FILE_SCANNING: "off",
+  API_WRITE_RATE_LIMIT: "5000",
+  // The integration tests answer slash commands from a server on this machine.
+  INTEGRATIONS_ALLOW_PRIVATE_URLS: "true",
+  // Calls run against a LiveKit dev server when one is given (CI starts one); otherwise call buttons are hidden.
+  ...(process.env.E2E_LIVEKIT_URL
+    ? { LIVEKIT_URL: process.env.E2E_LIVEKIT_URL, LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" }
+    : {}),
 };
 
 export default defineConfig({
@@ -29,7 +36,16 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? "github" : "list",
   use: { baseURL: `http://localhost:${PORT}`, trace: "off" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // A synthetic camera and microphone, allowed without asking, for call tests.
+        launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
+      },
+    },
+  ],
   webServer: [
     {
       // Fresh database, fake seed data, then the production build.

@@ -3,11 +3,17 @@
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
 import {
+  BellRingIcon,
   BookUserIcon,
+  ListTodoIcon,
+  NotebookPenIcon,
   CompassIcon,
   FolderIcon,
   HashIcon,
+  ClockIcon,
   HomeIcon,
+  TrophyIcon,
+  ClipboardCheckIcon,
   MenuIcon,
   PlusIcon,
   SearchIcon,
@@ -18,12 +24,16 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CallWindow, IncomingCall } from "@/components/chat/call";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { NewChannelDialog } from "@/components/chat/new-channel-dialog";
+import { NotesPanel } from "@/components/chat/notes";
+import { RemindersPanel } from "@/components/chat/reminders";
 import { FavoritesPanel, FilesPanel, SearchPanel } from "@/components/chat/side-panels";
+import { TodosPanel } from "@/components/chat/todos";
 import { StartChatDialog } from "@/components/chat/start-chat-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -41,11 +51,14 @@ import { WorkspaceRail } from "./workspace-rail";
 import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 
-type PanelId = "search" | "files" | "favorites" | "directory";
+type PanelId = "search" | "files" | "favorites" | "directory" | "todos" | "notes" | "reminders";
 
 const TOOLS: { id: PanelId; label: string; icon: typeof SearchIcon; shortcut?: string }[] = [
   { id: "search", label: msg("Search"), icon: SearchIcon, shortcut: "Ctrl Shift F" },
   { id: "files", label: msg("Files"), icon: FolderIcon },
+  { id: "todos", label: msg("To-dos"), icon: ListTodoIcon },
+  { id: "notes", label: msg("Notes"), icon: NotebookPenIcon },
+  { id: "reminders", label: msg("Reminders"), icon: BellRingIcon },
   { id: "favorites", label: msg("Favorites"), icon: StarIcon },
   { id: "directory", label: msg("Directory"), icon: BookUserIcon },
 ];
@@ -80,6 +93,14 @@ export function AppShell({
   const navOpen = navOpenAt === pathname;
   const setNavOpen = (open: boolean) => setNavOpenAt(open ? pathname : null);
   const [panel, setPanel] = useState<PanelId | null>(null);
+  // Links from notifications: ?todo=<id> opens the to-do list, ?panel=<id> any tool.
+  const searchParams = useSearchParams();
+  const linkedPanel = searchParams.get("todo") ? "todos" : searchParams.get("panel");
+  const [openedLink, setOpenedLink] = useState<string | null>(null);
+  if (linkedPanel && TOOLS.some((x) => x.id === linkedPanel) && openedLink !== searchParams.toString()) {
+    setOpenedLink(searchParams.toString());
+    setPanel(linkedPanel as PanelId);
+  }
   const [dialog, setDialog] = useState<"start" | "channel" | "browse" | null>(null);
   const dialogSetter = (id: "start" | "channel" | "browse") => (open: boolean) => setDialog(open ? id : null);
   const canCreateChannel = permissions.createPublicChannel || permissions.createPrivateChannel;
@@ -137,9 +158,10 @@ export function AppShell({
   const nav = [
     { href: base, label: t("Home"), icon: HomeIcon, exact: true },
     { href: `${base}/people`, label: t("People"), icon: UsersIcon },
-    ...(permissions.manageMembers || permissions.invite
-      ? [{ href: `${base}/admin/members`, label: t("Members and invites"), icon: ShieldIcon }]
-      : []),
+    ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
+    ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
+    ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
+    ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
   ];
 
   return (
@@ -178,12 +200,7 @@ export function AppShell({
             </Button>
           </div>
           <div className="grid gap-2 border-b p-3">
-            <UserMenu
-              user={user}
-              slug={current.slug}
-              roleLabel={roleLabel}
-              showAdmin={permissions.manageMembers || permissions.invite}
-            />
+            <UserMenu user={user} slug={current.slug} roleLabel={roleLabel} adminHref={permissions.adminHref} />
             {permissions.invite ? <InviteDialog slug={current.slug} workspaceName={current.name} roles={inviteRoles} /> : null}
             <div className="flex gap-1">
               <Button variant="outline" size="sm" className="flex-1 justify-start" onClick={() => setDialog("start")}>
@@ -242,7 +259,22 @@ export function AppShell({
           <Button variant="ghost" size="icon-sm" aria-label={t("Open menu")} onClick={() => setNavOpen(true)}>
             <MenuIcon />
           </Button>
-          <span className="truncate text-sm font-semibold">{current.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{current.name}</span>
+          {/* The tools rail lives here on phones so the page keeps its full width. */}
+          <div className="flex shrink-0 items-center" role="group" aria-label={t("Tools")}>
+            {TOOLS.map((tool) => (
+              <Button
+                key={tool.id}
+                variant={panel === tool.id ? "secondary" : "ghost"}
+                size="icon-sm"
+                aria-label={t(tool.label)}
+                aria-pressed={panel === tool.id}
+                onClick={() => setPanel((p) => (p === tool.id ? null : tool.id))}
+              >
+                <tool.icon />
+              </Button>
+            ))}
+          </div>
         </div>
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}
@@ -252,7 +284,7 @@ export function AppShell({
       {panel === "directory" ? (
         <aside
           aria-label={t("Directory")}
-          className="fixed inset-y-0 end-12 z-30 flex w-[min(22rem,calc(100vw-3rem))] flex-col gap-3 border-s bg-background p-4 shadow-lg lg:static lg:shadow-none"
+          className="fixed inset-y-0 end-0 z-40 flex w-full flex-col gap-3 border-s bg-background p-4 md:end-12 md:z-30 md:w-[min(22rem,calc(100vw-3rem))] md:shadow-lg lg:static lg:shadow-none"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">{t("Directory")}</h2>
@@ -274,8 +306,27 @@ export function AppShell({
         />
       ) : null}
       {panel === "favorites" ? <FavoritesPanel onClose={() => setPanel(null)} /> : null}
+      {panel === "todos" ? (
+        <TodosPanel
+          key={currentConversationId ?? "mine"}
+          currentConversationId={currentConversationId}
+          initialScope={searchParams.get("todo") && !currentConversationId ? "mine" : undefined}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
+      {panel === "notes" ? (
+        <NotesPanel key={currentConversationId ?? "none"} conversationId={currentConversationId} onClose={() => setPanel(null)} />
+      ) : null}
+      {panel === "reminders" ? (
+        <RemindersPanel currentConversationId={currentConversationId} onClose={() => setPanel(null)} />
+      ) : null}
 
-      <StartChatDialog members={members} open={dialog === "start"} onOpenChange={dialogSetter("start")} />
+      <StartChatDialog
+        members={members}
+        canStartGroup={permissions.startGroup}
+        open={dialog === "start"}
+        onOpenChange={dialogSetter("start")}
+      />
       {canCreateChannel ? (
         <NewChannelDialog
           members={members}
@@ -290,8 +341,10 @@ export function AppShell({
       ) : null}
       <BrowseChannelsDialog open={dialog === "browse"} onOpenChange={dialogSetter("browse")} />
       <ShortcutsDialog />
+      <IncomingCall />
+      <CallWindow />
 
-      <nav aria-label={t("Tools")} className="flex w-12 shrink-0 flex-col items-center gap-1 border-s bg-sidebar py-3">
+      <nav aria-label={t("Tools")} className="hidden w-12 shrink-0 md:flex flex-col items-center gap-1 border-s bg-sidebar py-3">
         {TOOLS.map((tool) => (
           <Tooltip key={tool.id} label={tool.shortcut ? `${t(tool.label)} (${tool.shortcut})` : t(tool.label)} side="left">
             <Button
