@@ -21,6 +21,7 @@ export function ConfirmButton({
   onConfirm,
   destructive = false,
   disabled,
+  ariaLabel,
 }: {
   label: React.ReactNode;
   title: string;
@@ -29,13 +30,15 @@ export function ConfirmButton({
   onConfirm: () => Promise<void> | void;
   destructive?: boolean;
   disabled?: boolean;
+  /** Accessible name when the label is only an icon. */
+  ariaLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" disabled={disabled}>
+        <Button size="sm" variant="outline" disabled={disabled} aria-label={ariaLabel}>
           {label}
         </Button>
       </DialogTrigger>

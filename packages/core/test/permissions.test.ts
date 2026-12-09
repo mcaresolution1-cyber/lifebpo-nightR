@@ -10,7 +10,15 @@ describe("permission matrix", () => {
 
   it("matches the approved defaults", () => {
     expect(hasPermission("AGENT", "channel.create.public")).toBe(false);
-    expect(hasPermission("AGENT", "channel.create.private")).toBe(true);
+    // Agents chat one-to-one and in the channels they are given; managers and admins create groups.
+    expect(hasPermission("AGENT", "channel.create.private")).toBe(false);
+    expect(hasPermission("AGENT", "group.create")).toBe(false);
+    expect(hasPermission("AGENT", "channel.members.add")).toBe(false);
+    expect(hasPermission("AGENT", "dm.start")).toBe(true);
+    expect(hasPermission("TEAM_LEAD", "channel.create.private")).toBe(true);
+    expect(hasPermission("TEAM_LEAD", "group.create")).toBe(true);
+    expect(hasPermission("ADMIN", "channel.manage.any")).toBe(true);
+    expect(hasPermission("MANAGER", "channel.manage.any")).toBe(false);
     expect(hasPermission("MANAGER", "mention.all")).toBe(false);
     expect(hasPermission("HOD", "mention.all")).toBe(true);
     expect(hasPermission("TEAM_LEAD", "member.invite")).toBe(false);

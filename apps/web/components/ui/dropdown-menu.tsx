@@ -15,7 +15,7 @@ export function DropdownMenuContent({ className, sideOffset = 4, ...props }: Rea
       <M.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-48 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
         )}
         {...props}
@@ -42,10 +42,10 @@ export function DropdownMenuItem({
 
 export function DropdownMenuRadioItem({ className, children, ...props }: React.ComponentProps<typeof M.RadioItem>) {
   return (
-    <M.RadioItem className={cn(itemClass, "pl-7", className)} {...props}>
-      <span className="absolute left-2 flex size-3.5 items-center justify-center">
+    <M.RadioItem className={cn(itemClass, "relative ps-7", className)} {...props}>
+      <span className="absolute start-2 flex size-3.5 items-center justify-center">
         <M.ItemIndicator>
-          <span className="size-2 rounded-full bg-current" />
+          <span className="block size-2 rounded-full bg-current" />
         </M.ItemIndicator>
       </span>
       {children}

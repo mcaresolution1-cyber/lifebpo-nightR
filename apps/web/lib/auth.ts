@@ -19,7 +19,7 @@ export const auth = betterAuth({
   appName: env.appName,
   baseURL: env.appUrl,
   secret: env.authSecret,
-  trustedOrigins: [env.appUrl],
+  trustedOrigins: env.trustedOrigins,
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   user: {
     additionalFields: {
@@ -33,7 +33,12 @@ export const auth = betterAuth({
     updateAge: 60 * 60 * 24, // refresh daily while active
     // No cookie cache: every request checks the database, so deactivation and session resets apply at once.
   },
-  rateLimit: { enabled: true, window: 60, max: 100, customRules: { "/sign-in/email": { window: 60, max: 10 } } },
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 100,
+    customRules: { "/sign-in/email": { window: 60, max: Number(process.env.AUTH_SIGNIN_RATE_LIMIT) || 10 } },
+  },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 10,

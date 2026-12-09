@@ -1,9 +1,12 @@
+import { toStatusDTO } from "./notifications";
 import { prisma, type Role } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
 import { type Actor, assertCan } from "./context";
 import { forbidden, invalid, notFound } from "./errors";
+import { realtime } from "./events";
 import { canAssignRole, canManageMember, ROLES } from "./permissions";
+import { dropFromCall } from "./calls";
 
 /** People directory: every active member can see names, roles and job tags of colleagues. */
 export async function listMembers(actor: Actor, opts: { includeDeactivated?: boolean } = {}) {
@@ -11,10 +14,15 @@ export async function listMembers(actor: Actor, opts: { includeDeactivated?: boo
   if (showDeactivated) assertCan(actor, "member.manage");
   const rows = await prisma.workspaceMember.findMany({
     where: { workspaceId: actor.workspaceId, ...(showDeactivated ? {} : { status: "ACTIVE" }) },
-    include: { user: { select: { id: true, name: true, email: true, image: true } } },
+    include: {
+      user: {
+        select: { id: true, name: true, email: true, image: true, statusEmoji: true, statusText: true, statusExpiresAt: true },
+      },
+    },
     orderBy: { user: { name: "asc" } },
   });
   return rows.map((m) => ({
+    customStatus: toStatusDTO(m.user),
     memberId: m.id,
     userId: m.user.id,
     name: m.user.name,
@@ -71,6 +79,19 @@ export async function setMemberActive(actor: Actor, userId: string, active: bool
       ip: actor.ip,
     });
   });
+  // Live sockets follow the change at once: drop (or restore) this workspace's conversation rooms.
+  const convs = await prisma.conversationMember.findMany({
+    where: { userId, conversation: { workspaceId: actor.workspaceId } },
+    select: { conversationId: true },
+  });
+  for (const { conversationId } of convs) {
+    if (active) realtime().joinConversation([userId], conversationId);
+    else {
+      realtime().leaveConversation([userId], conversationId);
+      dropFromCall(conversationId, userId);
+      realtime().toUsers([userId], "conversation:removed", { conversationId });
+    }
+  }
 }
 
 /** Signs the member out on every device. */
@@ -88,6 +109,7 @@ export async function resetMemberSessions(actor: Actor, userId: string) {
       meta: { sessions: count },
     });
   });
+  realtime().toUsers([userId], "session:revoked", undefined);
 }
 
 export const jobTagsSchema = z

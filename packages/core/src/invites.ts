@@ -5,6 +5,7 @@ import { type Actor, assertCan } from "./context";
 import { isCompanyEmail, normalizeEmail } from "./email-policy";
 import { conflict, forbidden, invalid, notFound } from "./errors";
 import { canAssignRole, ROLES } from "./permissions";
+import { applyInviteProfile } from "./import";
 import { generateToken, hashToken } from "./tokens";
 
 export const INVITE_TTL_DAYS = 7;
@@ -142,7 +143,8 @@ export async function acceptPendingInvites(userId: string, email: string, ip?: s
         where: { workspaceId_userId: { workspaceId: invite.workspaceId, userId } },
       });
       if (member) return; // already a member (active or deactivated): an invite never silently reactivates
-      await tx.workspaceMember.create({ data: { workspaceId: invite.workspaceId, userId, role: invite.role } });
+      const created = await tx.workspaceMember.create({ data: { workspaceId: invite.workspaceId, userId, role: invite.role } });
+      await applyInviteProfile(tx, created.id, invite.workspaceId, invite.profile);
       await appendAudit(tx, {
         workspaceId: invite.workspaceId,
         actorId: userId,

@@ -106,3 +106,222 @@
     @apply outline-2 outline-offset-2 outline-ring;
   }
 }
+
+/* ── Code highlighting (token classes from lowlight / highlight.js) ── */
+@layer components {
+  .hljs-comment,
+  .hljs-quote {
+    color: var(--muted-foreground);
+    font-style: italic;
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-literal,
+  .hljs-built_in {
+    color: oklch(0.5 0.2 300);
+  }
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-attr,
+  .hljs-template-variable {
+    color: oklch(0.5 0.14 150);
+  }
+  .hljs-number,
+  .hljs-symbol,
+  .hljs-variable {
+    color: oklch(0.55 0.16 50);
+  }
+  .hljs-title,
+  .hljs-function,
+  .hljs-section {
+    color: oklch(0.5 0.17 250);
+  }
+  .hljs-type,
+  .hljs-class,
+  .hljs-tag,
+  .hljs-name {
+    color: oklch(0.52 0.15 200);
+  }
+  .dark .hljs-keyword,
+  .dark .hljs-selector-tag,
+  .dark .hljs-literal,
+  .dark .hljs-built_in {
+    color: oklch(0.78 0.13 300);
+  }
+  .dark .hljs-string,
+  .dark .hljs-regexp,
+  .dark .hljs-attr,
+  .dark .hljs-template-variable {
+    color: oklch(0.8 0.13 150);
+  }
+  .dark .hljs-number,
+  .dark .hljs-symbol,
+  .dark .hljs-variable {
+    color: oklch(0.8 0.12 60);
+  }
+  .dark .hljs-title,
+  .dark .hljs-function,
+  .dark .hljs-section {
+    color: oklch(0.78 0.12 250);
+  }
+  .dark .hljs-type,
+  .dark .hljs-class,
+  .dark .hljs-tag,
+  .dark .hljs-name {
+    color: oklch(0.8 0.1 200);
+  }
+
+  /* ── Message editor (TipTap) ── */
+  .message-editor .ProseMirror {
+    outline: none;
+    min-height: 1.5rem;
+    max-height: 12rem;
+    overflow-y: auto;
+    font-size: 0.875rem;
+    word-break: break-word;
+  }
+  .message-editor .ProseMirror p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: var(--muted-foreground);
+  }
+  .message-editor .ProseMirror ul {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+  .message-editor .ProseMirror ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+  .message-editor .ProseMirror blockquote {
+    border-left: 4px solid color-mix(in oklch, var(--muted-foreground) 30%, transparent);
+    padding-left: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  .message-editor .ProseMirror pre {
+    background: color-mix(in oklch, var(--muted) 70%, transparent);
+    border-radius: 0.375rem;
+    padding: 0.5rem 0.75rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.8125rem;
+  }
+  .message-editor .ProseMirror code {
+    background: var(--muted);
+    border-radius: 0.25rem;
+    padding: 0.05rem 0.25rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.85em;
+  }
+  .message-editor .ProseMirror pre code {
+    background: transparent;
+    padding: 0;
+  }
+  .message-editor .ProseMirror a {
+    color: var(--primary);
+    text-decoration: underline;
+  }
+  .message-editor .ProseMirror .mention {
+    background: color-mix(in oklch, var(--primary) 12%, transparent);
+    color: var(--primary);
+    border-radius: 0.25rem;
+    padding: 0 0.125rem;
+    font-weight: 500;
+  }
+
+  /* ── Note editor (collaborative documents) ── */
+  .note-editor .ProseMirror {
+    outline: none;
+    min-height: 16rem;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    word-break: break-word;
+  }
+  .note-editor .ProseMirror > * + * {
+    margin-top: 0.5em;
+  }
+  .note-editor .ProseMirror h1 {
+    font-size: 1.4rem;
+    font-weight: 700;
+  }
+  .note-editor .ProseMirror h2 {
+    font-size: 1.15rem;
+    font-weight: 600;
+  }
+  .note-editor .ProseMirror h3 {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .note-editor .ProseMirror ul {
+    list-style: disc;
+    padding-inline-start: 1.5rem;
+  }
+  .note-editor .ProseMirror ol {
+    list-style: decimal;
+    padding-inline-start: 1.5rem;
+  }
+  .note-editor .ProseMirror blockquote {
+    border-inline-start: 4px solid color-mix(in oklch, var(--muted-foreground) 30%, transparent);
+    padding-inline-start: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  .note-editor .ProseMirror pre {
+    background: color-mix(in oklch, var(--muted) 70%, transparent);
+    border-radius: 0.375rem;
+    padding: 0.5rem 0.75rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.8125rem;
+  }
+  .note-editor .ProseMirror code {
+    background: var(--muted);
+    border-radius: 0.25rem;
+    padding: 0.05rem 0.25rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.85em;
+  }
+  .note-editor .ProseMirror pre code {
+    background: transparent;
+    padding: 0;
+  }
+  .note-editor .ProseMirror a {
+    color: var(--primary);
+    text-decoration: underline;
+  }
+  .note-editor .ProseMirror hr {
+    border-color: var(--border);
+  }
+  .note-editor .ProseMirror p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: inline-start;
+    height: 0;
+    pointer-events: none;
+    color: var(--muted-foreground);
+  }
+}
+
+@keyframes message-flash {
+  from {
+    background-color: color-mix(in oklch, var(--primary) 18%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.message-flash {
+  animation: message-flash 2.5s ease-out;
+}
+
+/* Urdu: prefer an installed Nastaliq or Naskh face, and give the taller script room to breathe. */
+html[lang="ur"] body {
+  font-family:
+    "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Noto Naskh Arabic", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.75;
+}
+/* Code, email addresses and keyboard keys stay left to right inside Urdu text. */
+html[dir="rtl"] code,
+html[dir="rtl"] pre,
+html[dir="rtl"] kbd {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

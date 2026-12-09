@@ -1,0 +1,16 @@
+# Keep the build context small and secret-free: dependencies and build output are made inside the image.
+backups
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/test-results
+**/playwright-report
+.env
+.env.*
+!.env.example
+**/.env.local
+.demo-seeded
+compose.sandbox.yml
+infra/demo/.start-sandbox.sh
