@@ -6,7 +6,7 @@ import { parseCsv } from "./csv";
 import { isCompanyEmail, normalizeEmail } from "./email-policy";
 import { invalid } from "./errors";
 import { type CreatedInvite, createInvite } from "./invites";
-import { jobTagsSchema } from "./members";
+import { jobTagsSchema } from "./job-titles";
 import { canAssignRole, ROLE_LABEL, ROLES } from "./permissions";
 
 export const IMPORT_MAX_ROWS = 500;

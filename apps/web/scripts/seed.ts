@@ -95,7 +95,7 @@ async function main() {
     { role: "HOD", count: 2, tags: [] },
     { role: "MANAGER", count: 3, tags: [] },
     { role: "TEAM_LEAD", count: 4, tags: [] },
-    { role: "AGENT", count: 24, tags: ["Closer", "Verifier", "Validator", "Fronter"] },
+    { role: "AGENT", count: 24, tags: ["Closer", "Verifier", "Writing Agent", "QA"] },
     { role: "GUEST", count: 1, tags: [] },
   ];
 

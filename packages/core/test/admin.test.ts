@@ -16,6 +16,8 @@ import {
   getPermissionMatrix,
   headcountCsv,
   importInvites,
+  setMemberJobTags,
+  JOB_TITLES,
   ipAllowed,
   listAuditEvents,
   listHeadcount,
@@ -130,6 +132,40 @@ describe("permission matrix", () => {
     const admin2 = await loadActor(admin.user.id, ws.slug);
     await setPermission(admin2, { role: "AGENT", permission: "channel.create.public", allowed: true });
     await expect(setPermission(admin2, { role: "ADMIN", permission: "data.export", allowed: false })).rejects.toThrow();
+  });
+});
+
+describe("job titles", () => {
+  it("are limited to Closer, Verifier, Writing Agent and QA", async () => {
+    expect(JOB_TITLES).toEqual(["Closer", "Verifier", "Writing Agent", "QA"]);
+    const { ws, ownerActor } = await makeWorkspace();
+    const agent = await addMember(ws.id, ws.slug, "AGENT");
+    await setMemberJobTags(ownerActor, agent.user.id, ["  writing   agent "]);
+    const titles = async () =>
+      (
+        await prisma.workspaceMember.findUniqueOrThrow({
+          where: { workspaceId_userId: { workspaceId: ws.id, userId: agent.user.id } },
+        })
+      ).jobTags;
+    expect(await titles()).toEqual(["Writing Agent"]);
+    await setMemberJobTags(ownerActor, agent.user.id, ["qa", "QA"]);
+    expect(await titles()).toEqual(["QA"]);
+    await expect(setMemberJobTags(ownerActor, agent.user.id, ["Fronter"])).rejects.toThrow(/must be one of/);
+    expect(await titles()).toEqual(["QA"]);
+    await setMemberJobTags(ownerActor, agent.user.id, []);
+    expect(await titles()).toEqual([]);
+  });
+
+  it("are checked in bulk imports too", async () => {
+    const { ownerActor } = await makeWorkspace();
+    const csv = [
+      "Email,Role,Job titles",
+      `a-${randomUUID().slice(0, 8)}@acme.test,Agent,verifier`,
+      `b-${randomUUID().slice(0, 8)}@acme.test,Agent,Validator`,
+    ].join("\n");
+    const preview = await previewImport(ownerActor, csv);
+    expect(preview[0]!.error).toBeNull();
+    expect(preview[1]!.error).toMatch(/must be one of/);
   });
 });
 
