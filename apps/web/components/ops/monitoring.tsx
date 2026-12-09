@@ -1,5 +1,6 @@
 "use client";
 
+import { ActivityIcon } from "lucide-react";
 import type { BreakTypeDTO } from "@teamhub/core";
 import {
   type ActivityReportRowDTO,
@@ -471,7 +472,7 @@ function ShotImage({ slug, shot, grantId, alt }: { slug: string; shot: ActivityS
 function HourChart({ hours, timeZone }: { hours: MyActivityDTO["hours"]; timeZone: string }) {
   const t = useT();
   const f = useZonedFormat(timeZone);
-  if (!hours.length) return <Empty>{t("No activity recorded on this day.")}</Empty>;
+  if (!hours.length) return <Empty icon={ActivityIcon}>{t("No activity recorded on this day.")}</Empty>;
   const parts = [
     { key: "activeMinutes", label: t("Active"), className: "bg-sky-600 dark:bg-sky-400" },
     { key: "idleMinutes", label: t("Idle"), className: "bg-slate-400 dark:bg-slate-500" },
@@ -766,8 +767,8 @@ export function TeamActivity({ slug, teams, timeZone }: { slug: string; teams: O
       </div>
       {report.error ? <p className="text-sm text-destructive">{(report.error as Error).message}</p> : null}
       {rows.length ? (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full text-sm whitespace-nowrap">
+        <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+          <table className="data-table zebra w-full text-sm whitespace-nowrap">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
                 <th className="p-2 text-start font-medium">{t("Name")}</th>

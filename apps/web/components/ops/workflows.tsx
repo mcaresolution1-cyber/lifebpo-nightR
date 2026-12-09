@@ -2,7 +2,17 @@
 
 import type { WorkflowField, WorkflowRequestDTO, WorkflowTemplateDTO } from "@teamhub/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, CircleIcon, ClockIcon, SendIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleIcon,
+  ClipboardListIcon,
+  ClockIcon,
+  FilePlus2Icon,
+  InboxIcon,
+  ListChecksIcon,
+  SendIcon,
+  XIcon,
+} from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -65,9 +75,13 @@ export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: stri
         value={view}
         onChange={setView}
         tabs={[
-          { value: "new", label: t("New request") },
-          { value: "tasks", label: tasks.data?.length ? `${t("My tasks")} (${tasks.data.length})` : t("My tasks") },
-          { value: "mine", label: t("My processes") },
+          { value: "new", label: t("New request"), icon: FilePlus2Icon },
+          {
+            value: "tasks",
+            label: tasks.data?.length ? `${t("My tasks")} (${tasks.data.length})` : t("My tasks"),
+            icon: ListChecksIcon,
+          },
+          { value: "mine", label: t("My processes"), icon: ClipboardListIcon },
         ]}
       />
       {view === "new" ? (
@@ -90,7 +104,12 @@ function NewRequest({ slug, onSent }: { slug: string; onSent: (r: WorkflowReques
   });
   const [picked, setPicked] = useState<WorkflowTemplateDTO | null>(null);
   if (templates.isPending) return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
-  if (!templates.data?.length) return <Empty>{t("No request forms yet. An admin can add them under Admin → Workflows.")}</Empty>;
+  if (!templates.data?.length)
+    return (
+      <Empty icon={ClipboardListIcon} description={t("An admin can add them under Admin → Workflows.")}>
+        {t("No request forms yet")}
+      </Empty>
+    );
   if (picked) return <RequestForm slug={slug} template={picked} onBack={() => setPicked(null)} onSent={onSent} />;
   return (
     <ul className="grid gap-3 sm:grid-cols-2">
@@ -269,7 +288,7 @@ function TaskLists({
         {loading ? null : pending?.length ? (
           <RequestList items={pending} timeZone={timeZone} onOpen={onOpen} showRequester />
         ) : (
-          <Empty>{t("Nothing is waiting for your approval.")}</Empty>
+          <Empty icon={InboxIcon}>{t("Nothing is waiting for your approval.")}</Empty>
         )}
       </section>
       {done.data?.length ? (

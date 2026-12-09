@@ -74,7 +74,12 @@ export function AuditLog({
           void load(false);
         }}
       >
-        <NativeSelect aria-label="Area" value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })}>
+        <NativeSelect
+          className="w-auto min-w-40"
+          aria-label="Area"
+          value={filter.action}
+          onChange={(e) => setFilter({ ...filter, action: e.target.value })}
+        >
           {AREAS.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
@@ -82,6 +87,7 @@ export function AuditLog({
           ))}
         </NativeSelect>
         <NativeSelect
+          className="w-auto min-w-40"
           aria-label="Person"
           value={filter.actorId}
           onChange={(e) => setFilter({ ...filter, actorId: e.target.value })}
@@ -141,8 +147,8 @@ export function AuditLog({
             : "The chain is broken: an entry was changed outside the app. Restore from a backup and investigate."}
         </p>
       ) : null}
-      <div className="overflow-x-auto rounded-md border">
-        <table className="w-full text-sm" data-testid="audit-table">
+      <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+        <table className="data-table zebra w-full text-sm" data-testid="audit-table">
           <thead className="bg-muted text-xs text-muted-foreground">
             <tr>
               {["When", "Action", "By", "Details", "IP"].map((h) => (

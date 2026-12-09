@@ -1,5 +1,7 @@
 "use client";
 
+import { MessageSquareIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { LEAD_STATUS_LABEL, type LeadDetailDTO, money, OUTCOME_STATUSES, type OutcomeStatus } from "@teamhub/core/crm-types";
 import type { SecretField } from "@teamhub/core/crm-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -472,7 +474,12 @@ function Comments({ d, add }: { d: LeadDetailDTO; add: (body: string) => Promise
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">No comments yet.</p>
+        <EmptyState
+          compact
+          icon={MessageSquareIcon}
+          title="No comments yet"
+          description="Notes for the closer and reviewer appear here."
+        />
       )}
       {d.rights.comment ? (
         <form

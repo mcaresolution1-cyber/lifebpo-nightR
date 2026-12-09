@@ -44,8 +44,8 @@ export function PermissionMatrix({ slug, initial }: { slug: string; initial: Mat
   }
 
   return (
-    <div className="overflow-x-auto rounded-md border">
-      <table className="w-full text-sm" data-testid="permission-matrix">
+    <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+      <table className="data-table w-full text-sm" data-testid="permission-matrix">
         <thead className="bg-muted text-xs text-muted-foreground">
           <tr>
             <th className="px-3 py-2 text-start font-medium">Permission</th>

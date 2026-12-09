@@ -22,8 +22,18 @@
   --accent-foreground: oklch(0.25 0.04 200);
   --destructive: oklch(0.58 0.21 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.62 0.15 150);
-  --warning: oklch(0.75 0.15 75);
+  /* Status palette: one tone per meaning, used with an icon and a word (never colour alone). */
+  --success: oklch(0.58 0.15 150);
+  --warning: oklch(0.62 0.14 70);
+  --info: oklch(0.55 0.13 240);
+  --highlight: oklch(0.55 0.17 280);
+  --danger: var(--destructive);
+  /* Leaderboard podium only. */
+  --gold: oklch(0.78 0.15 85);
+  --silver: oklch(0.75 0.01 250);
+  --bronze: oklch(0.66 0.11 55);
+  --shadow-card: 0 1px 2px oklch(0.2 0.02 230 / 0.06), 0 1px 3px oklch(0.2 0.02 230 / 0.05);
+  --shadow-lift: 0 6px 16px -4px oklch(0.2 0.02 230 / 0.14), 0 2px 4px oklch(0.2 0.02 230 / 0.06);
   --border: oklch(0.91 0.008 220);
   --input: oklch(0.89 0.01 220);
   --ring: oklch(0.52 0.1 190);
@@ -50,8 +60,13 @@
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.65 0.2 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.7 0.15 150);
-  --warning: oklch(0.8 0.14 80);
+  --success: oklch(0.74 0.15 150);
+  --warning: oklch(0.82 0.14 80);
+  --info: oklch(0.74 0.12 240);
+  --highlight: oklch(0.74 0.13 285);
+  --danger: var(--destructive);
+  --shadow-card: 0 1px 2px oklch(0 0 0 / 0.35);
+  --shadow-lift: 0 8px 20px -6px oklch(0 0 0 / 0.6), 0 0 0 1px oklch(1 0 0 / 0.04);
   --border: oklch(0.3 0.012 230);
   --input: oklch(0.32 0.014 230);
   --ring: oklch(0.7 0.11 185);
@@ -86,6 +101,14 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-highlight: var(--highlight);
+  --color-danger: var(--danger);
+  --color-gold: var(--gold);
+  --color-silver: var(--silver);
+  --color-bronze: var(--bronze);
+  --shadow-card: var(--shadow-card);
+  --shadow-lift: var(--shadow-lift);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -324,4 +347,63 @@ html[dir="rtl"] pre,
 html[dir="rtl"] kbd {
   direction: ltr;
   unicode-bidi: isolate;
+}
+
+/* ── Shared motion and data-table styles (UI polish) ── */
+@keyframes live-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  80%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+@keyframes enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@layer components {
+  .live-ping {
+    animation: live-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+  /* Pages and panels fade in with a short slide; never delays input. */
+  .enter {
+    animation: enter-up 180ms ease-out both;
+  }
+  /* Data tables: sticky header, row hover, optional zebra striping for dense lists. */
+  .data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: color-mix(in oklch, var(--muted) 85%, var(--card));
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  .data-table tbody tr {
+    transition: background-color 120ms;
+  }
+  .data-table tbody tr:hover {
+    background: color-mix(in oklch, var(--primary) 7%, transparent);
+  }
+  .data-table.zebra tbody tr:nth-child(even):not(:hover) {
+    background: color-mix(in oklch, var(--muted) 55%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-ping,
+  .enter {
+    animation: none;
+  }
 }

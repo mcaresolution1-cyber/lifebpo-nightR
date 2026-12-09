@@ -2,7 +2,30 @@
 
 import type { AttendanceDTO, BoardRowDTO, MyShiftDTO, RosterDTO, ShiftDTO } from "@teamhub/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, CoffeeIcon, DownloadIcon, LogInIcon, LogOutIcon, PencilIcon, PlusIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  AlarmClockIcon,
+  ArchiveIcon,
+  CalendarDaysIcon,
+  ClockIcon,
+  CoffeeIcon,
+  DownloadIcon,
+  LayoutDashboardIcon,
+  LogInIcon,
+  LogOutIcon,
+  type LucideIcon,
+  MonitorOffIcon,
+  MoonIcon,
+  PencilIcon,
+  PlusIcon,
+  SettingsIcon,
+  TimerIcon,
+  UserCheckIcon,
+  UserXIcon,
+  UsersIcon,
+} from "lucide-react";
+import { StatCard } from "@/components/ui/stat-card";
+import { StatusPill, type Tone } from "@/components/ui/status-pill";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +55,17 @@ const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   not_sharing: msg("Screen not shared"),
 };
 
+const FLAG_STYLE: Record<BoardRowDTO["flags"][number], { tone: Tone; icon: LucideIcon }> = {
+  late: { tone: "warning", icon: AlarmClockIcon },
+  absent: { tone: "danger", icon: UserXIcon },
+  over_break: { tone: "danger", icon: TimerIcon },
+  left_early: { tone: "warning", icon: LogOutIcon },
+  on_break: { tone: "info", icon: CoffeeIcon },
+  not_rostered: { tone: "neutral", icon: CalendarDaysIcon },
+  idle: { tone: "neutral", icon: MoonIcon },
+  not_sharing: { tone: "warning", icon: MonitorOffIcon },
+};
+
 type Tab = "me" | "activity" | "today" | "team-activity" | "roster" | "shifts" | "monitoring";
 const TABS: Tab[] = ["me", "activity", "today", "team-activity", "roster", "shifts", "monitoring"];
 
@@ -49,18 +83,20 @@ export function AttendancePage({
   teams: Option[];
 }) {
   const t = useT();
-  const tabs: { value: Tab; label: string }[] = [
-    { value: "me", label: t("My shift") },
-    { value: "activity", label: t("My Activity") },
+  const tabs: { value: Tab; label: string; icon?: LucideIcon }[] = [
+    { value: "me", label: t("My shift"), icon: ClockIcon },
+    { value: "activity", label: t("My Activity"), icon: ActivityIcon },
     ...(canManage
       ? ([
-          { value: "today", label: t("Team board") },
-          { value: "team-activity", label: t("Team activity") },
-          { value: "roster", label: t("Roster") },
+          { value: "today", label: t("Team board"), icon: LayoutDashboardIcon },
+          { value: "team-activity", label: t("Team activity"), icon: UsersIcon },
+          { value: "roster", label: t("Roster"), icon: CalendarDaysIcon },
         ] as const)
       : []),
-    ...(canEditShifts ? ([{ value: "shifts", label: t("Shifts") }] as const) : []),
-    ...(canEditShifts || isOwner ? ([{ value: "monitoring", label: t("Breaks and monitoring") }] as const) : []),
+    ...(canEditShifts ? ([{ value: "shifts", label: t("Shifts"), icon: TimerIcon }] as const) : []),
+    ...(canEditShifts || isOwner
+      ? ([{ value: "monitoring", label: t("Breaks and monitoring"), icon: SettingsIcon }] as const)
+      : []),
   ];
   const asked = useSearchParams().get("tab") as Tab | null;
   const [tab, setTab] = useState<Tab>(() =>
@@ -241,7 +277,7 @@ function MyShift({ slug }: { slug: string }) {
         <CardContent>
           {history.data?.length ? (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="data-table w-full text-sm">
                 <thead className="text-start text-xs text-muted-foreground">
                   <tr>
                     <th className="py-1 text-start font-medium">{t("Day")}</th>
@@ -272,7 +308,7 @@ function MyShift({ slug }: { slug: string }) {
               </table>
             </div>
           ) : (
-            <Empty>{t("No attendance yet.")}</Empty>
+            <Empty icon={ClockIcon}>{t("No attendance yet.")}</Empty>
           )}
         </CardContent>
       </Card>
@@ -357,22 +393,15 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
           </a>
         </Button>
       </div>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          [t("Present"), present],
-          [t("Late"), count("late")],
-          [t("Absent"), count("absent")],
-          [t("On break"), count("on_break")],
-        ].map(([label, n]) => (
-          <div key={label as string} className="rounded-md border p-3">
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="text-2xl font-semibold tabular-nums">{n}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard label={t("Present")} icon={UserCheckIcon} tone="success" value={present} />
+        <StatCard label={t("Late")} icon={AlarmClockIcon} tone="warning" value={count("late")} />
+        <StatCard label={t("Absent")} icon={UserXIcon} tone="danger" value={count("absent")} />
+        <StatCard label={t("On break")} icon={CoffeeIcon} tone="info" value={count("on_break")} />
+      </div>
       {rows.length ? (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full text-sm">
+        <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+          <table className="data-table w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
                 <th className="p-2 text-start font-medium">{t("Name")}</th>
@@ -397,12 +426,9 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
                   <td className="p-2">
                     <div className="flex flex-wrap gap-1">
                       {r.flags.map((flag) => (
-                        <Badge
-                          key={flag}
-                          variant={flag === "late" || flag === "absent" || flag === "over_break" ? "destructive" : "outline"}
-                        >
+                        <StatusPill key={flag} tone={FLAG_STYLE[flag].tone} icon={FLAG_STYLE[flag].icon}>
                           {t(FLAG_LABEL[flag])}
-                        </Badge>
+                        </StatusPill>
                       ))}
                     </div>
                   </td>
@@ -526,8 +552,8 @@ function Roster({ slug, teams }: { slug: string; teams: Option[] }) {
       ) : null}
 
       {data && data.people.length ? (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full text-sm">
+        <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+          <table className="data-table w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
                 {data.canEdit ? (
@@ -656,7 +682,7 @@ function Shifts({ slug }: { slug: string }) {
           ))}
         </ul>
       ) : (
-        <Empty>{t("No shifts yet.")}</Empty>
+        <Empty icon={TimerIcon}>{t("No shifts yet.")}</Empty>
       )}
     </section>
   );

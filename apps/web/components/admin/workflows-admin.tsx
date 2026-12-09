@@ -1,5 +1,7 @@
 "use client";
 
+import { ClipboardCheckIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { WorkflowField, WorkflowStep, WorkflowTemplateDTO } from "@teamhub/core";
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -109,9 +111,11 @@ export function WorkflowsAdmin({
         />
       ) : null}
       {templates.length === 0 ? (
-        <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-          No workflows yet. Start with the starter set (leave, IT support, expense claim, hiring request) and adjust them.
-        </p>
+        <EmptyState
+          icon={ClipboardCheckIcon}
+          title="No workflows yet"
+          description="Start with the starter set (leave, IT support, expense claim, hiring request) and adjust them."
+        />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {templates.map((t) => (

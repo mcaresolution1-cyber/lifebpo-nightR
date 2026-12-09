@@ -1,5 +1,7 @@
 "use client";
 
+import { SearchXIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { AdminChannelDTO } from "@teamhub/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArchiveRestoreIcon, HashIcon, LockIcon, PlusIcon, SearchIcon, UserPlusIcon } from "lucide-react";
@@ -77,9 +79,11 @@ export function ChannelsAdmin({ slug, channels, people }: { slug: string; channe
         </Button>
       </div>
 
-      <section aria-label="Channels and groups" className="overflow-hidden rounded-lg border bg-card">
+      <section aria-label="Channels and groups" className="overflow-hidden rounded-xl border bg-card shadow-card">
         {shown.length === 0 ? (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">Nothing matches.</p>
+          <div className="p-4">
+            <EmptyState compact icon={SearchXIcon} title="Nothing matches." />
+          </div>
         ) : (
           <ul className="divide-y">
             {shown.map((c) => (

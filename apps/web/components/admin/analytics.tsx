@@ -1,5 +1,7 @@
 "use client";
 
+import { HashIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { AnalyticsDay, AnalyticsDTO } from "@teamhub/core";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -147,7 +149,7 @@ export function Analytics({ slug, initial }: { slug: string; initial: AnalyticsD
             Busiest channels
           </h3>
           {data.topChannels.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">No channel messages in this period.</p>
+            <EmptyState compact icon={HashIcon} title="No channel messages in this period" />
           ) : (
             <ul className="mt-3 grid gap-2">
               {data.topChannels.map((c) => (
@@ -169,7 +171,7 @@ export function Analytics({ slug, initial }: { slug: string; initial: AnalyticsD
       <details className="rounded-md border">
         <summary className="cursor-pointer px-4 py-2 text-sm">Show the numbers as a table</summary>
         <div className="max-h-80 overflow-auto">
-          <table className="w-full text-sm">
+          <table className="data-table zebra w-full text-sm">
             <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">
               <tr>
                 {["Day", "Messages", "Active people", "To-dos created", "To-dos done"].map((h) => (

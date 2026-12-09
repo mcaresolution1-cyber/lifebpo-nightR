@@ -242,11 +242,12 @@ export function AppShell({
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent",
-                        active && "bg-accent font-medium text-accent-foreground",
+                        "relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                        active &&
+                          "bg-primary/10 font-semibold text-foreground before:absolute before:inset-y-1.5 before:-start-2 before:w-[3px] before:rounded-e-full before:bg-primary hover:bg-primary/10",
                       )}
                     >
-                      <item.icon className="size-4" aria-hidden /> {item.label}
+                      <item.icon className={cn("size-4", active && "text-primary")} aria-hidden /> {item.label}
                     </Link>
                   </li>
                 );

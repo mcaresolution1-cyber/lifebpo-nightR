@@ -100,7 +100,7 @@ export function ImportMembers({ slug }: { slug: string }) {
               {rows.length - valid ? `; ${rows.length - valid} will be skipped` : ""}.
             </p>
             <div className="max-h-80 overflow-auto rounded-md border">
-              <table className="w-full text-sm">
+              <table className="data-table w-full text-sm">
                 <thead className="sticky top-0 bg-muted text-start text-xs text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-start">Row</th>

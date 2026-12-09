@@ -2,7 +2,8 @@
 
 import { type CrmRoleName, LEAD_STATUS_LABEL, LEAD_STATUSES, type LeadSummaryDTO, money } from "@teamhub/core/crm-types";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { DownloadIcon, SearchIcon } from "lucide-react";
+import { DownloadIcon, FileTextIcon, HandshakeIcon, InboxIcon, PhoneCallIcon, SearchIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -176,9 +177,9 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
         <Input aria-label="To date" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-auto" />
       </div>
 
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50 text-start text-xs text-muted-foreground">
+      <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+        <table className="data-table zebra w-full text-sm">
+          <thead>
             <tr>
               {canDownload ? (
                 <th className="w-8 px-3 py-2">
@@ -205,10 +206,7 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
             {leads.map((l) => (
               <tr
                 key={l.id}
-                className={cn(
-                  "cursor-pointer border-t hover:bg-muted/40",
-                  open === l.id && "bg-emerald-50 dark:bg-emerald-950/40",
-                )}
+                className={cn("cursor-pointer border-t", open === l.id && "!bg-primary/12")}
                 onClick={() => setOpen(l.id)}
               >
                 {canDownload ? (
@@ -222,7 +220,8 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
                   </td>
                 ) : null}
                 <td className="px-3 py-2 font-mono text-xs">
-                  <button type="button" className="hover:underline" onClick={() => setOpen(l.id)}>
+                  <button type="button" className="inline-flex items-center gap-2 hover:underline" onClick={() => setOpen(l.id)}>
+                    <FileTextIcon className="size-4 text-muted-foreground" aria-hidden />
                     {l.id}
                   </button>
                 </td>
@@ -250,8 +249,28 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
             ))}
             {!list.isLoading && leads.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">
-                  {list.error ? list.error.message : "Nothing here yet."}
+                <td colSpan={8} className="p-4">
+                  {list.error ? (
+                    <p className="py-6 text-center text-muted-foreground">{list.error.message}</p>
+                  ) : (
+                    <EmptyState
+                      icon={view === "closed" ? HandshakeIcon : view === "queue" ? PhoneCallIcon : InboxIcon}
+                      title={
+                        view === "closed"
+                          ? "No closed deals yet"
+                          : view === "queue"
+                            ? "Your queue is clear"
+                            : "No applications here yet"
+                      }
+                      description={
+                        view === "closed"
+                          ? "Deals appear here on the business day they are marked Deal Closed."
+                          : view === "queue"
+                            ? "Applications assigned to you for review or follow-up show up here."
+                            : "Try other filters, or wait for new applications to arrive."
+                      }
+                    />
+                  )}
                 </td>
               </tr>
             ) : null}

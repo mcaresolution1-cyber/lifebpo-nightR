@@ -90,8 +90,8 @@ export function TeamAccess({ slug, role, people, teams }: { slug: string; role: 
         </Button>
       </PageHeader>
 
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
+      <div className="max-h-[75vh] overflow-auto rounded-xl border bg-card shadow-card">
+        <table className="data-table w-full text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr>
               <th className="px-3 py-2 text-start font-medium">Person</th>
