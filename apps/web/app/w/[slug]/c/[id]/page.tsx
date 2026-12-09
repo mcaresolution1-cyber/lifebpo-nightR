@@ -33,7 +33,8 @@ export default async function ConversationPage({ params }: { params: Promise<{ s
       myName={user.name}
       canAnnounce={can(actor, "announcement.post")}
       canModerate={scopeOf(actor, "message.delete.any") === "all"}
-      isWorkspaceManager={can(actor, "member.manage")}
+      isWorkspaceManager={can(actor, "member.manage") || can(actor, "channel.manage.any")}
+      canAddToChannels={can(actor, "channel.members.add")}
     />
   );
 }

@@ -114,3 +114,13 @@ export async function removeTeamMember(actor: Actor, teamId: string, userId: str
   if (!count) throw notFound("That person is not in this team.");
   await audit(actor, "team.member_removed", team.id, { userId });
 }
+
+/** Team names for filters on the operations pages (names only; membership stays behind its own permissions). */
+export async function teamOptions(actor: Actor): Promise<{ id: string; name: string; kind: (typeof TEAM_KINDS)[number] }[]> {
+  if (actor.role === "GUEST") return [];
+  return prisma.team.findMany({
+    where: { workspaceId: actor.workspaceId },
+    select: { id: true, name: true, kind: true },
+    orderBy: [{ kind: "asc" }, { name: "asc" }],
+  });
+}

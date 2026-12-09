@@ -21,6 +21,8 @@ model User {
   locale          String    @default("en")
   timezone        String    @default("Asia/Karachi")
   isActive        Boolean   @default(true)
+  /// Integration accounts: post through the bot API and webhooks, never sign in, never workspace members.
+  isBot           Boolean   @default(false)
   /// Custom status ("In a meeting"), shown next to the name until it expires.
   statusEmoji     String?
   statusText      String?
@@ -45,6 +47,13 @@ model User {
   auditEvents             AuditLog[]
   notificationPref        NotificationPref?
   pushSubscriptions       PushSubscription[]
+  rosterEntries           RosterEntry[]
+  attendance              Attendance[]
+  scores                  Score[]              @relation("ScoreOwner")
+  requests                WorkflowRequest[]
+  workflowActions         WorkflowAction[]
+  bot                     Bot?                 @relation("BotUser")
+  botsCreated             Bot[]                @relation("BotCreator")
 
   @@map("users")
 }
@@ -119,16 +128,20 @@ enum MemberStatus {
 }
 
 model Workspace {
-  id            String   @id @default(uuid(7)) @db.Uuid
-  slug          String   @unique
-  name          String
-  logoUrl       String?
+  id               String   @id @default(uuid(7)) @db.Uuid
+  slug             String   @unique
+  name             String
+  logoUrl          String?
   /// Messages older than this many days are deleted (null keeps them forever). Channels can set their own.
-  retentionDays Int?
+  retentionDays    Int?
   /// Networks (IPs or CIDR ranges) allowed to use the workspace; empty allows any. The Owner is never locked out.
-  ipAllowlist   String[] @default([])
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  ipAllowlist      String[] @default([])
+  /// IANA time zone for shifts, attendance days and leaderboard periods.
+  timeZone         String   @default("Asia/Karachi")
+  /// Optional AI assistant (summaries, reply drafts, action items). Off until an admin turns it on.
+  assistantEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   members       WorkspaceMember[]
   teams         Team[]
@@ -138,6 +151,13 @@ model Workspace {
   conversations Conversation[]
   todos         Todo[]
   reminders     Reminder[]
+  shifts        Shift[]
+  targets       Target[]
+  scores        Score[]
+  workflows     WorkflowTemplate[]
+  bots          Bot[]
+  slashCommands SlashCommand[]
+  requests      WorkflowRequest[]
 
   @@map("workspaces")
 }
@@ -178,6 +198,8 @@ model Team {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
   members     TeamMember[]
+  targets     Target[]
+  scores      Score[]
 
   @@unique([workspaceId, kind, name])
   @@map("teams")
@@ -300,14 +322,15 @@ model Conversation {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  members     ConversationMember[]
-  messages    Message[]
-  pins        Pin[]
-  attachments Attachment[]
-  todos       Todo[]
-  notes       Note[]
-  reminders   Reminder[]
-  calls       Call[]
+  members       ConversationMember[]
+  incomingHooks IncomingWebhook[]
+  messages      Message[]
+  pins          Pin[]
+  attachments   Attachment[]
+  todos         Todo[]
+  notes         Note[]
+  reminders     Reminder[]
+  calls         Call[]
 
   @@unique([workspaceId, dmKey])
   @@index([workspaceId, kind])
@@ -767,4 +790,308 @@ model CallParticipant {
 
   @@id([callId, userId])
   @@map("call_participants")
+}
+
+// ── Operations: shifts and attendance ───────────────────────────────────────────────────────────────
+
+/// A working shift in the workspace's time zone. `endMinute` below `startMinute` means it ends the next day.
+model Shift {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  workspaceId  String        @db.Uuid
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name         String
+  /// Minutes after local midnight.
+  startMinute  Int
+  endMinute    Int
+  /// Minutes after the start before a check-in counts as late.
+  graceMinutes Int           @default(10)
+  /// Break time allowed per shift, in minutes.
+  breakMinutes Int           @default(60)
+  archivedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  roster       RosterEntry[]
+
+  @@unique([workspaceId, name])
+  @@map("shifts")
+}
+
+/// Who works which shift on which (local) day.
+model RosterEntry {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date        DateTime @db.Date
+  shiftId     String   @db.Uuid
+  shift       Shift    @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@unique([workspaceId, userId, date])
+  @@index([workspaceId, date])
+  @@map("roster_entries")
+}
+
+/// One check-in for one (local) working day. The shift's times are copied so later roster edits keep history.
+model Attendance {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  workspaceId String            @db.Uuid
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date        DateTime          @db.Date
+  shiftId     String?           @db.Uuid
+  shiftName   String?
+  shiftStart  DateTime?
+  shiftEnd    DateTime?
+  checkInAt   DateTime
+  checkOutAt  DateTime?
+  lateMinutes Int               @default(0)
+  /// Set by the person or a manager, e.g. why they were late.
+  note        String            @default("")
+  breaks      AttendanceBreak[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([workspaceId, userId, date])
+  @@index([workspaceId, date])
+  @@map("attendance")
+}
+
+model AttendanceBreak {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  attendanceId String     @db.Uuid
+  attendance   Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  startedAt    DateTime
+  endedAt      DateTime?
+
+  @@index([attendanceId])
+  @@map("attendance_breaks")
+}
+
+// ── Operations: targets ─────────────────────────────────────────────────────────────────────────────
+
+enum TargetMetric {
+  SALES
+  TRANSFERS
+}
+
+enum TargetPeriod {
+  DAY
+  WEEK
+  MONTH
+}
+
+/// A team's goal for a metric over a period; the leaderboard shows progress against it.
+model Target {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  workspaceId String       @db.Uuid
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  teamId      String       @db.Uuid
+  team        Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  metric      TargetMetric
+  period      TargetPeriod
+  /// Goal for the whole team.
+  value       Int
+  /// Optional goal for each person.
+  perPerson   Int?
+  updatedById String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([teamId, metric, period])
+  @@map("targets")
+}
+
+/// One person's result for a day (sales or transfers), entered by their team lead. The leaderboard adds these up.
+model Score {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  workspaceId String       @db.Uuid
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  teamId      String       @db.Uuid
+  team        Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User         @relation("ScoreOwner", fields: [userId], references: [id], onDelete: Cascade)
+  metric      TargetMetric
+  /// Local day in the workspace's time zone.
+  day         DateTime     @db.Date
+  value       Int
+  updatedById String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([teamId, userId, metric, day])
+  @@index([teamId, metric, day])
+  @@map("scores")
+}
+
+// ── Workflows: form requests with approval steps ────────────────────────────────────────────────────
+
+/// A request form (leave, IT support, expense…). `fields` and `steps` are validated JSON (see core/workflows.ts).
+model WorkflowTemplate {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  workspaceId String            @db.Uuid
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  description String            @default("")
+  fields      Json
+  steps       Json
+  active      Boolean           @default(true)
+  createdById String
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  requests    WorkflowRequest[]
+
+  @@unique([workspaceId, name])
+  @@map("workflow_templates")
+}
+
+enum WorkflowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A submitted request. The template's fields and steps are copied in, so editing a template never changes it.
+model WorkflowRequest {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  workspaceId  String            @db.Uuid
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  number       Int
+  templateId   String?           @db.Uuid
+  template     WorkflowTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  templateName String
+  fields       Json
+  steps        Json
+  answers      Json
+  requesterId  String
+  requester    User              @relation(fields: [requesterId], references: [id])
+  status       WorkflowStatus    @default(PENDING)
+  /// Index into `steps` of the step waiting for a decision.
+  currentStep  Int               @default(0)
+  completedAt  DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  actions      WorkflowAction[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status])
+  @@index([requesterId, createdAt])
+  @@map("workflow_requests")
+}
+
+enum WorkflowActionKind {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  COMMENTED
+  CANCELLED
+}
+
+model WorkflowAction {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  requestId String             @db.Uuid
+  request   WorkflowRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  step      Int?
+  actorId   String
+  actor     User               @relation(fields: [actorId], references: [id])
+  kind      WorkflowActionKind
+  comment   String             @default("")
+  createdAt DateTime           @default(now())
+
+  @@index([requestId, createdAt])
+  @@index([actorId])
+  @@map("workflow_actions")
+}
+
+// ── Integrations ─────────────────────────────────────────────────────────────────────────────────────
+
+/// A bot posts as its own user in the channels it was added to (API token, incoming webhooks) and can
+/// receive signed events and slash commands at its outgoing URL.
+model Bot {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  workspaceId   String   @db.Uuid
+  userId        String   @unique
+  description   String   @default("")
+  active        Boolean  @default(true)
+  /// SHA-256 of the API token; the token itself is shown once.
+  tokenHash     String?  @unique
+  tokenHint     String?
+  outgoingUrl   String?
+  /// HMAC key for X-TeamHub-Signature on outgoing requests (needed in clear to sign).
+  signingSecret String
+  /// Events sent to the outgoing URL, e.g. "message.created".
+  events        String[] @default([])
+  createdById   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user       User              @relation("BotUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy  User              @relation("BotCreator", fields: [createdById], references: [id])
+  hooks      IncomingWebhook[]
+  commands   SlashCommand[]
+  deliveries WebhookDelivery[]
+
+  @@index([workspaceId])
+  @@map("bots")
+}
+
+model IncomingWebhook {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  botId          String    @db.Uuid
+  conversationId String    @db.Uuid
+  tokenHash      String    @unique
+  tokenHint      String
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime?
+
+  bot          Bot          @relation(fields: [botId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([botId])
+  @@map("incoming_webhooks")
+}
+
+/// "/command text" typed in any chat is sent to the bot's outgoing URL, which answers with the reply.
+model SlashCommand {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  botId       String   @db.Uuid
+  command     String
+  description String   @default("")
+  usage       String   @default("")
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  bot       Bot       @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, command])
+  @@map("slash_commands")
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+/// Recent outgoing requests, for the admin page; older ones are pruned.
+model WebhookDelivery {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  botId       String         @db.Uuid
+  event       String
+  status      DeliveryStatus @default(PENDING)
+  attempts    Int            @default(0)
+  statusCode  Int?
+  error       String?
+  payload     Json
+  createdAt   DateTime       @default(now())
+  deliveredAt DateTime?
+
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@index([botId, createdAt])
+  @@map("webhook_deliveries")
 }

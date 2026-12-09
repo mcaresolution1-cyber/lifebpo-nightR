@@ -185,7 +185,7 @@ export const MessageItem = memo(function MessageItem({
   onDiscard: (clientMsgId: string) => void;
 }) {
   const t = useT();
-  const { myId, names, slug } = useChat();
+  const { myId, names, slug, botIds } = useChat();
   const actions = useMessageActions();
   const restrictions = useRestrictions(m.conversationId);
   const [editing, setEditing] = useState(false);
@@ -280,7 +280,13 @@ export const MessageItem = memo(function MessageItem({
         {compact ? null : (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderName}</span>
-            {m.senderId ? <StatusBadge userId={m.senderId} className="self-center text-sm" /> : null}
+            {m.senderId && botIds.includes(m.senderId) ? (
+              <span className="rounded bg-muted px-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                {t("Bot")}
+              </span>
+            ) : m.senderId ? (
+              <StatusBadge userId={m.senderId} className="self-center text-sm" />
+            ) : null}
             <span className="text-xs text-muted-foreground" title={new Date(m.createdAt).toLocaleString()}>
               {clockTime(m.createdAt)}
             </span>

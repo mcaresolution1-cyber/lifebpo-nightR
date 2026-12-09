@@ -5,6 +5,9 @@ import {
   liveKitRoomLister,
   reconcileCalls,
   NOTIFY_QUEUE,
+  planMessageDeliveries,
+  sendDelivery,
+  WEBHOOK_QUEUE,
   runDueReminders,
   runEmailDigests,
   runRetention,
@@ -32,6 +35,27 @@ setRealtimePublisher(bus.publisher);
 const presenceRedis = bullConnection(redisUrl);
 const closers: (() => Promise<unknown>)[] = [];
 
+// ── Outgoing webhooks to bots ──
+const WEBHOOK_JOB_OPTIONS = {
+  attempts: 5,
+  backoff: { type: "exponential", delay: 10_000 },
+  removeOnComplete: 1_000,
+  removeOnFail: 5_000,
+} as const;
+const webhooks = new Queue<{ deliveryId: string }>(WEBHOOK_QUEUE, { connection: bullConnection(redisUrl) });
+const webhookWorker = new Worker<{ deliveryId: string }>(
+  WEBHOOK_QUEUE,
+  (job) => sendDelivery(job.data.deliveryId, job.attemptsMade + 1 >= (job.opts.attempts ?? 1)),
+  { connection: bullConnection(redisUrl), concurrency: Number(process.env.WEBHOOK_CONCURRENCY ?? 8) },
+);
+webhookWorker.on("failed", (job, err) =>
+  console.error(`[worker] webhook ${job?.id} attempt ${job?.attemptsMade}: ${err.message}`),
+);
+closers.push(
+  () => webhookWorker.close(),
+  () => webhooks.close(),
+);
+
 // ── Notifications: in-app events, Web Push, email digests ──
 const push = createWebPushSender();
 const calls = liveKitRoomLister();
@@ -43,7 +67,11 @@ const notifyWorker = new Worker<NotifyJobData>(
     if (job.name === "reminders") return runDueReminders(deps);
     if (job.name === "calls") return calls ? reconcileCalls(calls) : 0;
     if (job.name === "retention") return runRetention();
-    return deliverMessageNotifications(job.data.messageId, deps);
+    const sent = await deliverMessageNotifications(job.data.messageId, deps);
+    // Bots that asked for new messages in this chat get a signed POST, retried with backoff.
+    for (const id of await planMessageDeliveries(job.data.messageId))
+      await webhooks.add("deliver", { deliveryId: id }, { jobId: id, ...WEBHOOK_JOB_OPTIONS });
+    return sent;
   },
   { connection: bullConnection(redisUrl), concurrency: Number(process.env.NOTIFY_CONCURRENCY ?? 8) },
 );
