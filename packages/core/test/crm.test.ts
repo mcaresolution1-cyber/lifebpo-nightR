@@ -27,6 +27,8 @@ import {
   readDnc,
   recordOutcome,
   regenerateCrmCode,
+  resetCrmPin,
+  crmNeedsSuperAdmin,
   reopenLead,
   requireCrm,
   returnToCloser,
@@ -220,6 +222,80 @@ describe("CRM access: codes, PIN, lockout", () => {
       expect.arrayContaining(["crm.pin_failed", "crm.locked", "crm.code_regenerated", "crm.activated", "crm.access_granted"]),
     );
     expect(await verifyAuditChain(env.ws.id)).toBeNull();
+  });
+
+  it("a wrong PIN is shown and audited, and the form can try again; a right PIN logs crm.unlocked (QA 10 Dec)", async () => {
+    const env = await setup();
+    const a = env.ownerActor;
+    await expect(unlockCrm(a, "dev2", { pin: "135792" })).rejects.toThrow(/PIN is not right\. 4 tries left/);
+    await unlockCrm(a, "dev2", { pin: "482913" });
+    expect((await crmGate(a, "dev2")).state).toBe("open");
+    const logs = await prisma.auditLog.findMany({
+      where: { workspaceId: env.ws.id, action: { in: ["crm.pin_failed", "crm.unlocked"] } },
+      orderBy: { createdAt: "asc" },
+    });
+    const m = await prisma.crmMember.findFirstOrThrow({ where: { userId: env.owner.id } });
+    expect(logs.map((l) => [l.action, l.actorId, l.targetType, l.targetId, l.meta])).toEqual([
+      ["crm.pin_failed", env.owner.id, "crm_member", m.id, { attempts: 1 }],
+      ["crm.unlocked", env.owner.id, "crm_member", m.id, {}],
+    ]);
+    expect(m.failedAttempts).toBe(0);
+  });
+
+  it("text that is not a 6-digit PIN (a browser-filled password) is refused with a reason and audited, not counted", async () => {
+    const env = await setup();
+    const a = env.ownerActor;
+    await expect(unlockCrm(a, "dev3", { pin: "Demo-Password-123" })).rejects.toThrow(/exactly 6 digits.*saved password/);
+    await expect(unlockCrm(a, "dev3", { pin: "" })).rejects.toThrow(/exactly 6 digits/);
+    const logs = await prisma.auditLog.findMany({ where: { workspaceId: env.ws.id, action: "crm.pin_failed" } });
+    expect(logs.map((l) => l.meta)).toEqual([
+      { attempts: 0, reason: "not_6_digits" },
+      { attempts: 0, reason: "not_6_digits" },
+    ]);
+    // The value itself is never written anywhere.
+    expect(JSON.stringify(logs)).not.toContain("Demo-Password");
+    expect((await prisma.crmMember.findFirstOrThrow({ where: { userId: env.owner.id } })).failedAttempts).toBe(0);
+    await unlockCrm(a, "dev3", { pin: "482913" });
+  });
+
+  it("after 5 wrong PINs the lockout says so and the person resets the PIN after re-authenticating", async () => {
+    const env = await setup();
+    const a = env.ownerActor;
+    for (let i = 0; i < 4; i++) await expect(unlockCrm(a, "dev4", { pin: "000001" })).rejects.toThrow(/not right/);
+    await expect(unlockCrm(a, "dev4", { pin: "000001" })).rejects.toThrow(/locked.*Forgot your PIN/);
+    await expect(unlockCrm(a, "dev4", { pin: "482913" })).rejects.toThrow(/locked.*Forgot your PIN/);
+    expect((await crmGate(a, "dev4")).state).toBe("locked");
+    // The Owner is never shut out: their normal sign-in (checked by the web route) lets them choose a new PIN.
+    await expect(resetCrmPin(a, "dev4", { pin: "111111" }, "password")).rejects.toThrow(/harder to guess/);
+    await resetCrmPin(a, "dev4", { pin: "604817" }, "password");
+    expect((await crmGate(a, "dev4")).state).toBe("open");
+    // Other devices are locked; the old PIN no longer works.
+    expect((await crmGate(a, "s-owner")).state).toBe("pin");
+    await expect(unlockCrm(a, "s-owner", { pin: "482913" })).rejects.toThrow(/not right/);
+    await unlockCrm(a, "s-owner", { pin: "604817" });
+    const reset = await prisma.auditLog.findFirstOrThrow({ where: { workspaceId: env.ws.id, action: "crm.pin_reset" } });
+    expect(reset.meta).toEqual({ reauth: "password", wasLocked: true });
+    expect(await verifyAuditChain(env.ws.id)).toBeNull();
+  });
+
+  it("a suspended person cannot reset their own PIN; a pending person needs their access code", async () => {
+    const env = await setup();
+    const m = await prisma.crmMember.findFirstOrThrow({ where: { userId: env.writer.user.id } });
+    await setCrmMemberStatus(env.admin.crm, m.id, "SUSPENDED");
+    await expect(resetCrmPin(env.writer.actor, "d", { pin: "604817" }, "password")).rejects.toThrow(/suspended/);
+    const { user, actor } = await addMember(env.ws.id, env.ws.slug, "AGENT");
+    await grantCrmAccess(env.admin.crm, { userId: user.id, role: "CLOSER" });
+    await expect(resetCrmPin(actor, "d", { pin: "604817" }, "password")).rejects.toThrow(/access code/);
+  });
+
+  it("an Owner whose own Super Admin setup code was lost can issue a new one", async () => {
+    const { ws, owner, ownerActor } = await makeWorkspace();
+    await bootstrapCrmSuperAdmin(ownerActor);
+    expect(await crmNeedsSuperAdmin(ws.id, owner.id)).toBe(true);
+    const { code } = await bootstrapCrmSuperAdmin(ownerActor);
+    await activateCrm(ownerActor, "s", { code, pin: "482913" });
+    expect(await crmNeedsSuperAdmin(ws.id, owner.id)).toBe(false);
+    await expect(bootstrapCrmSuperAdmin(ownerActor)).rejects.toThrow(/already has/);
   });
 
   it("revoking or suspending ends CRM sessions immediately", async () => {

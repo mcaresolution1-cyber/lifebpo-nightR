@@ -1,6 +1,20 @@
 import "server-only";
 import { type CrmActor, DomainError, requireCrm } from "@teamhub/core";
+import { prisma } from "@teamhub/db";
 import { workspaceRoute } from "./api";
+
+/** A sign-in this recent counts as having just confirmed who you are (for a CRM PIN reset without a password). */
+export const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+/** Whether a session was signed into recently enough to count as just confirming who you are. */
+export function isRecentSignIn(sessionCreatedAt: Date | string, now = Date.now()): boolean {
+  return now - new Date(sessionCreatedAt).getTime() < RECENT_SIGN_IN_MS;
+}
+
+/** Whether the person signs in with a password (otherwise only with Google), so a PIN reset asks for it. */
+export async function hasAccountPassword(userId: string): Promise<boolean> {
+  return (await prisma.account.count({ where: { userId, providerId: "credential", password: { not: null } } })) > 0;
+}
 
 type Ctx<P> = { actor: CrmActor; params: P; request: Request; body: unknown };
 

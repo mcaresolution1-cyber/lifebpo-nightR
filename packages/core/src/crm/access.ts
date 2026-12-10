@@ -126,7 +126,12 @@ async function recordFailure(actor: Actor, m: CrmMember, what: "code" | "pin"): 
       meta: { attempts },
     });
   });
-  if (lock) throw forbidden("Too many wrong attempts. Your CRM access is locked; ask an admin for a new access code.");
+  if (lock)
+    throw forbidden(
+      what === "pin"
+        ? `Too many wrong attempts. Your CRM PIN is locked. Choose “Forgot your PIN?” and confirm with your account sign-in to set a new one.`
+        : "Too many wrong attempts. Your CRM access is locked; ask an admin for a new access code.",
+    );
   const left = CRM_MAX_ATTEMPTS - attempts;
   throw invalid(
     `${what === "code" ? "That access code is not right" : "That PIN is not right"}. ${left} ${left === 1 ? "try" : "tries"} left.`,
@@ -173,16 +178,34 @@ export async function activateCrm(actor: Actor, sessionId: string, input: unknow
   await openUnlock(m!.id, sessionId, now);
 }
 
-/** Unlocks the CRM on this device with the personal PIN (new device, or after the idle timeout). */
+/** Unlocks the CRM on this device with the personal PIN (new device, or after the idle timeout). Every attempt is audited. */
 export async function unlockCrm(actor: Actor, sessionId: string, input: unknown, now = new Date()) {
-  const pin = z.object({ pin: z.string().max(12) }).safeParse(input);
-  if (!pin.success) throw invalid("Enter your 6-digit PIN.");
+  // Accept anything the field held (a browser may have filled in a saved password) so the attempt is always recorded.
+  const pin = z.object({ pin: z.string().max(500) }).safeParse(input);
+  if (!pin.success) throw invalid("Enter your 6-digit CRM PIN.");
   const m = await activeMember(actor);
   const state = memberState(m);
   if (state === "none") throw notFound();
-  if (state === "locked") throw forbidden("Your CRM access is locked; ask an admin for a new access code.");
-  if (state === "suspended") throw forbidden("Your CRM access is suspended.");
+  if (state === "locked") throw forbidden(LOCKED_PIN);
+  if (state === "suspended") throw forbidden("Your CRM access is suspended. Ask a CRM admin if you think this is a mistake.");
   if (state === "activate") throw invalid("Enter your access code first.");
+  if (!PIN_RE.test(pin.data.pin)) {
+    // Not a PIN at all: recorded, but it does not count towards the lockout (it cannot be a guess).
+    await prisma.$transaction((tx) =>
+      appendAudit(tx, {
+        workspaceId: actor.workspaceId,
+        actorId: actor.userId,
+        action: "crm.pin_failed",
+        targetType: "crm_member",
+        targetId: m!.id,
+        ip: actor.ip,
+        meta: { attempts: m!.failedAttempts, reason: "not_6_digits" },
+      }),
+    );
+    throw invalid(
+      "Your CRM PIN is exactly 6 digits. If your browser filled in a saved password, clear the field and type your PIN.",
+    );
+  }
   if (!(await verifySecret(pin.data.pin, m!.pinHash))) await recordFailure(actor, m!, "pin");
   await prisma.$transaction(async (tx) => {
     if (m!.failedAttempts) await tx.crmMember.update({ where: { id: m!.id }, data: { failedAttempts: 0 } });
@@ -193,6 +216,76 @@ export async function unlockCrm(actor: Actor, sessionId: string, input: unknown,
       targetType: "crm_member",
       targetId: m!.id,
       ip: actor.ip,
+    });
+  });
+  await openUnlock(m!.id, sessionId, now);
+}
+
+const LOCKED_PIN =
+  "Your CRM PIN is locked after too many wrong attempts. Choose “Forgot your PIN?” and confirm with your account sign-in to set a new one.";
+
+/** How the person proved it is them before a PIN reset: their account password, or a sign-in in the last few minutes. */
+export type CrmReauth = "password" | "recent_sign_in";
+
+/** Failed re-authentications allowed per person in REAUTH_WINDOW_MS before resets pause. */
+export const CRM_REAUTH_MAX_FAILURES = 5;
+const REAUTH_WINDOW_MS = 15 * 60_000;
+
+/** Whether this person may try to reset their PIN now; if not, the minutes until they may. */
+export async function crmReauthWait(actor: Actor, now = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - REAUTH_WINDOW_MS);
+  const fails = await prisma.auditLog.findMany({
+    where: { workspaceId: actor.workspaceId, actorId: actor.userId, action: "crm.pin_reset_failed", createdAt: { gte: since } },
+    select: { createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (fails.length < CRM_REAUTH_MAX_FAILURES) return 0;
+  const oldest = fails[fails.length - CRM_REAUTH_MAX_FAILURES]!.createdAt.getTime();
+  return Math.max(1, Math.ceil((oldest + REAUTH_WINDOW_MS - now.getTime()) / 60_000));
+}
+
+/** Records a failed re-authentication (wrong account password) before a PIN reset. */
+export async function recordCrmReauthFailure(actor: Actor) {
+  const m = await activeMember(actor);
+  await prisma.$transaction((tx) =>
+    appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.pin_reset_failed",
+      targetType: "crm_member",
+      targetId: m?.id ?? null,
+      ip: actor.ip,
+      meta: { reason: "wrong_password" },
+    }),
+  );
+}
+
+/**
+ * Sets a new CRM PIN for someone who forgot theirs or locked it, once the caller has re-authenticated them with their
+ * normal account sign-in. Works for active and PIN-locked access; suspended or revoked access stays an admin decision.
+ * Unlocks on other devices end; this device is unlocked.
+ */
+export async function resetCrmPin(actor: Actor, sessionId: string, input: unknown, reauth: CrmReauth, now = new Date()) {
+  const parsed = z.object({ pin: z.string().max(12) }).safeParse(input);
+  if (!parsed.success) throw invalid("Choose a 6-digit PIN.");
+  const m = await activeMember(actor);
+  const state = memberState(m);
+  if (state === "none") throw notFound();
+  if (state === "suspended") throw forbidden("Your CRM access is suspended. Ask a CRM admin if you think this is a mistake.");
+  if (state === "activate") throw invalid("Enter the access code an admin gave you to set up your PIN.");
+  checkPin(parsed.data.pin);
+  const pinHash = await hashSecret(parsed.data.pin);
+  await prisma.$transaction(async (tx) => {
+    await tx.crmMember.update({ where: { id: m!.id }, data: { pinHash, failedAttempts: 0, lockedAt: null } });
+    await tx.crmUnlock.updateMany({ where: { memberId: m!.id, revokedAt: null }, data: { revokedAt: now } });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "crm.pin_reset",
+      targetType: "crm_member",
+      targetId: m!.id,
+      ip: actor.ip,
+      meta: { reauth, wasLocked: state === "locked" },
     });
   });
   await openUnlock(m!.id, sessionId, now);
@@ -436,10 +529,7 @@ export async function setCrmMemberStatus(
  */
 export async function bootstrapCrmSuperAdmin(actor: Actor, now = new Date()) {
   if (actor.role !== "OWNER") throw forbidden();
-  const any = await prisma.crmMember.count({
-    where: { workspaceId: actor.workspaceId, role: "SUPER_ADMIN", status: { in: ["ACTIVE", "PENDING", "SUSPENDED"] } },
-  });
-  if (any) throw conflict("The CRM already has a Super Admin.");
+  if (await otherSuperAdmins(actor.workspaceId, actor.userId)) throw conflict("The CRM already has a Super Admin.");
   const { code, codeHash, codeExpiresAt } = await issueCode(actor.workspaceId, now);
   const data = {
     role: "SUPER_ADMIN" as const,
@@ -471,7 +561,26 @@ export async function bootstrapCrmSuperAdmin(actor: Actor, now = new Date()) {
   return { code, expiresAt: codeExpiresAt.toISOString() };
 }
 
-export async function crmNeedsSuperAdmin(workspaceId: string): Promise<boolean> {
+/**
+ * Super Admins that block a (re-)bootstrap by this Owner: anyone else's live Super Admin access, or the Owner's own once
+ * it is set up. An Owner whose own setup code was lost or expired can issue a fresh one, so they are never shut out.
+ */
+async function otherSuperAdmins(workspaceId: string, ownerId: string): Promise<number> {
+  return prisma.crmMember.count({
+    where: {
+      workspaceId,
+      role: "SUPER_ADMIN",
+      OR: [
+        { userId: { not: ownerId }, status: { in: ["ACTIVE", "PENDING", "SUSPENDED"] } },
+        { userId: ownerId, status: { in: ["ACTIVE", "SUSPENDED"] } },
+      ],
+    },
+  });
+}
+
+/** Whether the Owner (`ownerId`) can make themselves the CRM's Super Admin now. */
+export async function crmNeedsSuperAdmin(workspaceId: string, ownerId?: string): Promise<boolean> {
+  if (ownerId) return !(await otherSuperAdmins(workspaceId, ownerId));
   return !(await prisma.crmMember.count({
     where: { workspaceId, role: "SUPER_ADMIN", status: { in: ["ACTIVE", "PENDING", "SUSPENDED"] } },
   }));

@@ -1,4 +1,4 @@
-import { workspaceTimeZone } from "@teamhub/core";
+import { can, workspaceTimeZone } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -13,7 +13,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   if (actor.role === "GUEST") notFound();
   return (
     <Suspense>
-      <WorkflowsPage slug={slug} timeZone={await workspaceTimeZone(actor)} />
+      <WorkflowsPage slug={slug} timeZone={await workspaceTimeZone(actor)} canManage={can(actor, "workspace.manage")} />
     </Suspense>
   );
 }

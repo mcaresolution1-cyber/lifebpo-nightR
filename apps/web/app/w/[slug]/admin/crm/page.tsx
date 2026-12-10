@@ -16,7 +16,11 @@ export default async function CrmAdminPage({ params }: { params: Promise<{ slug:
       title="Closer CRM"
       description="The CRM is invitation-only and separate from workspace roles. Its Super Admins grant access to closers, writing agents and leaders."
     >
-      <CrmBootstrap slug={slug} configured={crmConfigured()} needsSuperAdmin={await crmNeedsSuperAdmin(actor.workspaceId)} />
+      <CrmBootstrap
+        slug={slug}
+        configured={crmConfigured()}
+        needsSuperAdmin={await crmNeedsSuperAdmin(actor.workspaceId, actor.userId)}
+      />
     </AdminPage>
   );
 }

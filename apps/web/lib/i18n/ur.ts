@@ -980,4 +980,5 @@ export const ur: Record<string, string> = {
   "Place {n}": "مقام {n}",
   "An admin can add them under Admin → Workflows.": "ایڈمن انہیں ایڈمن ← ورک فلوز میں شامل کر سکتا ہے۔",
   "No request forms yet": "ابھی کوئی درخواست فارم نہیں",
+  "Fix it now": "ابھی درست کریں",
 };

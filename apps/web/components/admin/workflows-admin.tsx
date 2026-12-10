@@ -2,8 +2,20 @@
 
 import { ClipboardCheckIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
-import type { WorkflowField, WorkflowStep, WorkflowTemplateDTO } from "@teamhub/core";
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import type { WorkflowDutiesDTO, WorkflowField, WorkflowStep, WorkflowTemplateDTO } from "@teamhub/core";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CrownIcon,
+  PencilIcon,
+  PlusIcon,
+  SparklesIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  UserCheckIcon,
+  XIcon,
+} from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -71,10 +83,12 @@ const fieldId = (label: string, taken: string[]) => {
 export function WorkflowsAdmin({
   slug,
   templates,
+  duties,
   people,
 }: {
   slug: string;
   templates: WorkflowTemplateDTO[];
+  duties: WorkflowDutiesDTO;
   people: Person[];
 }) {
   const router = useRouter();
@@ -82,7 +96,11 @@ export function WorkflowsAdmin({
   const addStarters = async () => {
     try {
       const { added } = await api<{ added: number }>(`/api/w/${slug}/admin/workflows/starter`, { method: "POST" });
-      toast.success(added ? `Added ${added} starter workflows.` : "The starter workflows are already here.");
+      toast.success(
+        added
+          ? `Added ${added} starter workflows. They work straight away: until you assign approvers below, the Owner and Admins approve.`
+          : "The starter workflows are already here.",
+      );
       router.refresh();
     } catch (e) {
       toast.error((e as Error).message);
@@ -98,6 +116,7 @@ export function WorkflowsAdmin({
           <SparklesIcon /> Add starter workflows
         </Button>
       </div>
+      <Approvers slug={slug} duties={duties} people={people} />
       {draft ? (
         <Editor
           slug={slug}
@@ -359,11 +378,14 @@ function Editor({
                     ? { kind, userId: people[0]?.userId ?? "", name: s.name }
                     : kind === "role"
                       ? { kind, role: "ADMIN", name: s.name }
-                      : { kind, teamKind: null, name: s.name },
+                      : kind === "duty"
+                        ? { kind, duty: "HR", name: s.name }
+                        : { kind, teamKind: null, name: s.name },
                 );
               }}
             >
               <option value="team_lead">Requester&apos;s team lead</option>
+              <option value="duty">Whoever holds a duty (HR, IT, Finance)</option>
               <option value="role">Anyone with a role</option>
               <option value="person">A specific person</option>
             </NativeSelect>
@@ -379,6 +401,17 @@ function Editor({
                     {p.name}
                   </option>
                 ))}
+              </NativeSelect>
+            ) : s.kind === "duty" ? (
+              <NativeSelect
+                aria-label={`Step ${i + 1} duty`}
+                className="w-56"
+                value={s.duty}
+                onChange={(e) => setStep(i, { ...s, duty: e.target.value as typeof s.duty })}
+              >
+                <option value="HR">HR</option>
+                <option value="IT">IT</option>
+                <option value="FINANCE">Finance</option>
               </NativeSelect>
             ) : s.kind === "role" ? (
               <NativeSelect
@@ -451,5 +484,178 @@ function Editor({
         </Button>
       </div>
     </form>
+  );
+}
+
+const TEAM_KIND_LABEL: Record<string, string> = { DEPARTMENT: "Department", LOCATION: "Site", CAMPAIGN: "Campaign" };
+
+/**
+ * Who approves the steps that name a duty or a lead: people assigned HR, IT and Finance, and each team's leads ("team
+ * lead" and "head of department" steps). Until someone is assigned, the Owner and Admins approve those steps.
+ */
+function Approvers({ slug, duties: initial, people }: { slug: string; duties: WorkflowDutiesDTO; people: Person[] }) {
+  const [d, setD] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<WorkflowDutiesDTO | void>) => {
+    setBusy(true);
+    try {
+      const next = await fn();
+      setD(next ?? (await api<WorkflowDutiesDTO>(`/api/w/${slug}/admin/workflows/duties`)));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setDuty = (duty: string, userIds: string[]) =>
+    run(() => api<WorkflowDutiesDTO>(`/api/w/${slug}/admin/workflows/duties`, { method: "PUT", body: { duty, userIds } }));
+  const makeLead = (teamId: string, userId: string) =>
+    run(async () => {
+      await api(`/api/w/${slug}/admin/teams/${teamId}/members`, { method: "POST", body: { userIds: [userId], isLead: true } });
+    });
+
+  return (
+    <section
+      id="approvers"
+      aria-labelledby="approvers-title"
+      className="scroll-mt-4 rounded-xl border bg-card p-4 shadow-card sm:p-6"
+    >
+      <h2 id="approvers-title" className="flex items-center gap-2 text-base font-semibold">
+        <UserCheckIcon className="size-4 text-primary" aria-hidden /> Approvers
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Who approves the steps that name a duty or a team lead. Until someone is assigned, the Owner and Admins approve those
+        steps, so requests never get stuck. Requests already waiting move to the people you assign.
+      </p>
+      {d.gaps.length ? (
+        <p
+          role="status"
+          className="mt-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning"
+        >
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>Not assigned yet: {d.gaps.join(", ")}. The Owner and Admins approve these for now.</span>
+        </p>
+      ) : null}
+
+      <div className="mt-4 grid gap-3 md:grid-cols-3">
+        {d.duties.map((duty) => {
+          const free = people.filter((p) => !duty.people.some((x) => x.userId === p.userId));
+          return (
+            <div
+              key={duty.duty}
+              className="grid content-start gap-2 rounded-lg border p-3"
+              aria-label={`${duty.label} approvers`}
+              role="group"
+            >
+              <h3 className="text-sm font-semibold">{duty.label}</h3>
+              {duty.people.length ? (
+                <ul className="flex flex-wrap gap-1.5">
+                  {duty.people.map((p) => (
+                    <li key={p.userId}>
+                      <Badge variant="secondary" className="gap-1 pe-1">
+                        {p.name}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${p.name} from ${duty.label}`}
+                          disabled={busy}
+                          onClick={() =>
+                            void setDuty(
+                              duty.duty,
+                              duty.people.filter((x) => x.userId !== p.userId).map((x) => x.userId),
+                            )
+                          }
+                          className="rounded-full p-0.5 hover:bg-foreground/10"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-muted-foreground">Nobody yet: the Owner and Admins approve.</p>
+              )}
+              <NativeSelect
+                aria-label={`Add ${duty.label} approver`}
+                value=""
+                disabled={busy || !free.length}
+                onChange={(e) => e.target.value && void setDuty(duty.duty, [...duty.people.map((x) => x.userId), e.target.value])}
+              >
+                <option value="">Add a person…</option>
+                {free.map((p) => (
+                  <option key={p.userId} value={p.userId}>
+                    {p.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          );
+        })}
+      </div>
+
+      <h3 className="mt-5 text-sm font-semibold">Team leads and heads of department</h3>
+      <p className="text-sm text-muted-foreground">
+        “Team lead” steps go to a lead of a team the requester is in; “Head of department” steps to a lead of their department
+        team. You can also manage teams in{" "}
+        <Link href={`/w/${slug}/admin/teams`} className="text-primary underline-offset-4 hover:underline">
+          Admin console → Teams
+        </Link>
+        .
+      </p>
+      {d.teams.length ? (
+        <div className="mt-2 max-h-[50vh] overflow-auto rounded-xl border">
+          <table className="data-table w-full text-sm">
+            <thead>
+              <tr>
+                <th className="px-3 py-2 text-start">Team</th>
+                <th className="px-3 py-2 text-start">Kind</th>
+                <th className="px-3 py-2 text-start">Leads</th>
+                <th className="px-3 py-2 text-start">Make lead</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.teams.map((t) => (
+                <tr key={t.id} className="border-t">
+                  <td className="px-3 py-2 font-medium">{t.name}</td>
+                  <td className="px-3 py-2">{TEAM_KIND_LABEL[t.kind] ?? t.kind}</td>
+                  <td className="px-3 py-2">
+                    {t.leads.length ? (
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <CrownIcon className="size-3.5 text-warning" aria-hidden />
+                        {t.leads.map((l) => l.name).join(", ")}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">No lead</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <NativeSelect
+                      aria-label={`Make someone lead of ${t.name}`}
+                      className="w-48"
+                      value=""
+                      disabled={busy}
+                      onChange={(e) => e.target.value && void makeLead(t.id, e.target.value)}
+                    >
+                      <option value="">Choose a person…</option>
+                      {people
+                        .filter((p) => !t.leads.some((l) => l.userId === p.userId))
+                        .map((p) => (
+                          <option key={p.userId} value={p.userId}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </NativeSelect>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-muted-foreground">
+          No teams yet. Create departments, sites and campaigns in Admin console → Teams, then mark their leads here.
+        </p>
+      )}
+    </section>
   );
 }

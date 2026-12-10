@@ -59,6 +59,7 @@ model User {
   leadsWritten            Lead[]               @relation("LeadWriter")
   leadEvents              LeadEvent[]          @relation("LeadEventActor")
   leadComments            LeadComment[]        @relation("LeadCommentAuthor")
+  workflowDuties          WorkflowDuty[]       @relation("WorkflowDutyUser")
 
   @@map("users")
 }
@@ -167,6 +168,7 @@ model Workspace {
   targets            Target[]
   scores             Score[]
   workflows          WorkflowTemplate[]
+  workflowDuties     WorkflowDuty[]
   bots               Bot[]
   slashCommands      SlashCommand[]
   requests           WorkflowRequest[]
@@ -1119,6 +1121,27 @@ model WorkflowTemplate {
 
   @@unique([workspaceId, name])
   @@map("workflow_templates")
+}
+
+/// Approval duties that are not a workspace role (HR, IT, Finance): an admin assigns the people who hold each one, and
+/// workflow steps of kind "duty" go to them.
+enum WorkflowDutyKind {
+  HR
+  IT
+  FINANCE
+}
+
+model WorkflowDuty {
+  workspaceId String           @db.Uuid
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  duty        WorkflowDutyKind
+  userId      String
+  user        User             @relation("WorkflowDutyUser", fields: [userId], references: [id], onDelete: Cascade)
+  assignedAt  DateTime         @default(now())
+
+  @@id([workspaceId, duty, userId])
+  @@index([userId])
+  @@map("workflow_duties")
 }
 
 enum WorkflowStatus {
