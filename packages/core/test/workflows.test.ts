@@ -10,11 +10,13 @@ import {
   createTeam,
   decideWorkflowRequest,
   getWorkflowRequest,
+  listWorkflowDuties,
   listWorkflowTemplates,
   myWorkflowRequests,
   myWorkflowTasks,
   saveWorkflowTemplate,
   setRealtimePublisher,
+  setWorkflowDuty,
   submitWorkflowRequest,
   validateAnswers,
 } from "../src/index";
@@ -58,10 +60,7 @@ describe("workflow forms", () => {
     expect(await addStarterWorkflows(ownerActor)).toBe(0);
     const forms = await listWorkflowTemplates(agent.actor);
     expect(forms.map((f) => f.name)).toEqual(["Expense claim", "Hiring request", "IT support", "Leave request"]);
-    expect(forms.find((f) => f.name === "Leave request")!.steps.map((s) => s.label)).toEqual([
-      "Requester's team lead",
-      "HR (Admin)",
-    ]);
+    expect(forms.find((f) => f.name === "Leave request")!.steps.map((s) => s.label)).toEqual(["Requester's team lead", "HR"]);
     await expect(
       saveWorkflowTemplate(ownerActor, null, {
         name: "Bad",
@@ -163,14 +162,133 @@ describe("approvals", () => {
     await expect(submitWorkflowRequest(agent.actor, t.id, { date: "2027-02-02" })).rejects.toThrow(/not found/);
   });
 
-  it("refuses a request nobody could approve", async () => {
-    const { ownerActor, otherAgent } = await setup();
+  it("a step nobody holds goes to Owners and Admins, and the request says so", async () => {
+    const { ownerActor, admin, otherAgent } = await setup();
     const t = await saveWorkflowTemplate(ownerActor, null, {
       name: "Team-only",
       fields: [{ id: "note", label: "Note", type: "text", required: true }],
       steps: [{ kind: "team_lead", teamKind: null }],
     });
-    // otherAgent is in no team, so there is no team lead to approve.
-    await expect(submitWorkflowRequest(otherAgent.actor, t.id, { note: "hi" })).rejects.toThrow(/Nobody can approve/);
+    // otherAgent is in no team, so there is no team lead: the Owner and Admins decide instead.
+    const r = await submitWorkflowRequest(otherAgent.actor, t.id, { note: "hi" });
+    expect(r.steps[0]!.note).toMatch(/No team lead.*Owner or Admin/);
+    expect((await myWorkflowTasks(admin.actor)).map((x) => x.id)).toContain(r.id);
+    expect((await myWorkflowTasks(ownerActor)).map((x) => x.id)).toContain(r.id);
+    expect((await decideWorkflowRequest(admin.actor, r.id, { decision: "approve" })).status).toBe("APPROVED");
+  });
+
+  it("when truly nobody can decide, the error names the missing assignment and where to fix it", async () => {
+    const { ws, ownerActor } = await makeWorkspace();
+    const admin = await addMember(ws.id, ws.slug, "ADMIN");
+    await addStarterWorkflows(ownerActor);
+    // The Owner leaves; the only Admin sends an IT request: nobody else holds IT or outranks them.
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: ws.id, role: "OWNER" }, data: { status: "DEACTIVATED" } });
+    const it = (await listWorkflowTemplates(admin.actor)).find((f) => f.name === "IT support")!;
+    await expect(submitWorkflowRequest(admin.actor, it.id, { category: "Headset", details: "Broken" })).rejects.toThrow(
+      "Nobody can approve the “IT” step: no one holds the IT duty yet. Assign someone in Admin console → Workflows → Approvers.",
+    );
+  });
+});
+
+describe("starter workflows in a brand-new workspace (QA 10 Dec)", () => {
+  const answers: Record<string, Record<string, unknown>> = {
+    "Leave request": { leave_type: "Annual", from: "2027-01-04", to: "2027-01-05" },
+    "IT support": { category: "Headset", details: "No sound" },
+    "Expense claim": { purpose: "Taxi", amount: 1500, date: "2026-12-01" },
+    "Hiring request": { campaign: "Solar", role: "Closer", seats: 2, start: "2027-01-15", why: "Growth" },
+  };
+
+  it("the Owner alone can send and finish every starter workflow, and each shows in My processes", async () => {
+    const { ownerActor } = await makeWorkspace();
+    expect(await addStarterWorkflows(ownerActor)).toBe(4);
+    for (const form of await listWorkflowTemplates(ownerActor)) {
+      const r = await submitWorkflowRequest(ownerActor, form.id, answers[form.name]);
+      expect(r.steps[0]!.note).toMatch(/Owner who sent it decides/);
+      expect((await myWorkflowTasks(ownerActor)).map((x) => x.id)).toContain(r.id);
+      let cur = r;
+      while (cur.status === "PENDING") cur = await decideWorkflowRequest(ownerActor, r.id, { decision: "approve" });
+      expect(cur.status).toBe("APPROVED");
+    }
+    const mine = await myWorkflowRequests(ownerActor);
+    expect(mine.map((m) => [m.templateName, m.status]).sort()).toEqual([
+      ["Expense claim", "APPROVED"],
+      ["Hiring request", "APPROVED"],
+      ["IT support", "APPROVED"],
+      ["Leave request", "APPROVED"],
+    ]);
+  });
+
+  it("any member's request goes to the Owner until approvers are assigned, then to the assigned people", async () => {
+    const { ws, ownerActor } = await makeWorkspace();
+    const agent = await addMember(ws.id, ws.slug, "AGENT");
+    const hr = await addMember(ws.id, ws.slug, "AGENT");
+    const it = await addMember(ws.id, ws.slug, "AGENT");
+    const finance = await addMember(ws.id, ws.slug, "AGENT");
+    const manager = await addMember(ws.id, ws.slug, "MANAGER");
+    const lead = await addMember(ws.id, ws.slug, "TEAM_LEAD");
+    const head = await addMember(ws.id, ws.slug, "MANAGER");
+    await addStarterWorkflows(ownerActor);
+    const forms = new Map((await listWorkflowTemplates(agent.actor)).map((f) => [f.name, f]));
+
+    // Nothing assigned: the request is accepted and waits in the Owner's My tasks.
+    const before = await submitWorkflowRequest(agent.actor, forms.get("Leave request")!.id, answers["Leave request"]);
+    expect((await myWorkflowTasks(ownerActor)).map((x) => x.id)).toContain(before.id);
+    expect((await listWorkflowDuties(ownerActor)).gaps).toEqual(
+      expect.arrayContaining(["HR duty", "IT duty", "Finance duty", "Team lead (a lead on a team)"]),
+    );
+
+    // Assign real people.
+    await setWorkflowDuty(ownerActor, { duty: "HR", userIds: [hr.user.id] });
+    await setWorkflowDuty(ownerActor, { duty: "IT", userIds: [it.user.id] });
+    await setWorkflowDuty(ownerActor, { duty: "FINANCE", userIds: [finance.user.id] });
+    const floor = await createTeam(ownerActor, { kind: "CAMPAIGN", name: "Floor" });
+    await addTeamMembers(ownerActor, floor.id, [lead.user.id], true);
+    await addTeamMembers(ownerActor, floor.id, [agent.user.id]);
+    const dept = await createTeam(ownerActor, { kind: "DEPARTMENT", name: "Sales dept" });
+    await addTeamMembers(ownerActor, dept.id, [head.user.id], true);
+    await addTeamMembers(ownerActor, dept.id, [agent.user.id]);
+    expect((await listWorkflowDuties(ownerActor)).gaps).toEqual([]);
+
+    // The request already waiting moves to the team lead too.
+    expect((await myWorkflowTasks(lead.actor)).map((x) => x.id)).toContain(before.id);
+
+    const chains: Record<string, { approver: { actor: typeof agent.actor } | { actor: typeof ownerActor } }[]> = {
+      "Leave request": [{ approver: lead }, { approver: hr }],
+      "IT support": [{ approver: it }],
+      "Expense claim": [{ approver: manager }, { approver: finance }],
+      "Hiring request": [{ approver: head }, { approver: { actor: ownerActor } }],
+    };
+    for (const [name, chain] of Object.entries(chains)) {
+      const r = await submitWorkflowRequest(agent.actor, forms.get(name)!.id, answers[name]);
+      let cur = r;
+      for (const [i, { approver }] of chain.entries()) {
+        const tasks = await myWorkflowTasks(approver.actor);
+        expect(
+          tasks.map((x) => x.id),
+          `${name} step ${i + 1}`,
+        ).toContain(r.id);
+        expect(tasks.find((x) => x.id === r.id)!.steps[i]!.note).toBeUndefined();
+        cur = await decideWorkflowRequest(approver.actor, r.id, { decision: "approve" });
+      }
+      expect(cur.status, name).toBe("APPROVED");
+    }
+    // Assigned duty holders only: an unrelated agent never sees the HR step.
+    const other = await addMember(ws.id, ws.slug, "AGENT");
+    const r2 = await submitWorkflowRequest(agent.actor, forms.get("IT support")!.id, answers["IT support"]);
+    expect((await myWorkflowTasks(other.actor)).map((x) => x.id)).not.toContain(r2.id);
+    await expect(decideWorkflowRequest(other.actor, r2.id, { decision: "approve" })).rejects.toThrow(/not found/i);
+    expect((await myWorkflowRequests(agent.actor)).filter((m) => m.status === "APPROVED")).toHaveLength(4);
+  });
+
+  it("only workspace managers assign duties, and only to active non-guest members", async () => {
+    const { ws, ownerActor } = await makeWorkspace();
+    const agent = await addMember(ws.id, ws.slug, "AGENT");
+    const guest = await addMember(ws.id, ws.slug, "GUEST");
+    await expect(setWorkflowDuty(agent.actor, { duty: "HR", userIds: [agent.user.id] })).rejects.toThrow(/permission/);
+    await expect(setWorkflowDuty(ownerActor, { duty: "HR", userIds: [guest.user.id] })).rejects.toThrow(/not guests/);
+    const d = await setWorkflowDuty(ownerActor, { duty: "HR", userIds: [agent.user.id] });
+    expect(d.duties.find((x) => x.duty === "HR")!.people.map((p) => p.userId)).toEqual([agent.user.id]);
+    const cleared = await setWorkflowDuty(ownerActor, { duty: "HR", userIds: [] });
+    expect(cleared.duties.find((x) => x.duty === "HR")!.people).toEqual([]);
   });
 });

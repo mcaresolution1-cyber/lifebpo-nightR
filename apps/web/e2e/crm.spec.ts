@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { sidebar, userPage } from "./helpers";
+import { PASSWORD, sidebar, userPage } from "./helpers";
 
 // Seeded Closer CRM (scripts/seed.ts): owner1 is the Super Admin, agent1-6 are closers, agent7-9 writers.
 const PIN = "582047";
@@ -195,4 +195,102 @@ test("a phone number already in the CRM is refused on a new application", async 
   await field.fill(phone);
   await field.blur();
   await expect(closer.getByText(`This phone number is already in the CRM (Lead ${existing.id})`).first()).toBeVisible();
+});
+
+// ── QA 10 Dec: the unlock screen must never fail silently, and nobody may be shut out for good ──
+
+/** The gate's own message (Next.js adds an empty route announcer with the same role). */
+const gateAlert = (page: Page) => page.locator('p[role="alert"]');
+
+type Audit = { action: string; actorName: string | null; targetType: string | null; meta: Record<string, unknown> }[];
+async function audit(page: Page, action: string): Promise<Audit> {
+  const { events } = (await (await page.request.get(`/api/w/demo/admin/audit?action=${action}&limit=50`)).json()) as {
+    events: Audit;
+  };
+  // The filter matches by prefix; keep the exact action.
+  return events.filter((e) => e.action === action);
+}
+
+test("unlock: a browser-filled password, a wrong PIN and the right PIN all give visible, audited results (click and Enter)", async ({
+  browser,
+}) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await owner.goto("/w/demo/crm");
+  const field = owner.getByLabel("CRM PIN");
+  // The field tells password managers not to fill it in.
+  await expect(field).toHaveAttribute("autocomplete", "new-password");
+  // What a password manager did on 10 Dec: wrote the saved sign-in password into the PIN field, unseen by the page.
+  await field.evaluate((el) => ((el as HTMLInputElement).value = "Demo-Password-123"));
+  const sent = owner.waitForRequest((r) => r.url().endsWith("/crm/unlock") && r.method() === "POST");
+  await owner.getByRole("button", { name: "Unlock" }).click();
+  await sent;
+  await expect(gateAlert(owner)).toContainText("exactly 6 digits");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+
+  const before = (await audit(owner, "crm.pin_failed")).length;
+  // Wrong PIN with the Enter key: shown, audited, and the form is ready for another try.
+  await field.fill("135792");
+  await field.press("Enter");
+  await expect(gateAlert(owner)).toContainText(/That PIN is not right\. \d tries? left/);
+  await expect(field).toHaveValue("");
+  await expect(owner.getByRole("button", { name: "Unlock" })).toBeEnabled();
+  const failed = await audit(owner, "crm.pin_failed");
+  expect(failed.length).toBe(before + 1);
+  expect(failed[0]).toMatchObject({ targetType: "crm_member", meta: { attempts: expect.any(Number) } });
+
+  // Right PIN with Enter: unlocks, logged like the working entries of 9 Dec.
+  await field.fill(PIN);
+  await field.press("Enter");
+  await expect(owner.getByRole("link", { name: "Overview" }).first()).toBeVisible();
+  const [unlocked] = await audit(owner, "crm.unlocked");
+  expect(unlocked).toMatchObject({ action: "crm.unlocked", targetType: "crm_member", meta: {} });
+});
+
+test("Admin console → Closer CRM opens Team and Access after the PIN", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await owner.request.post("/api/w/demo/crm/lock", { data: {} });
+  await owner.goto("/w/demo/admin/crm");
+  await owner.getByRole("link", { name: "Open Team and Access" }).click();
+  await expect(owner).toHaveURL(/\/w\/demo\/crm\/team$/);
+  await expect(owner.getByText("Enter your CRM PIN to open Team and Access.")).toBeVisible();
+  await owner.getByLabel("CRM PIN").fill(PIN);
+  await owner.getByRole("button", { name: "Unlock" }).click();
+  await expect(owner).toHaveURL(/\/w\/demo\/crm\/team$/);
+  await expect(owner.getByRole("heading", { name: "Team and Access" })).toBeVisible();
+});
+
+test("forgotten or locked PIN: the person confirms with their account password and sets a new PIN themselves", async ({
+  browser,
+}) => {
+  const closer = await userPage(browser, "agent6@acme.test");
+  await closer.goto("/w/demo/crm");
+  for (let i = 0; i < 4; i++) {
+    await closer.getByLabel("CRM PIN").fill("135792");
+    await closer.getByRole("button", { name: "Unlock" }).click();
+    await expect(gateAlert(closer)).toContainText(`${4 - i} ${4 - i === 1 ? "try" : "tries"} left`);
+  }
+  await closer.getByLabel("CRM PIN").fill("135792");
+  await closer.getByRole("button", { name: "Unlock" }).click();
+  await expect(gateAlert(closer)).toContainText("Too many wrong attempts. Your CRM PIN is locked");
+  await closer.reload();
+  await expect(gateAlert(closer)).toContainText("Your CRM PIN is locked");
+
+  await closer.getByRole("button", { name: "Reset my PIN" }).click();
+  await closer.getByLabel("Account password").fill("not-my-password");
+  await closer.getByLabel("New CRM PIN (6 digits)").fill(PIN);
+  await closer.getByLabel("Repeat the new PIN").fill(PIN);
+  await closer.getByRole("button", { name: "Set new PIN" }).click();
+  await expect(gateAlert(closer)).toContainText("That account password is not right.");
+
+  await closer.getByLabel("Account password").fill(PASSWORD);
+  await closer.getByLabel("New CRM PIN (6 digits)").fill(PIN);
+  await closer.getByLabel("Repeat the new PIN").fill(PIN);
+  await closer.getByRole("button", { name: "Set new PIN" }).click();
+  await expect(closer.getByRole("link", { name: "Overview" }).first()).toBeVisible();
+
+  const owner = await userPage(browser, "owner1@acme.test");
+  const [reset] = await audit(owner, "crm.pin_reset");
+  expect(reset).toMatchObject({ action: "crm.pin_reset", meta: { reauth: "password", wasLocked: true } });
+  expect((await audit(owner, "crm.pin_reset_failed")).length).toBeGreaterThan(0);
 });

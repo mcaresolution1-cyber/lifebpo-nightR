@@ -1,5 +1,6 @@
 "use client";
 
+import { UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -37,19 +38,27 @@ export function CrmBootstrap({
     );
   if (!needsSuperAdmin)
     return (
-      <p className="text-sm">
-        The CRM has a Super Admin. People with CRM access manage it in{" "}
-        <Link className="underline" href={`/w/${slug}/crm/team`}>
-          Closer CRM → Team and Access
-        </Link>
-        .
-      </p>
+      <div className="grid max-w-xl gap-3">
+        <p className="text-sm">
+          The CRM has a Super Admin. CRM admins add closers, writing agents and leaders, issue access codes and unlock people in
+          Team and Access. You are asked for your CRM PIN first; if you forgot it or it is locked, choose “Forgot your PIN?” there
+          and confirm with your account sign-in to set a new one.
+        </p>
+        <div>
+          <Button asChild>
+            <Link href={`/w/${slug}/crm/team`}>
+              <UsersIcon /> Open Team and Access
+            </Link>
+          </Button>
+        </div>
+      </div>
     );
   return (
     <div className="grid max-w-xl gap-3">
       <p className="text-sm">
         Nobody can use the CRM yet. Make yourself its first Super Admin: you get a one-time access code, choose a personal PIN,
-        and can then add closers, writing agents, team leaders and admins.
+        and can then add closers, writing agents, team leaders and admins. If you lost or did not use an earlier code, this gives
+        you a new one.
       </p>
       <div>
         <Button

@@ -13,6 +13,7 @@ import {
   SendIcon,
   XIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -52,7 +53,7 @@ const ACTION_LABEL: Record<NonNullable<WorkflowRequestDTO["actions"]>[number]["k
   CANCELLED: msg("cancelled the request"),
 };
 
-export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: string }) {
+export function WorkflowsPage({ slug, timeZone, canManage }: { slug: string; timeZone: string; canManage: boolean }) {
   const t = useT();
   const router = useRouter();
   const pathname = usePathname();
@@ -85,7 +86,7 @@ export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: stri
         ]}
       />
       {view === "new" ? (
-        <NewRequest slug={slug} onSent={(r) => (setView("mine"), open(r.id))} />
+        <NewRequest slug={slug} canManage={canManage} onSent={(r) => (setView("mine"), open(r.id))} />
       ) : view === "tasks" ? (
         <TaskLists slug={slug} timeZone={timeZone} pending={tasks.data} loading={tasks.isPending} onOpen={open} />
       ) : (
@@ -96,7 +97,7 @@ export function WorkflowsPage({ slug, timeZone }: { slug: string; timeZone: stri
   );
 }
 
-function NewRequest({ slug, onSent }: { slug: string; onSent: (r: WorkflowRequestDTO) => void }) {
+function NewRequest({ slug, canManage, onSent }: { slug: string; canManage: boolean; onSent: (r: WorkflowRequestDTO) => void }) {
   const t = useT();
   const templates = useQuery({
     queryKey: keys.ops(slug, "workflows", "templates"),
@@ -110,7 +111,8 @@ function NewRequest({ slug, onSent }: { slug: string; onSent: (r: WorkflowReques
         {t("No request forms yet")}
       </Empty>
     );
-  if (picked) return <RequestForm slug={slug} template={picked} onBack={() => setPicked(null)} onSent={onSent} />;
+  if (picked)
+    return <RequestForm slug={slug} canManage={canManage} template={picked} onBack={() => setPicked(null)} onSent={onSent} />;
   return (
     <ul className="grid gap-3 sm:grid-cols-2">
       {templates.data.map((tpl) => (
@@ -132,13 +134,24 @@ function NewRequest({ slug, onSent }: { slug: string; onSent: (r: WorkflowReques
   );
 }
 
+/** Where an admin fixes a step nobody can approve, from the server's message. */
+function fixLink(slug: string, message: string): string | null {
+  if (message.includes("Workflows → Approvers")) return `/w/${slug}/admin/workflows#approvers`;
+  if (message.includes("Admin console → Teams")) return `/w/${slug}/admin/teams`;
+  if (message.includes("Admin console → Members")) return `/w/${slug}/admin/members`;
+  if (message.includes("Admin console → Workflows")) return `/w/${slug}/admin/workflows`;
+  return null;
+}
+
 function RequestForm({
   slug,
+  canManage,
   template,
   onBack,
   onSent,
 }: {
   slug: string;
+  canManage: boolean;
   template: WorkflowTemplateDTO;
   onBack: () => void;
   onSent: (r: WorkflowRequestDTO) => void;
@@ -159,6 +172,8 @@ function RequestForm({
     },
     onError: (e) => toast.error((e as Error).message),
   });
+  const failure = send.error ? (send.error as Error).message : null;
+  const fix = failure && canManage ? fixLink(slug, failure) : null;
   return (
     <form
       aria-label={template.name}
@@ -183,6 +198,16 @@ function RequestForm({
       <p className="text-xs text-muted-foreground">
         {t("Approval")}: {template.steps.map((s) => s.label).join(" → ")}
       </p>
+      {failure ? (
+        <div role="alert" className="grid gap-1 rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
+          <p>{failure}</p>
+          {fix ? (
+            <Link href={fix} className="font-medium underline underline-offset-4">
+              {t("Fix it now")}
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex gap-2">
         <Button type="submit" disabled={send.isPending}>
           <SendIcon /> {t("Send request")}
@@ -430,10 +455,11 @@ function RequestDialog({ slug, id, timeZone, onClose }: { slug: string; id: stri
             <section aria-label={t("Approval steps")}>
               <ol className="grid gap-1">
                 {r.steps.map((s, i) => (
-                  <li key={i} className="flex items-center gap-2 text-sm">
+                  <li key={i} className="flex flex-wrap items-center gap-x-2 text-sm">
                     {stepIcon(s.state)}
                     <span>{s.label}</span>
                     <span className="text-xs text-muted-foreground">{stepState[s.state]}</span>
+                    {s.note ? <span className="basis-full ps-6 text-xs text-muted-foreground">{s.note}</span> : null}
                   </li>
                 ))}
               </ol>

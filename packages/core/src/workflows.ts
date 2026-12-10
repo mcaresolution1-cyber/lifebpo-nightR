@@ -1,4 +1,4 @@
-import { type Prisma, prisma, type Role, type WorkflowRequest } from "@teamhub/db";
+import { type Prisma, prisma, type Role, type WorkflowDutyKind, type WorkflowRequest } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
 import { type Actor, assertCan, can } from "./context";
@@ -28,7 +28,14 @@ const fieldDef = z
   })
   .refine((f) => f.type !== "select" || (f.options?.length ?? 0) >= 2, "Choice fields need at least two options.");
 
-/** Who decides a step: a named person, anyone with a role (or higher), or a lead of one of the requester's teams. */
+/** Approval duties that are not workspace roles; an admin assigns who holds each (Admin console → Workflows). */
+export const WORKFLOW_DUTIES = ["HR", "IT", "FINANCE"] as const satisfies readonly WorkflowDutyKind[];
+export const DUTY_LABEL: Record<WorkflowDutyKind, string> = { HR: "HR", IT: "IT", FINANCE: "Finance" };
+
+/**
+ * Who decides a step: a named person, anyone with a role (or higher), a lead of one of the requester's teams, or the
+ * people assigned a duty (HR, IT, Finance). See `resolveApprovers` for what happens when nobody fits.
+ */
 const stepDef = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person"), name: z.string().trim().max(60).optional(), userId: z.string().min(1).max(64) }),
   z.object({
@@ -41,6 +48,7 @@ const stepDef = z.discriminatedUnion("kind", [
     name: z.string().trim().max(60).optional(),
     teamKind: z.enum(["DEPARTMENT", "LOCATION", "CAMPAIGN"]).nullable().default(null),
   }),
+  z.object({ kind: z.literal("duty"), name: z.string().trim().max(60).optional(), duty: z.enum(WORKFLOW_DUTIES) }),
 ]);
 
 export type WorkflowField = z.output<typeof fieldDef>;
@@ -80,7 +88,7 @@ export interface WorkflowRequestDTO {
   requesterName: string;
   status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
   currentStep: number;
-  steps: { label: string; state: "done" | "current" | "waiting" | "rejected" | "skipped" }[];
+  steps: { label: string; state: "done" | "current" | "waiting" | "rejected" | "skipped"; note?: string }[];
   fields: WorkflowField[];
   answers: Record<string, string | number | boolean | null>;
   /** Short summary from the first answered field, for lists. */
@@ -104,6 +112,7 @@ async function stepLabels(steps: WorkflowStep[]): Promise<string[]> {
     if (s.name) return s.name;
     if (s.kind === "person") return names.get(s.userId) ?? "A former member";
     if (s.kind === "role") return s.role === "OWNER" ? "Owner" : `${ROLE_LABEL[s.role]} or above`;
+    if (s.kind === "duty") return DUTY_LABEL[s.duty];
     return s.teamKind === "DEPARTMENT"
       ? "Head of the requester's department"
       : s.teamKind === "CAMPAIGN"
@@ -196,7 +205,7 @@ export async function saveWorkflowTemplate(actor: Actor, id: string | null, inpu
 export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
   {
     name: "Leave request",
-    description: "Annual, sick or casual leave. Your team lead approves, then HR (Admin).",
+    description: "Annual, sick or casual leave. Your team lead approves, then HR.",
     fields: [
       {
         id: "leave_type",
@@ -211,7 +220,7 @@ export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
     ],
     steps: [
       { kind: "team_lead", teamKind: null },
-      { kind: "role", role: "ADMIN", name: "HR (Admin)" },
+      { kind: "duty", duty: "HR", name: "HR" },
     ],
   },
   {
@@ -229,7 +238,7 @@ export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
       { id: "station", label: "Desk or station number", type: "text", required: false },
       { id: "urgent", label: "I cannot take calls until this is fixed", type: "checkbox", required: false },
     ],
-    steps: [{ kind: "role", role: "ADMIN", name: "IT (Admin)" }],
+    steps: [{ kind: "duty", duty: "IT", name: "IT" }],
   },
   {
     name: "Expense claim",
@@ -242,7 +251,7 @@ export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
     ],
     steps: [
       { kind: "role", role: "MANAGER", name: "Manager" },
-      { kind: "role", role: "ADMIN", name: "Finance (Admin)" },
+      { kind: "duty", duty: "FINANCE", name: "Finance" },
     ],
   },
   {
@@ -291,27 +300,8 @@ interface Ctx {
   requesterId: string;
 }
 
-/** Whether a person may decide a step of someone's request (never their own). */
-async function eligible(userId: string, role: Role, step: WorkflowStep, ctx: Ctx): Promise<boolean> {
-  if (userId === ctx.requesterId || role === "GUEST") return false;
-  if (step.kind === "person") return step.userId === userId;
-  if (step.kind === "role") return ROLE_RANK[role] <= ROLE_RANK[step.role];
-  const shared = await prisma.teamMember.count({
-    where: {
-      userId,
-      isLead: true,
-      team: {
-        workspaceId: ctx.workspaceId,
-        ...(step.teamKind ? { kind: step.teamKind } : {}),
-        members: { some: { userId: ctx.requesterId } },
-      },
-    },
-  });
-  return shared > 0;
-}
-
-/** Everyone who may decide a step (for notifications). */
-async function approversFor(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
+/** The people a step names, before any fallback: active, not guests, never the requester. */
+async function namedApprovers(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
   const active = { workspaceId: ctx.workspaceId, status: "ACTIVE" as const, user: { isActive: true } };
   let ids: string[];
   if (step.kind === "person") ids = [step.userId];
@@ -320,6 +310,10 @@ async function approversFor(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
     ids = (await prisma.workspaceMember.findMany({ where: { ...active, role: { in: roles } }, select: { userId: true } })).map(
       (m) => m.userId,
     );
+  } else if (step.kind === "duty") {
+    ids = (
+      await prisma.workflowDuty.findMany({ where: { workspaceId: ctx.workspaceId, duty: step.duty }, select: { userId: true } })
+    ).map((d) => d.userId);
   } else {
     ids = (
       await prisma.teamMember.findMany({
@@ -340,6 +334,174 @@ async function approversFor(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
     select: { userId: true },
   });
   return [...new Set(live.map((m) => m.userId))].filter((id) => id !== ctx.requesterId);
+}
+
+/**
+ * How a step's approvers were found: the people it names ("assigned"); nobody holds what it names yet, so the
+ * workspace's Owners and Admins decide ("fallback"); or the requester is the only Owner and nobody else can, so they
+ * decide their own request ("owner_self"). A request can always be decided by someone with authority.
+ */
+export type ApproverSource = "assigned" | "fallback" | "owner_self";
+
+export interface ResolvedApprovers {
+  ids: string[];
+  source: ApproverSource;
+}
+
+/** Owners and Admins, who decide any step nobody else can (never the requester). */
+async function fallbackApprovers(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
+  // A step that needs the Owner falls back only to Owners: an Admin never decides above their role.
+  const roles: Role[] = step.kind === "role" && step.role === "OWNER" ? ["OWNER"] : ["OWNER", "ADMIN"];
+  const rows = await prisma.workspaceMember.findMany({
+    where: { workspaceId: ctx.workspaceId, status: "ACTIVE", user: { isActive: true }, role: { in: roles } },
+    select: { userId: true },
+  });
+  return rows.map((m) => m.userId).filter((id) => id !== ctx.requesterId);
+}
+
+type ResolveCache = Map<string, Promise<ResolvedApprovers>>;
+
+export async function resolveApprovers(step: WorkflowStep, ctx: Ctx, cache?: ResolveCache): Promise<ResolvedApprovers> {
+  const key = `${ctx.workspaceId}|${ctx.requesterId}|${JSON.stringify(step)}`;
+  const hit = cache?.get(key);
+  if (hit) return hit;
+  const run = (async (): Promise<ResolvedApprovers> => {
+    const named = await namedApprovers(step, ctx);
+    if (named.length) return { ids: named, source: "assigned" };
+    const fallback = await fallbackApprovers(step, ctx);
+    if (fallback.length) return { ids: fallback, source: "fallback" };
+    const requester = await prisma.workspaceMember.findFirst({
+      where: { workspaceId: ctx.workspaceId, userId: ctx.requesterId, status: "ACTIVE", role: "OWNER" },
+      select: { userId: true },
+    });
+    return { ids: requester ? [requester.userId] : [], source: requester ? "owner_self" : "assigned" };
+  })();
+  cache?.set(key, run);
+  return run;
+}
+
+/** Whether a person may decide a step of someone's request (their own only as the workspace's only Owner). */
+async function eligible(userId: string, role: Role, step: WorkflowStep, ctx: Ctx, cache?: ResolveCache): Promise<boolean> {
+  if (role === "GUEST") return false;
+  return (await resolveApprovers(step, ctx, cache)).ids.includes(userId);
+}
+
+/** Everyone who may decide a step (for notifications). */
+async function approversFor(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
+  return (await resolveApprovers(step, ctx)).ids;
+}
+
+/** Where an admin fixes a step that nobody can decide, by kind. */
+export function unresolvedStepMessage(step: WorkflowStep, label: string): string {
+  if (step.kind === "duty")
+    return `Nobody can approve the “${label}” step: no one holds the ${DUTY_LABEL[step.duty]} duty yet. Assign someone in Admin console → Workflows → Approvers.`;
+  if (step.kind === "team_lead")
+    return `Nobody can approve the “${label}” step: none of your teams has a lead yet. Mark a lead in Admin console → Teams.`;
+  if (step.kind === "person")
+    return `Nobody can approve the “${label}” step: that approver is no longer an active member. Edit the workflow in Admin console → Workflows.`;
+  return `Nobody else can approve the “${label}” step. Give someone that role in Admin console → Members.`;
+}
+
+/** Per-step note shown on a request when its approver came from a fallback. */
+function sourceNote(source: ApproverSource, step: WorkflowStep): string | undefined {
+  if (source === "fallback")
+    return step.kind === "role"
+      ? undefined
+      : step.kind === "duty"
+        ? `Nobody holds the ${DUTY_LABEL[step.duty]} duty yet, so an Owner or Admin decides this step.`
+        : step.kind === "team_lead"
+          ? "No team lead is set for the requester yet, so an Owner or Admin decides this step."
+          : "That approver is no longer here, so an Owner or Admin decides this step.";
+  if (source === "owner_self") return "Nobody else can decide this step, so the Owner who sent it decides it.";
+  return undefined;
+}
+
+// ── Approver duties (HR, IT, Finance) ─────────────────────────────────────────────────────────────
+
+export interface WorkflowDutiesDTO {
+  duties: { duty: WorkflowDutyKind; label: string; people: { userId: string; name: string }[] }[];
+  /** Teams with their leads, so admins see who "team lead" and "head of department" steps go to. */
+  teams: { id: string; name: string; kind: string; leads: { userId: string; name: string }[]; members: number }[];
+  /** Duties and lead steps that active workflows use but nobody holds yet (Owners and Admins decide those for now). */
+  gaps: string[];
+}
+
+export async function listWorkflowDuties(actor: Actor): Promise<WorkflowDutiesDTO> {
+  assertCan(actor, "workspace.manage");
+  const [rows, teams, templates] = await Promise.all([
+    prisma.workflowDuty.findMany({
+      where: {
+        workspaceId: actor.workspaceId,
+        user: { memberships: { some: { workspaceId: actor.workspaceId, status: "ACTIVE" } } },
+      },
+      include: { user: { select: { name: true } } },
+      orderBy: { assignedAt: "asc" },
+    }),
+    prisma.team.findMany({
+      where: { workspaceId: actor.workspaceId },
+      include: { members: { include: { user: { select: { name: true } } } } },
+      orderBy: [{ kind: "asc" }, { name: "asc" }],
+    }),
+    prisma.workflowTemplate.findMany({ where: { workspaceId: actor.workspaceId, active: true }, select: { steps: true } }),
+  ]);
+  const duties = WORKFLOW_DUTIES.map((duty) => ({
+    duty,
+    label: DUTY_LABEL[duty],
+    people: rows.filter((r) => r.duty === duty).map((r) => ({ userId: r.userId, name: r.user.name })),
+  }));
+  const steps = templates.flatMap((t) => t.steps as WorkflowStep[]);
+  const gaps: string[] = [];
+  for (const d of duties)
+    if (!d.people.length && steps.some((s) => s.kind === "duty" && s.duty === d.duty)) gaps.push(`${d.label} duty`);
+  const leadKinds = new Set(steps.flatMap((s) => (s.kind === "team_lead" ? [s.teamKind ?? "ANY"] : [])));
+  for (const kind of leadKinds) {
+    const relevant = teams.filter((t) => kind === "ANY" || t.kind === kind);
+    if (!relevant.some((t) => t.members.some((m) => m.isLead)))
+      gaps.push(kind === "DEPARTMENT" ? "Head of department (a lead on a department team)" : "Team lead (a lead on a team)");
+  }
+  return {
+    duties,
+    teams: teams.map((t) => ({
+      id: t.id,
+      name: t.name,
+      kind: t.kind,
+      members: t.members.length,
+      leads: t.members.filter((m) => m.isLead).map((m) => ({ userId: m.userId, name: m.user.name })),
+    })),
+    gaps,
+  };
+}
+
+const dutyInput = z.object({ duty: z.enum(WORKFLOW_DUTIES), userIds: z.array(z.string().min(1).max(64)).max(50) });
+
+/** Sets who holds a duty (the full list). Steps of that kind go to them from now on, including requests in flight. */
+export async function setWorkflowDuty(actor: Actor, input: unknown): Promise<WorkflowDutiesDTO> {
+  assertCan(actor, "workspace.manage");
+  const parsed = dutyInput.safeParse(input);
+  if (!parsed.success) throw invalid("Choose a duty and the people who hold it.");
+  const { duty } = parsed.data;
+  const userIds = [...new Set(parsed.data.userIds)];
+  const ok = await prisma.workspaceMember.count({
+    where: { workspaceId: actor.workspaceId, userId: { in: userIds }, status: "ACTIVE", role: { not: "GUEST" } },
+  });
+  if (ok !== userIds.length) throw invalid("Approvers must be active members of this workspace (not guests).");
+  await prisma.$transaction(async (tx) => {
+    await tx.workflowDuty.deleteMany({ where: { workspaceId: actor.workspaceId, duty, userId: { notIn: userIds } } });
+    await tx.workflowDuty.createMany({
+      data: userIds.map((userId) => ({ workspaceId: actor.workspaceId, duty, userId })),
+      skipDuplicates: true,
+    });
+    await appendAudit(tx, {
+      workspaceId: actor.workspaceId,
+      actorId: actor.userId,
+      action: "workflow.duty_assigned",
+      targetType: "workflow_duty",
+      targetId: duty,
+      meta: { duty, userIds },
+    });
+  });
+  changed(actor.workspaceId);
+  return listWorkflowDuties(actor);
 }
 
 // ── Requests ───────────────────────────────────────────────────────────────────────────────────────
@@ -396,15 +558,18 @@ const withPeople = {
 } satisfies Prisma.WorkflowRequestInclude;
 type RequestRow = Prisma.WorkflowRequestGetPayload<{ include: typeof withPeople }>;
 
-async function toRequestDTO(actor: Actor, r: RequestRow, withActions = false): Promise<WorkflowRequestDTO> {
+async function toRequestDTO(actor: Actor, r: RequestRow, withActions = false, cache?: ResolveCache): Promise<WorkflowRequestDTO> {
   const steps = r.steps as WorkflowStep[];
   const labels = await stepLabels(steps);
   const fields = r.fields as WorkflowField[];
   const answers = r.answers as Record<string, Answer>;
   const first = fields.find((f) => answers[f.id] !== null && answers[f.id] !== "" && f.type !== "checkbox");
-  const canDecide =
-    r.status === "PENDING" &&
-    (await eligible(actor.userId, actor.role, steps[r.currentStep]!, { workspaceId: r.workspaceId, requesterId: r.requesterId }));
+  const current =
+    r.status === "PENDING"
+      ? await resolveApprovers(steps[r.currentStep]!, { workspaceId: r.workspaceId, requesterId: r.requesterId }, cache)
+      : null;
+  const canDecide = !!current && actor.role !== "GUEST" && current.ids.includes(actor.userId);
+  const note = current ? sourceNote(current.source, steps[r.currentStep]!) : undefined;
   return {
     id: r.id,
     ref: requestRef(r.number),
@@ -415,6 +580,7 @@ async function toRequestDTO(actor: Actor, r: RequestRow, withActions = false): P
     currentStep: r.currentStep,
     steps: labels.map((label, i) => ({
       label,
+      ...(i === r.currentStep && note ? { note } : {}),
       state:
         r.status === "APPROVED" || i < r.currentStep
           ? "done"
@@ -485,8 +651,7 @@ export async function submitWorkflowRequest(actor: Actor, templateId: string, an
   const answers = validateAnswers(fields, answersRaw);
   const ctx = { workspaceId: actor.workspaceId, requesterId: actor.userId };
   const first = await approversFor(steps[0]!, ctx);
-  if (!first.length)
-    throw invalid("Nobody can approve the first step of this request for you. Ask an admin to check the workflow.");
+  if (!first.length) throw invalid(unresolvedStepMessage(steps[0]!, (await stepLabels([steps[0]!]))[0]!));
 
   const row = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`requests:${actor.workspaceId}`}))`;
@@ -560,7 +725,9 @@ export async function decideWorkflowRequest(actor: Actor, id: string, input: unk
   if (!(await eligible(actor.userId, actor.role, steps[r.currentStep]!, ctx))) {
     if (!(await canView(actor, r))) throw notFound("Request not found.");
     throw forbidden(
-      r.requesterId === actor.userId ? "You cannot approve your own request." : "This step is waiting for someone else.",
+      r.requesterId === actor.userId
+        ? "You cannot approve your own request; it waits for its approver."
+        : "This step is waiting for someone else.",
     );
   }
   if (decision === "reject" && !comment) throw invalid("Say why you are rejecting it.");
@@ -701,21 +868,19 @@ export async function myWorkflowTasks(actor: Actor, opts: { done?: boolean } = {
     });
     return Promise.all(rows.map((r) => toRequestDTO(actor, r)));
   }
+  // Own requests too: the workspace's only Owner decides their own when nobody else can.
   const pending = await prisma.workflowRequest.findMany({
-    where: { workspaceId: actor.workspaceId, status: "PENDING", requesterId: { not: actor.userId } },
+    where: { workspaceId: actor.workspaceId, status: "PENDING" },
     include: withPeople,
     orderBy: { createdAt: "asc" },
     take: 1000,
   });
+  const cache: ResolveCache = new Map();
   const mine: RequestRow[] = [];
   for (const r of pending) {
-    if (
-      await eligible(actor.userId, actor.role, (r.steps as WorkflowStep[])[r.currentStep]!, {
-        workspaceId: r.workspaceId,
-        requesterId: r.requesterId,
-      })
-    )
+    const step = (r.steps as WorkflowStep[])[r.currentStep]!;
+    if (await eligible(actor.userId, actor.role, step, { workspaceId: r.workspaceId, requesterId: r.requesterId }, cache))
       mine.push(r);
   }
-  return Promise.all(mine.map((r) => toRequestDTO(actor, r)));
+  return Promise.all(mine.map((r) => toRequestDTO(actor, r, false, cache)));
 }

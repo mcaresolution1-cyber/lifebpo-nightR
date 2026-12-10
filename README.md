@@ -117,9 +117,12 @@ remove or archive; those changes are written to the audit log. Each of these rig
 any role in Admin console → Permissions.
 
 Workflows: admins build request forms (Admin console → Workflows) with text, number, date, choice and tick-box
-fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, or the
-requester's team lead (optionally of their department or campaign). Each step needs one approval; nobody approves
-their own request, and rejecting needs a reason. A request keeps the form and steps it was sent with, so editing a
+fields, and up to eight approval steps decided in order: a named person, anyone with a role or higher, the
+requester's team lead (optionally of their department or campaign), or whoever holds a duty (HR, IT or Finance).
+Admins assign duty holders and team leads under Admin console → Workflows → Approvers. A step nobody holds yet goes
+to the workspace's Owners and Admins, and if the Owner sent it and nobody else can decide, the Owner decides it, so a
+request never gets stuck; it moves to the assigned people as soon as someone is assigned. Each step needs one approval;
+nobody else approves their own request, and rejecting needs a reason. A request keeps the form and steps it was sent with, so editing a
 workflow never changes requests already in flight. Approvers get an alert and find the request under "My tasks"; the
 requester follows it under "My processes". "Add starter workflows" adds leave, IT support, expense claim and hiring
 request forms to adjust.
@@ -154,8 +157,10 @@ people given CRM access see it; everyone else gets "not found", in the page and 
 
 - **Access:** a CRM admin gives each person a role (Closer, Writing Agent, Team Leader, Admin, Super Admin) and a
   one-time access code (valid 72 hours by default). The person enters it once and chooses their own 6-digit CRM PIN.
-  The PIN unlocks the CRM on each new device and after 30 minutes idle. 5 wrong attempts lock the account until an
-  admin issues a new code. No two-factor authentication. Admins manage Closers and Writing Agents; the Super Admin
+  The PIN unlocks the CRM on each new device and after 30 minutes idle. 5 wrong attempts lock the PIN. Anyone who
+  forgot or locked their PIN chooses "Forgot your PIN?", confirms with their normal TeamHub sign-in (account password,
+  or a fresh Google sign-in) and sets a new one; an admin can still issue a new access code instead. Every attempt
+  (right, wrong, or not a 6-digit PIN at all) is shown on screen and written to the audit log. No two-factor authentication. Admins manage Closers and Writing Agents; the Super Admin
   manages everyone.
 - **Flow:** a closer fills the one-page application (8 sections, autosaved, DNC screenshot required) and submits it.
   It lands in Applications as "Awaiting review"; a leader or admin assigns a writing agent, who records the outcome

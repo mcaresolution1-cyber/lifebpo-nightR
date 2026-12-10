@@ -1,4 +1,4 @@
-import { can, listMembers, listWorkflowTemplates } from "@teamhub/core";
+import { can, listMembers, listWorkflowDuties, listWorkflowTemplates } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AdminPage } from "@/components/admin/admin-page";
@@ -11,7 +11,11 @@ export default async function WorkflowsAdminPage({ params }: { params: Promise<{
   const { slug } = await params;
   const actor = await requireActor(slug);
   if (!can(actor, "workspace.manage")) notFound();
-  const [templates, members] = await Promise.all([listWorkflowTemplates(actor, { all: true }), listMembers(actor)]);
+  const [templates, members, duties] = await Promise.all([
+    listWorkflowTemplates(actor, { all: true }),
+    listMembers(actor),
+    listWorkflowDuties(actor),
+  ]);
   return (
     <AdminPage
       title="Workflows"
@@ -20,6 +24,7 @@ export default async function WorkflowsAdminPage({ params }: { params: Promise<{
       <WorkflowsAdmin
         slug={slug}
         templates={templates}
+        duties={duties}
         people={members.filter((m) => m.role !== "GUEST").map((m) => ({ userId: m.userId, name: m.name }))}
       />
     </AdminPage>
