@@ -420,7 +420,9 @@ function Details({ slug, d }: { slug: string; d: LeadDetailDTO }) {
       <h3 className="text-sm font-semibold">Details</h3>
       <div className="flex items-center gap-3 rounded-md border p-3 text-sm">
         <span className="font-medium">DNC screenshot</span>
-        {d.dnc ? (
+        {d.dnc && !d.rights.reveal ? (
+          <span className="text-muted-foreground">On file (hidden)</span>
+        ) : d.dnc ? (
           dncUrl ? (
             <a href={dncUrl} target="_blank" rel="noreferrer">
               {/* eslint-disable-next-line @next/next/no-img-element -- private, short-lived signed link */}
