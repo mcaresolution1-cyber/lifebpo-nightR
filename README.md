@@ -165,10 +165,11 @@ people given CRM access see it; everyone else gets "not found", in the page and 
 - **Flow:** a closer fills the one-page application (8 sections, autosaved, DNC screenshot required) and submits it.
   It lands in Applications as "Awaiting review"; a leader or admin assigns a writing agent, who records the outcome
   (Verified, Call again, Scheduled call, Unable to contact, Not interested, Deal closed) or returns it to the closer
-  with a reason. Follow-ups create reminders. Only admins reopen a final status. Every change is in the lead's
+  with a reason. Follow-ups (Call again, Scheduled call) need a date and time and remind the writer. Only admins reopen a final status. Every change is in the lead's
   append-only audit trail.
 - **Who sees what:** closers see their own leads in full until they submit, then only a summary; writers see the
-  leads assigned to them; leaders see their team; admins see everything. CSV/PDF downloads are watermarked and logged,
+  leads assigned to them, plus every closed deal under Closed Deals (read-only: sensitive fields stay masked, no
+  reveal, no DNC screenshot, no download; they can comment); leaders see their team; admins see everything. CSV/PDF downloads are watermarked and logged,
   and only the Super Admin can export full sensitive data.
 - **Data protection:** SSN, date of birth, medical notes, routing and account numbers and the DNC screenshots are
   encrypted at rest (AES-256-GCM) with `CRM_ENCRYPTION_KEY`, shown masked, and revealed field by field (logged). Chat
