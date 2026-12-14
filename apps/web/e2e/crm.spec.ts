@@ -116,6 +116,27 @@ test("writers work only their assigned leads and cannot create or reassign", asy
   expect((await writer.request.post("/api/w/demo/crm/members", { data: {} })).status()).toBe(403);
 });
 
+test("every writer sees all closed deals read-only, with sensitive details hidden", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  const writer = await userPage(browser, "agent8@acme.test");
+  await unlock(writer);
+
+  const all = (await list(owner, "closed")).leads.map((l) => l.id).sort();
+  expect(all.length).toBeGreaterThan(0);
+  const seen = (await list(writer, "closed")).leads.map((l) => l.id);
+  expect([...seen].sort()).toEqual(all);
+  const id = seen[0]!; // first row in the writer's list
+  const reveal = await writer.request.post(`/api/w/demo/crm/leads/${id}/actions`, { data: { action: "reveal", field: "ssn" } });
+  expect(reveal.status()).toBe(403);
+  expect((await writer.request.get(`/api/w/demo/crm/leads/${id}/dnc-link`)).status()).toBe(404);
+  expect((await writer.request.get(`/api/w/demo/crm/leads/${id}/pdf`)).status()).toBe(403);
+
+  await writer.goto("/w/demo/crm/closed");
+  await writer.getByRole("button", { name: id }).first().click();
+  await expect(writer.getByText("On file (hidden)")).toBeVisible();
+});
+
 test("the Super Admin sees every lead, the leaderboard ranks closers by closed deals", async ({ browser }) => {
   const owner = await userPage(browser, "owner1@acme.test");
   await unlock(owner);

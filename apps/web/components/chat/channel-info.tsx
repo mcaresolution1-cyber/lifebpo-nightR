@@ -24,6 +24,17 @@ import { EmojiPicker } from "./emoji-picker";
 import { PeoplePicker } from "./people-picker";
 import { PresenceDot } from "./presence-dot";
 import { StatusBadge } from "./custom-status";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import type { Role } from "@teamhub/db";
+import { RoleTag } from "@/components/ui/status";
+
+function MemberRole({ role }: { role?: Role }) {
+  return role ? (
+    <RoleTag role={role} className="ms-1 align-middle">
+      {ROLE_LABEL[role]}
+    </RoleTag>
+  ) : null;
+}
 
 export function AddMembersDialog({
   conversation,
@@ -268,6 +279,7 @@ export function ChannelInfo({
                   <span className="block truncate text-sm">
                     {m.name}
                     {m.userId === myId ? " (you)" : ""} <StatusBadge userId={m.userId} />
+                    <MemberRole role={people.get(m.userId)?.role} />
                   </span>
                   {people.get(m.userId)?.jobTags[0] ? (
                     <span className="block truncate text-xs text-muted-foreground">

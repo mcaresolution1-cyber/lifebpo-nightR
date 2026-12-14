@@ -67,7 +67,8 @@ export async function uploadDnc(actor: CrmActor, id: string, body: Readable) {
 /** A link to the screenshot that works for this person only, for one minute. */
 export async function dncLink(actor: CrmActor, id: string, now = new Date()) {
   const { lead, rights } = await editableLead(actor, id);
-  if (rights.view !== "full" || !lead.dncKey) throw notFound();
+  // Only people who may reveal the client's details see the DNC screenshot.
+  if (rights.view !== "full" || !rights.reveal || !lead.dncKey) throw notFound();
   const exp = Math.floor(now.getTime() / 1000) + DNC_LINK_SECONDS;
   const sig = signValue(`${actor.userId}:${id}:${lead.dncKey}:${exp}`);
   return {
@@ -79,7 +80,8 @@ export async function dncLink(actor: CrmActor, id: string, now = new Date()) {
 /** Serves the screenshot for a signed link (and only while the person may still see the lead). */
 export async function readDnc(actor: CrmActor, id: string, exp: string | null, sig: string | null, now = new Date()) {
   const { lead, rights } = await editableLead(actor, id);
-  if (rights.view !== "full" || !lead.dncKey) throw notFound();
+  // Only people who may reveal the client's details see the DNC screenshot.
+  if (rights.view !== "full" || !rights.reveal || !lead.dncKey) throw notFound();
   const e = Number(exp);
   if (!sig || !Number.isFinite(e) || e < now.getTime() / 1000) throw forbidden("This link has expired.");
   if (!safeEqual(sig, signValue(`${actor.userId}:${id}:${lead.dncKey}:${e}`))) throw forbidden("Invalid link.");
