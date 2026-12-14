@@ -16,6 +16,8 @@ import { useJump } from "@/lib/chat/stores";
 import { ActiveCallBanner, CallButtons } from "./call";
 import { AddMembersDialog, ChannelInfo } from "./channel-info";
 import { Composer } from "./composer";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import { RoleTag } from "@/components/ui/status";
 import { ConversationAvatar } from "./conversation-avatar";
 import { StatusBadge } from "./custom-status";
 import { MessageList } from "./message-list";
@@ -128,6 +130,7 @@ export function ConversationView({
   const canAdd =
     isChannel && !c.archived && (c.myRole === "ADMIN" || isWorkspaceManager || (c.visibility === "PUBLIC" && canAddToChannels));
   const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
+  const peerRole = dmPeer ? members.find((m) => m.userId === dmPeer.id)?.role : undefined;
   const canPin = !isChannel || c.myRole === "ADMIN" || isWorkspaceManager;
   const disabledReason = c.archived
     ? t("This channel is archived. Messages are read-only.")
@@ -152,6 +155,7 @@ export function ConversationView({
               {c.name}
             </h2>
             <p className="flex items-center gap-2 truncate text-xs text-muted-foreground">
+              {peerRole ? <RoleTag role={peerRole}>{t(ROLE_LABEL[peerRole])}</RoleTag> : null}
               {dmPeer ? <DmStatus userId={dmPeer.id} /> : null}
               {dmPeer ? <StatusBadge userId={dmPeer.id} withText /> : null}
               {c.kind === "CHANNEL" || c.kind === "GROUP" ? (
