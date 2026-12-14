@@ -152,11 +152,13 @@ full-text search behind a `SearchProvider` interface, so a dedicated engine can 
 
 ## Closer CRM
 
-A separate, locked area of the app for final-expense applications, opened from **Closer CRM** in the sidebar. Only
-people given CRM access see it; everyone else gets "not found", in the page and in the API.
+A separate, locked area of the app for final-expense applications, opened from **Closer CRM** in the sidebar. Everyone on
+the team (not guests) sees it in the menu, but it opens only with their own private access key: without one the page
+asks for a key and every CRM API answers "not found". When an admin assigns a key, the person's open CRM page switches
+to key entry at once, and the key plus a new PIN open the CRM immediately.
 
 - **Access:** a CRM admin gives each person a role (Closer, Writing Agent, Team Leader, Admin, Super Admin) and a
-  one-time access code (valid 72 hours by default). The person enters it once and chooses their own 6-digit CRM PIN.
+  one-time private access key (valid 72 hours by default). The person enters it once and chooses their own 6-digit CRM PIN.
   The PIN unlocks the CRM on each new device and after 30 minutes idle. 5 wrong attempts lock the PIN. Anyone who
   forgot or locked their PIN chooses "Forgot your PIN?", confirms with their normal TeamHub sign-in (account password,
   or a fresh Google sign-in) and sets a new one; an admin can still issue a new access code instead. Every attempt

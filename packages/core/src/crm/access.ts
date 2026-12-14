@@ -154,7 +154,7 @@ export async function activateCrm(actor: Actor, sessionId: string, input: unknow
   if (!parsed.success) throw invalid("Enter your access code and a 6-digit PIN.");
   const m = await activeMember(actor);
   const state = memberState(m);
-  if (state === "none") throw notFound();
+  if (state === "none") throw forbidden("No access key has been assigned to you yet. Ask a CRM admin for one.");
   if (state === "locked") throw forbidden("Your CRM access is locked; ask an admin for a new access code.");
   if (state !== "activate") throw invalid("Your CRM access is already set up.");
   checkPin(parsed.data.pin);
@@ -424,6 +424,8 @@ export async function grantCrmAccess(actor: CrmActor, input: unknown, now = new 
     });
     return row;
   });
+  // A key screen the person already has open switches to "enter your key" right away.
+  realtime().toUsers([d.userId], "crm:access", { state: "changed" });
   return { memberId: m.id, code, expiresAt: codeExpiresAt.toISOString() };
 }
 

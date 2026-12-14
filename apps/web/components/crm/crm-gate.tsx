@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import { ApiError, api } from "@/lib/chat/api-client";
 
-type State = "activate" | "pin" | "locked" | "suspended";
+type State = "none" | "activate" | "pin" | "locked" | "suspended";
 
 /** Attributes that keep browsers and password managers from filling a saved sign-in password into a PIN field. */
 const NO_AUTOFILL = {
@@ -45,7 +45,7 @@ export function CrmGate({
 }) {
   const path = usePathname();
   const search = useSearchParams();
-  const [resetting, setResetting] = useState(search.get("reset") === "1" && state !== "activate");
+  const [resetting, setResetting] = useState(search.get("reset") === "1" && state !== "activate" && state !== "none");
   const goingTo = path.endsWith("/crm/team") ? "Team and Access" : null;
 
   return (
@@ -57,7 +57,7 @@ export function CrmGate({
               <RotateCcwIcon className="size-5" />
             ) : state === "locked" || state === "suspended" ? (
               <ShieldAlertIcon className="size-5" />
-            ) : state === "activate" ? (
+            ) : state === "activate" || state === "none" ? (
               <KeyRoundIcon className="size-5" />
             ) : (
               <LockIcon className="size-5" />
@@ -90,8 +90,25 @@ export function CrmGate({
               <RotateCcwIcon /> Reset my PIN
             </Button>
           </div>
+        ) : state === "none" ? (
+          <div className="grid gap-4" data-testid="crm-no-key">
+            <p className="text-sm">The Closer CRM opens with your own private access key. Ask a CRM admin to assign you one.</p>
+            <p className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
+                <span className="relative inline-flex size-2 rounded-full bg-primary" />
+              </span>
+              This page updates the moment a key is assigned to you. Then enter it below to open the CRM.
+            </p>
+            <ActivateForm slug={slug} />
+          </div>
         ) : state === "activate" ? (
-          <ActivateForm slug={slug} />
+          <div className="grid gap-4">
+            <p className="text-sm" data-testid="crm-key-ready">
+              An access key has been assigned to you. Enter it and choose your PIN to open the CRM.
+            </p>
+            <ActivateForm slug={slug} />
+          </div>
         ) : (
           <UnlockForm slug={slug} goingTo={goingTo} onForgot={() => setResetting(true)} />
         )}
@@ -210,11 +227,11 @@ function ActivateForm({ slug }: { slug: string }) {
   return (
     <form onSubmit={onSubmit} className="grid gap-4">
       <p className="text-sm text-muted-foreground">
-        Enter the access code an admin gave you, then choose your personal 6-digit CRM PIN. You will use the PIN to unlock the CRM
-        on a new device and after 30 minutes away.
+        Enter the private access key an admin gave you, then choose your personal 6-digit CRM PIN. You will use the PIN to unlock
+        the CRM on a new device and after 30 minutes away.
       </p>
       <div className="grid gap-1.5">
-        <Label htmlFor="crm-code">Access code</Label>
+        <Label htmlFor="crm-code">Private access key</Label>
         <Input
           id="crm-code"
           name="crm-code"
@@ -230,7 +247,7 @@ function ActivateForm({ slug }: { slug: string }) {
       <PinField id="crm-pin2" label="Repeat the PIN" />
       <ErrorLine error={error} />
       <Button type="submit" disabled={busy}>
-        <KeyRoundIcon /> {busy ? "Checking…" : "Activate CRM access"}
+        <KeyRoundIcon /> {busy ? "Checking…" : "Open the CRM"}
       </Button>
     </form>
   );

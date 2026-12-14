@@ -10,14 +10,15 @@ import { getSession, requireActor, requireUser } from "@/lib/session";
 export const metadata: Metadata = { title: "Closer CRM", robots: { index: false } };
 
 /**
- * The CRM exists only for people an admin invited. Everyone else gets a 404; invited people must unlock it on
- * each device (access code the first time, then their PIN) and again after the idle timeout.
+ * Everyone on the team (not guests) sees the CRM's key screen; it opens only for people an admin gave a private access
+ * key, who enter it once and choose a PIN, then unlock with the PIN on each device and after the idle timeout. Without
+ * a key, no CRM data or API is reachable.
  */
 export default async function CrmLayout({ children, params }: { children: ReactNode; params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const [user, actor, session] = await Promise.all([requireUser(), requireActor(slug), getSession()]);
   const gate = await crmGate(actor, session!.session.id);
-  if (gate.state === "none" || !gate.role) notFound();
+  if (gate.state === "none" && actor.role === "GUEST") notFound();
   if (gate.state !== "open")
     return (
       <CrmGate
@@ -29,6 +30,7 @@ export default async function CrmLayout({ children, params }: { children: ReactN
         recentSignIn={isRecentSignIn(session!.session.createdAt)}
       />
     );
+  if (!gate.role) notFound();
   const [settings, members] = await Promise.all([crmSettings(actor.workspaceId), listMembers(actor)]);
   return (
     <CrmShell
