@@ -32,8 +32,16 @@ test("direct messages arrive live with unread counts, typing and read receipts",
   await expect(agent.getByRole("log").getByText(text)).toBeVisible();
   await expect(row.getByLabel("1 unread")).toHaveCount(0);
 
-  // The manager's message turns to "Read".
+  // The manager's message turns to "Read" (blue double tick).
   await expect(manager.getByLabel("Read").last()).toBeVisible();
+  await expect(manager.getByTestId("delivery").last()).toHaveAttribute("data-state", "read");
+
+  // Each sender's role shows with the same icon and colour used across TeamHub.
+  const msgRow = agent.getByTestId("message").filter({ hasText: text });
+  await expect(msgRow.getByTestId("role-tag")).toHaveText("Manager");
+  await expect(msgRow.getByTestId("role-mark")).toHaveAttribute("data-role", "MANAGER");
+  await expect(agent.locator("main header").getByTestId("role-tag")).toHaveText("Manager");
+  await expect(manager.locator("main header").getByTestId("role-tag")).toHaveText("Agent");
 
   // Typing indicator.
   await agent.getByRole("textbox", { name: /^Message / }).pressSequentially("On my way", { delay: 30 });

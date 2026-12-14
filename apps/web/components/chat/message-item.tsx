@@ -26,7 +26,10 @@ import {
 } from "lucide-react";
 import { memo, useState } from "react";
 import { toast } from "sonner";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import type { Role } from "@teamhub/db";
 import { UserAvatar } from "@/components/ui/avatar";
+import { RoleMark, RoleTag } from "@/components/ui/status";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -63,11 +66,12 @@ export interface DisplayMessage extends MessageDTO {
 }
 
 const DELIVERY_ICON: Record<DeliveryState, { icon: typeof CheckIcon; label: string; className?: string }> = {
-  sending: { icon: ClockIcon, label: msg("Sending") },
+  sending: { icon: ClockIcon, label: msg("Sending"), className: "animate-pulse text-muted-foreground/70" },
   failed: { icon: AlertCircleIcon, label: msg("Not sent"), className: "text-destructive" },
-  sent: { icon: CheckIcon, label: msg("Sent") },
-  delivered: { icon: CheckCheckIcon, label: msg("Delivered") },
-  read: { icon: CheckCheckIcon, label: msg("Read"), className: "text-primary" },
+  // Grey single tick → grey double tick → blue double tick, a little heavier once read.
+  sent: { icon: CheckIcon, label: msg("Sent"), className: "text-muted-foreground/70" },
+  delivered: { icon: CheckCheckIcon, label: msg("Delivered"), className: "text-muted-foreground" },
+  read: { icon: CheckCheckIcon, label: msg("Read"), className: "text-sky-500 dark:text-sky-400 [&>svg]:stroke-[2.75]" },
 };
 
 function whoReacted(r: ReactionDTO, myId: string, names: Record<string, string>, t: TFunction): string {
@@ -150,6 +154,7 @@ export const MessageItem = memo(function MessageItem({
   m,
   senderName,
   senderImage,
+  senderRole,
   compact,
   mine,
   delivery,
@@ -168,6 +173,8 @@ export const MessageItem = memo(function MessageItem({
   m: DisplayMessage;
   senderName: string;
   senderImage: string | null;
+  /** The sender's workspace role, shown as the same icon and colour used across TeamHub. */
+  senderRole?: Role;
   compact: boolean;
   mine: boolean;
   delivery?: DeliveryState;
@@ -267,7 +274,10 @@ export const MessageItem = memo(function MessageItem({
             {clockTime(m.createdAt)}
           </span>
         ) : (
-          <UserAvatar name={senderName} image={senderImage} />
+          <span className="relative block size-8">
+            <UserAvatar name={senderName} image={senderImage} />
+            {senderRole ? <RoleMark role={senderRole} label={t(ROLE_LABEL[senderRole])} /> : null}
+          </span>
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -282,6 +292,11 @@ export const MessageItem = memo(function MessageItem({
         {compact ? null : (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderName}</span>
+            {senderRole && !(m.senderId && botIds.includes(m.senderId)) ? (
+              <RoleTag role={senderRole} className="self-center">
+                {t(ROLE_LABEL[senderRole])}
+              </RoleTag>
+            ) : null}
             {m.senderId && botIds.includes(m.senderId) ? (
               <span className="rounded bg-muted px-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                 {t("Bot")}
@@ -335,8 +350,13 @@ export const MessageItem = memo(function MessageItem({
             ) : null}
             {m.editedAt ? <span className="shrink-0 text-xs text-muted-foreground">(edited)</span> : null}
             {mine && D ? (
-              <span className={cn("inline-flex shrink-0 -translate-y-0.5 text-muted-foreground", D.className)} title={t(D.label)}>
-                <D.icon className="size-3.5" aria-label={t(D.label)} />
+              <span
+                className={cn("inline-flex shrink-0 -translate-y-0.5 transition-colors duration-300", D.className)}
+                title={t(D.label)}
+                data-testid="delivery"
+                data-state={delivery}
+              >
+                <D.icon className="size-4" aria-label={t(D.label)} />
               </span>
             ) : null}
           </div>
