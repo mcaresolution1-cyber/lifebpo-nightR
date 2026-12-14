@@ -87,7 +87,8 @@ export default async function WorkspaceLayout({ children, params }: { children: 
             attendance: can(actor, "attendance.manage"),
             leaderboard: actor.role !== "GUEST",
             workflows: actor.role !== "GUEST",
-            crm,
+            // Everyone on the team sees the CRM in the menu; it opens only with their own access key.
+            crm: crm || actor.role !== "GUEST",
             adminHref: adminHome ? `/w/${slug}/admin/${adminHome.slug}` : null,
           }}
           conversations={conversations}

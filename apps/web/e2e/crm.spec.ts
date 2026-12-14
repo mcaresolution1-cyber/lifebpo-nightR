@@ -18,13 +18,50 @@ async function list(page: Page, view = "all"): Promise<List> {
   return (await res.json()) as List;
 }
 
-test("people without CRM access get a 404 for CRM pages and API", async ({ browser }) => {
+test("everyone sees the CRM in the menu; without their own key no CRM data is reachable", async ({ browser }) => {
   const hod = await userPage(browser, "hod1@acme.test");
-  await expect(sidebar(hod).getByRole("link", { name: "Closer CRM" })).toHaveCount(0);
+  await expect(sidebar(hod).getByRole("link", { name: "Closer CRM" })).toBeVisible();
   expect((await hod.request.get("/api/w/demo/crm/overview")).status()).toBe(404);
   expect((await hod.request.get("/api/w/demo/crm/leads")).status()).toBe(404);
   expect((await hod.request.post("/api/w/demo/crm/leads", { data: {} })).status()).toBe(404);
-  expect((await hod.goto("/w/demo/crm"))?.status()).toBe(404);
+  const res = await hod.goto("/w/demo/crm");
+  expect(res?.status()).toBe(200);
+  await expect(hod.getByTestId("crm-no-key")).toBeVisible();
+  // A made-up key gets a clear answer, and still nothing opens.
+  await hod.getByLabel("Private access key").fill("ABCD-EFGH-JKLM");
+  await hod.getByLabel("New PIN (6 digits)").fill("735190");
+  await hod.getByLabel("Repeat the PIN").fill("735190");
+  await hod.getByRole("button", { name: "Open the CRM" }).click();
+  await expect(hod.locator('p[role="alert"]')).toContainText("No access key has been assigned to you yet");
+
+  // Guests (outside the company) do not see it.
+  const guest = await userPage(browser, "guest1@acme.test");
+  await expect(sidebar(guest).getByRole("link", { name: "Closer CRM" })).toHaveCount(0);
+  expect((await guest.goto("/w/demo/crm"))?.status()).toBe(404);
+});
+
+test("when an admin assigns a key, the person's open CRM page switches to key entry and the key opens it", async ({
+  browser,
+}) => {
+  const hod = await userPage(browser, "hod2@acme.test");
+  await hod.goto("/w/demo/crm");
+  await expect(hod.getByTestId("crm-no-key")).toBeVisible();
+  const me = (await (await hod.request.get("/api/auth/get-session")).json()) as { user: { id: string } };
+
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  const grant = await owner.request.post("/api/w/demo/crm/members", { data: { userId: me.user.id, role: "WRITER" } });
+  expect(grant.status()).toBe(200);
+  const { code } = (await grant.json()) as { code: string };
+
+  // No reload by the person: the page notices the new key on its own.
+  await expect(hod.getByTestId("crm-key-ready")).toBeVisible();
+  await hod.getByLabel("Private access key").fill(code);
+  await hod.getByLabel("New PIN (6 digits)").fill("735190");
+  await hod.getByLabel("Repeat the PIN").fill("735190");
+  await hod.getByRole("button", { name: "Open the CRM" }).click();
+  await expect(hod.getByRole("link", { name: "Overview" }).first()).toBeVisible();
+  expect((await hod.request.get("/api/w/demo/crm/overview")).status()).toBe(200);
 });
 
 test("the CRM stays locked until the person's own PIN unlocks it on this device", async ({ browser }) => {

@@ -177,6 +177,23 @@ async function submitted(env: Env, closer: CrmActor = env.closer.crm, ssn = ssnF
 }
 
 describe("CRM access: codes, PIN, lockout", () => {
+  it("people without a key get a clear answer; assigning a key tells their open page right away", async () => {
+    const env = await setup();
+    const { user, actor } = await addMember(env.ws.id, env.ws.slug, "AGENT");
+    expect((await crmGate(actor, "dev1")).state).toBe("none");
+    await expect(activateCrm(actor, "dev1", { code: "ABCD-EFGH-JKLM", pin: "735190" })).rejects.toThrow(
+      /No access key has been assigned to you yet/,
+    );
+    await expect(requireCrm(actor, "dev1")).rejects.toThrow(/not found/i);
+    recorder.events.length = 0;
+    const { code } = await grantCrmAccess(env.admin.crm, { userId: user.id, role: "CLOSER" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(recorder.events).toContainEqual(expect.objectContaining({ event: "crm:access", target: `user:${user.id}` }));
+    expect((await crmGate(actor, "dev1")).state).toBe("activate");
+    await activateCrm(actor, "dev1", { code, pin: "735190" });
+    expect((await crmGate(actor, "dev1")).state).toBe("open");
+  });
+
   it("activates with the person's own code and PIN; the code works once", async () => {
     const env = await setup();
     const { user, actor } = await addMember(env.ws.id, env.ws.slug, "AGENT");
