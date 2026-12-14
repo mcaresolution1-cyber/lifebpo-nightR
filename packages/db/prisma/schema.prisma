@@ -325,6 +325,10 @@ model Conversation {
   category         ChannelCategory?
   name             String?
   purpose          String?
+  /// An emoji shown beside the channel or group name (null: the default icon).
+  icon             String?
+  /// A colour key for the name in the sidebar (null: picked from the id).
+  color            String?
   /// Sorted participant user ids for DM / GROUP / SELF, so the same people always reuse one conversation.
   dmKey            String?
   /// Highest message sequence number. Incremented atomically on each send.

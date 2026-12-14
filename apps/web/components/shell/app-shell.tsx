@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationsPrompt } from "./notifications-prompt";
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
 import {
@@ -281,6 +282,7 @@ export function AppShell({
           </div>
         </div>
         <MonitoringBar slug={current.slug} />
+        <NotificationsPrompt slug={current.slug} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}
         </main>

@@ -5,7 +5,7 @@
  * and clicks then focus the app even after a reload); falls back to the page Notification API.
  */
 export async function showDesktopNotification(
-  n: { title: string; body: string; tag: string; url: string },
+  n: { title: string; body: string; tag: string; url: string; requireInteraction?: boolean },
   onClick?: (url: string) => void,
 ): Promise<void> {
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
@@ -15,6 +15,8 @@ export async function showDesktopNotification(
     icon: "/icons/icon-192.png",
     badge: "/icons/badge-72.png",
     data: { url: n.url },
+    // Stays on screen until the person acts on it (reminders).
+    requireInteraction: n.requireInteraction ?? false,
   };
   try {
     const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration("/") : undefined;

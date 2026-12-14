@@ -228,8 +228,14 @@ export function useConversationActions(id: string) {
     join: action("join"),
     leave: action("leave"),
     hide: action("hide"),
-    patch: (body: { name?: string; purpose?: string; archived?: boolean; pinned?: boolean }) =>
-      api<ConversationSummaryDTO>(`/api/w/${slug}/conversations/${id}`, { method: "PATCH", body }).then(refresh),
+    patch: (body: {
+      name?: string;
+      purpose?: string;
+      archived?: boolean;
+      pinned?: boolean;
+      icon?: string | null;
+      color?: ConversationSummaryDTO["color"];
+    }) => api<ConversationSummaryDTO>(`/api/w/${slug}/conversations/${id}`, { method: "PATCH", body }).then(refresh),
     addMembers: (userIds: string[]) =>
       api(`/api/w/${slug}/conversations/${id}/members`, { method: "POST", body: { userIds } }).then(refresh),
     removeMember: (userId: string) =>

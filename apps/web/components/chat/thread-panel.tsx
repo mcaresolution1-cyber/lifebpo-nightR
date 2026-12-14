@@ -93,6 +93,7 @@ export function ThreadPanel({
         m={m}
         senderName={person?.name ?? (m.senderId ? t("Former member") : "TeamHub")}
         senderImage={person?.image ?? null}
+        senderRole={person?.role}
         compact={compact}
         mine={m.senderId === myId}
         delivery={m.senderId === myId && m.pending ? m.pending : undefined}

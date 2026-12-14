@@ -56,8 +56,11 @@ const isFinal = (s: LeadStatus) => FINAL_STATUSES.includes(s);
 
 // ── who can see and do what (the permission table, enforced here for every query and action) ──
 
-/** Leads this person may see at all, as a database filter. */
-export function leadScope(actor: CrmActor): Prisma.LeadWhereInput {
+/**
+ * Leads this person may see at all, as a database filter. Writing agents see their assigned leads plus every closed
+ * deal (read-only); with `ownWork`, only their assigned leads (for counts of their own work).
+ */
+export function leadScope(actor: CrmActor, opts: { ownWork?: boolean } = {}): Prisma.LeadWhereInput {
   const base = { workspaceId: actor.workspaceId };
   switch (actor.crm.role) {
     case "SUPER_ADMIN":
@@ -68,7 +71,9 @@ export function leadScope(actor: CrmActor): Prisma.LeadWhereInput {
         ? { ...base, OR: [{ teamId: actor.crm.teamId }, { closerId: actor.userId }] }
         : { ...base, closerId: actor.userId };
     case "WRITER":
-      return { ...base, writerId: actor.userId };
+      return opts.ownWork
+        ? { ...base, writerId: actor.userId }
+        : { ...base, OR: [{ writerId: actor.userId }, { status: "DEAL_CLOSED" }] };
     case "CLOSER":
       return { ...base, closerId: actor.userId };
   }
@@ -114,8 +119,10 @@ export function leadRights(actor: CrmActor, lead: RightsLead): LeadRights | null
     return null;
   }
   if (role === "WRITER") {
-    if (lead.writerId !== actor.userId) return null;
-    return { ...none, edit: !final, outcome: reviewable, returnToCloser: reviewable };
+    if (lead.writerId === actor.userId) return { ...none, edit: !final, outcome: reviewable, returnToCloser: reviewable };
+    // Every closed deal, read-only: details stay masked (no reveal, no DNC screenshot, no download); comments allowed.
+    if (lead.status === "DEAL_CLOSED") return { ...none, reveal: false };
+    return null;
   }
   // Closer: full record while drafting or after it is returned; otherwise the status only.
   if (!mineAsCloser) return null;
@@ -333,7 +340,8 @@ export async function listLeads(actor: CrmActor, input: unknown) {
 }
 
 export async function crmOverview(actor: CrmActor, now = new Date()) {
-  const scope = leadScope(actor);
+  // The overview counts each person's own work; writers find all closed deals under Closed Deals.
+  const scope = leadScope(actor, { ownWork: true });
   const settings = await crmSettings(actor.workspaceId);
   const today = businessDay(settings, now);
   const [all, ready, verified, followUps, unassigned, latest, activeClosers] = await Promise.all([
@@ -607,7 +615,12 @@ async function transition(
       },
     });
   });
-  publishLeadChange(actor.workspaceId, { ...lead, writerId: data.writerId !== undefined ? data.writerId : lead.writerId });
+  publishLeadChange(actor.workspaceId, {
+    ...lead,
+    writerId: data.writerId !== undefined ? data.writerId : lead.writerId,
+    // Closing or reopening a deal changes what every writing agent sees.
+    status: data.status === "DEAL_CLOSED" || lead.status === "DEAL_CLOSED" ? "DEAL_CLOSED" : lead.status,
+  });
 }
 
 const followUpInput = z.string().datetime({ offset: true });
@@ -882,7 +895,10 @@ async function clearFollowUpReminders(lead: Pick<Lead, "id" | "workspaceId">) {
 // ── realtime and notifications: only to people allowed to see the lead, and never with client details ──
 
 /** Everyone who may see this lead: its closer and writer, its team's leaders, and admins. */
-export async function leadAudience(workspaceId: string, lead: Pick<Lead, "closerId" | "writerId" | "teamId">): Promise<string[]> {
+export async function leadAudience(
+  workspaceId: string,
+  lead: Pick<Lead, "closerId" | "writerId" | "teamId"> & { status?: Lead["status"] },
+): Promise<string[]> {
   const members = await prisma.crmMember.findMany({
     where: {
       workspaceId,
@@ -891,6 +907,8 @@ export async function leadAudience(workspaceId: string, lead: Pick<Lead, "closer
         { role: { in: ["ADMIN", "SUPER_ADMIN"] } },
         ...(lead.teamId ? [{ role: "LEADER" as const, teamId: lead.teamId }] : []),
         { userId: { in: [lead.closerId, ...(lead.writerId ? [lead.writerId] : [])] } },
+        // Every writing agent can see closed deals.
+        ...(lead.status === "DEAL_CLOSED" ? [{ role: "WRITER" as const }] : []),
       ],
     },
     select: { userId: true, role: true },
@@ -898,7 +916,7 @@ export async function leadAudience(workspaceId: string, lead: Pick<Lead, "closer
   return [...new Set(members.map((m) => m.userId))];
 }
 
-function publishLeadChange(workspaceId: string, lead: Pick<Lead, "id" | "closerId" | "writerId" | "teamId">) {
+function publishLeadChange(workspaceId: string, lead: Pick<Lead, "id" | "closerId" | "writerId" | "teamId" | "status">) {
   void leadAudience(workspaceId, lead)
     .then((ids) => realtime().toUsers(ids, "crm:lead", { leadId: lead.id }))
     .catch(() => {});

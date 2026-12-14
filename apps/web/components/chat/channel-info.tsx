@@ -1,7 +1,7 @@
 "use client";
 
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
-import { ArchiveIcon, ArchiveRestoreIcon, LogOutIcon, PinIcon, PinOffIcon, UserPlusIcon, XIcon } from "lucide-react";
+import { CheckIcon, ArchiveIcon, ArchiveRestoreIcon, LogOutIcon, PinIcon, PinOffIcon, UserPlusIcon, XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -18,9 +18,23 @@ import { api } from "@/lib/chat/api-client";
 import { useConversationActions, useMembers } from "@/lib/chat/hooks";
 import { keys } from "@/lib/chat/keys";
 import { useChat } from "@/lib/chat/realtime-provider";
+import { COLOR_STYLE, COLORS, conversationColor } from "@/lib/chat/appearance";
+import { cn } from "@/lib/utils";
+import { EmojiPicker } from "./emoji-picker";
 import { PeoplePicker } from "./people-picker";
 import { PresenceDot } from "./presence-dot";
 import { StatusBadge } from "./custom-status";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import type { Role } from "@teamhub/db";
+import { RoleTag } from "@/components/ui/status";
+
+function MemberRole({ role }: { role?: Role }) {
+  return role ? (
+    <RoleTag role={role} className="ms-1 align-middle">
+      {ROLE_LABEL[role]}
+    </RoleTag>
+  ) : null;
+}
 
 export function AddMembersDialog({
   conversation,
@@ -103,10 +117,13 @@ export function ChannelInfo({
   const actions = useConversationActions(conversation.id);
   const isChannel = conversation.kind === "CHANNEL";
   const admin = isChannel && (conversation.myRole === "ADMIN" || isWorkspaceManager);
+  // Channel admins style a channel; anyone in a group chat can style the group.
+  const canStyle = !conversation.archived && (admin || conversation.kind === "GROUP");
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(conversation.name);
   const [purpose, setPurpose] = useState(conversation.purpose ?? "");
   const people = new Map(members.map((m) => [m.userId, m]));
+  const color = conversationColor(conversation);
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {
@@ -154,7 +171,10 @@ export function ChannelInfo({
           </form>
         ) : (
           <div className="grid gap-1">
-            <p className="font-semibold">{conversation.name}</p>
+            <p className={cn("font-bold", color && COLOR_STYLE[color].text)}>
+              {conversation.icon ? <span className="me-1.5">{conversation.icon}</span> : null}
+              {conversation.name}
+            </p>
             {isChannel ? (
               <p className="text-sm text-muted-foreground">
                 {conversation.visibility === "PRIVATE" ? "Private" : "Public"} channel
@@ -174,6 +194,58 @@ export function ChannelInfo({
             ) : null}
           </div>
         )}
+
+        {canStyle ? (
+          <section className="grid gap-2" aria-label="Icon and colour">
+            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Icon and colour</h3>
+            <div className="flex items-center gap-2">
+              <EmojiPicker
+                label="Choose an icon"
+                align="start"
+                onPick={(icon) => void run(() => actions.patch({ icon }), "Icon updated")}
+                trigger={
+                  <Button size="sm" variant="outline" aria-label="Choose an icon">
+                    <span className="text-base leading-none">{conversation.icon ?? "🙂"}</span>
+                    {conversation.icon ? "Change icon" : "Choose icon"}
+                  </Button>
+                }
+              />
+              {conversation.icon ? (
+                <Button size="sm" variant="ghost" onClick={() => void run(() => actions.patch({ icon: null }), "Icon removed")}>
+                  Remove
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Name colour">
+              {COLORS.map((k) => {
+                const selected = (conversation.color ?? null) === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={COLOR_STYLE[k].label}
+                    title={COLOR_STYLE[k].label}
+                    className={cn(
+                      "grid size-7 place-items-center rounded-full ring-offset-2 ring-offset-background transition",
+                      COLOR_STYLE[k].swatch,
+                      selected ? "ring-2 ring-foreground" : "hover:scale-110",
+                    )}
+                    onClick={() => void run(() => actions.patch({ color: k }), "Colour updated")}
+                  >
+                    {selected ? <CheckIcon className="size-4 text-white" aria-hidden /> : null}
+                  </button>
+                );
+              })}
+              {conversation.color ? (
+                <Button size="sm" variant="ghost" onClick={() => void run(() => actions.patch({ color: null }), "Colour reset")}>
+                  Auto
+                </Button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
 
         <div className="flex flex-wrap gap-2">
           <Button
@@ -207,6 +279,7 @@ export function ChannelInfo({
                   <span className="block truncate text-sm">
                     {m.name}
                     {m.userId === myId ? " (you)" : ""} <StatusBadge userId={m.userId} />
+                    <MemberRole role={people.get(m.userId)?.role} />
                   </span>
                   {people.get(m.userId)?.jobTags[0] ? (
                     <span className="block truncate text-xs text-muted-foreground">

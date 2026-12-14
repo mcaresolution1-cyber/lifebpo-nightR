@@ -13,6 +13,7 @@ import {
   createLead,
   createRecordingPublisher,
   crmGate,
+  crmOverview,
   crmLeaderboard,
   dncLink,
   exportLeadPdf,
@@ -651,6 +652,55 @@ describe("CRM realtime, notifications and chat", () => {
       `🎉 Deal closed: ${id} · Closer: ${env.closer.user.name} · Mutual Example · $45.50/mo`,
     ]);
     expect(JSON.stringify(msgs)).not.toMatch(/Jane|6789|Austin|1950|Hypertension/);
+  });
+
+  it("every writer sees all closed deals read-only, with sensitive details kept hidden", async () => {
+    const env = await setup();
+    const closed = await submitted(env);
+    const open = await submitted(env);
+    await assignWriter(env.admin.crm, closed, { writerId: env.writer.user.id });
+    await assignWriter(env.admin.crm, open, { writerId: env.writer.user.id });
+    await expect(getLead(env.writer2.crm, closed)).rejects.toThrow(/not found/i);
+    await recordOutcome(env.writer.crm, closed, { status: "DEAL_CLOSED" });
+
+    // writer2 never worked on it but can open it from Closed Deals.
+    expect((await listLeads(env.writer2.crm, { view: "closed" })).leads.map((l) => l.id)).toEqual([closed]);
+    const d = await getLead(env.writer2.crm, closed);
+    expect(d.rights).toMatchObject({
+      view: "full",
+      reveal: false,
+      edit: false,
+      outcome: false,
+      download: false,
+      assign: false,
+      reopen: false,
+    });
+    expect(d.masks).toMatchObject({ ssn: "•••• 6789" });
+    expect(JSON.stringify(d)).not.toMatch(/123456789|011000015|Hypertension/);
+    await expect(revealSecret(env.writer2.crm, closed, "ssn")).rejects.toThrow(/permission/);
+    await expect(dncLink(env.writer2.crm, closed)).rejects.toThrow(/Not found/);
+    await expect(exportLeadPdf(env.writer2.crm, closed)).rejects.toThrow(/permission/);
+    await expect(exportLeadsCsv(env.writer2.crm, { ids: [closed] })).rejects.toThrow(/cannot download/);
+    await expect(recordOutcome(env.writer2.crm, closed, { status: "VERIFIED" })).rejects.toThrow(/cannot/);
+    await expect(saveLead(env.writer2.crm, closed, { version: d.version, form: fullForm(env) })).rejects.toThrow();
+    await addComment(env.writer2.crm, closed, { body: "Nice close" });
+
+    // Leads that are not closed stay private to their writer.
+    await expect(getLead(env.writer2.crm, open)).rejects.toThrow(/not found/i);
+    expect((await listLeads(env.writer2.crm, {})).leads.map((l) => l.id)).toEqual([]);
+    // The overview still counts only their own work.
+    expect((await crmOverview(env.writer2.crm)).cards.all).toBe(0);
+    expect((await crmOverview(env.writer.crm)).cards.all).toBe(2);
+    // Closing a deal tells every writer; reopening takes it away again.
+    const audience = await leadAudience(env.ws.id, {
+      closerId: env.closer.user.id,
+      writerId: env.writer.user.id,
+      teamId: env.teamA.id,
+      status: "DEAL_CLOSED",
+    });
+    expect(audience).toContain(env.writer2.user.id);
+    await reopenLead(env.admin.crm, closed, { reason: "Chargeback" });
+    await expect(getLead(env.writer2.crm, closed)).rejects.toThrow(/not found/i);
   });
 
   it("comments are threaded per lead for people who can see it", async () => {

@@ -2,7 +2,7 @@
 
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import { useQueryClient } from "@tanstack/react-query";
-import { HashIcon, InfoIcon, LockIcon, MegaphoneIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { InfoIcon, UserPlusIcon, UsersIcon } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellMember } from "@/components/shell/types";
@@ -16,6 +16,10 @@ import { useJump } from "@/lib/chat/stores";
 import { ActiveCallBanner, CallButtons } from "./call";
 import { AddMembersDialog, ChannelInfo } from "./channel-info";
 import { Composer } from "./composer";
+import { COLOR_STYLE, conversationColor } from "@/lib/chat/appearance";
+import { cn } from "@/lib/utils";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import { RoleTag } from "@/components/ui/status";
 import { ConversationAvatar } from "./conversation-avatar";
 import { StatusBadge } from "./custom-status";
 import { MessageList } from "./message-list";
@@ -123,11 +127,12 @@ export function ConversationView({
   useEffect(() => () => clearTimeout(readTimer.current), []);
 
   const isChannel = c.kind === "CHANNEL";
-  const HeaderIcon = c.isAnnouncement ? MegaphoneIcon : c.visibility === "PRIVATE" ? LockIcon : HashIcon;
+  const headerColor = conversationColor(c);
   const canPost = !c.archived && (!c.isAnnouncement || c.myRole === "ADMIN" || canAnnounce);
   const canAdd =
     isChannel && !c.archived && (c.myRole === "ADMIN" || isWorkspaceManager || (c.visibility === "PUBLIC" && canAddToChannels));
   const dmPeer = c.kind === "DM" ? c.participants[0] : undefined;
+  const peerRole = dmPeer ? members.find((m) => m.userId === dmPeer.id)?.role : undefined;
   const canPin = !isChannel || c.myRole === "ADMIN" || isWorkspaceManager;
   const disabledReason = c.archived
     ? t("This channel is archived. Messages are read-only.")
@@ -140,18 +145,22 @@ export function ConversationView({
       <section className="flex min-w-0 flex-1 flex-col" aria-label={c.name}>
         <header className="flex items-center gap-3 border-b px-4 py-2.5">
           {isChannel ? (
-            <HeaderIcon
-              className="size-5 shrink-0 text-muted-foreground"
+            <span
+              className="relative shrink-0"
+              role="img"
               aria-label={c.visibility === "PRIVATE" ? t("Private channel") : t("Public channel")}
-            />
+            >
+              <ConversationAvatar c={c} myName={myName} className="size-8" />
+            </span>
           ) : (
             <ConversationAvatar c={c} myName={myName} />
           )}
           <div className="min-w-0 flex-1">
-            <h2 dir="auto" className="truncate text-start font-semibold">
+            <h2 dir="auto" className={cn("truncate text-start font-bold", headerColor && COLOR_STYLE[headerColor].text)}>
               {c.name}
             </h2>
             <p className="flex items-center gap-2 truncate text-xs text-muted-foreground">
+              {peerRole ? <RoleTag role={peerRole}>{t(ROLE_LABEL[peerRole])}</RoleTag> : null}
               {dmPeer ? <DmStatus userId={dmPeer.id} /> : null}
               {dmPeer ? <StatusBadge userId={dmPeer.id} withText /> : null}
               {c.kind === "CHANNEL" || c.kind === "GROUP" ? (

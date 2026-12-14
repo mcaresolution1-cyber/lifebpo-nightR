@@ -102,6 +102,7 @@ export function applyMessageToList(
           senderName: opts.senderName ?? c.lastMessage?.senderName ?? null,
           createdAt: m.createdAt,
           deleted: m.deletedAt !== null,
+          system: m.kind === "SYSTEM",
         },
       };
     });
