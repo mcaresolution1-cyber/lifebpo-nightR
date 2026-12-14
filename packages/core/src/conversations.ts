@@ -437,25 +437,49 @@ export async function updateChannel(actor: Actor, conversationId: string, input:
 export const CONVERSATION_COLORS = ["teal", "blue", "indigo", "violet", "pink", "red", "orange", "amber", "green"] as const;
 export type ConversationColor = (typeof CONVERSATION_COLORS)[number];
 
-// One emoji (with skin tones, flags or joined sequences), nothing else.
-const EMOJI =
-  /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f\u20e3])*$/u;
+/** Business icons a channel or group can use (the web app draws each one as a line icon), with their names. */
+export const CONVERSATION_ICONS = {
+  briefcase: "Briefcase",
+  building: "Office",
+  headset: "Headset",
+  phone: "Phone",
+  megaphone: "Announcements",
+  users: "Team",
+  handshake: "Deals",
+  target: "Targets",
+  chart: "Reports",
+  trending: "Growth",
+  dollar: "Finance",
+  wallet: "Payroll",
+  receipt: "Billing",
+  shield: "Compliance",
+  scale: "Legal",
+  heart: "Health",
+  clipboard: "Tasks",
+  calendar: "Schedule",
+  clock: "Shifts",
+  file: "Documents",
+  mail: "Email",
+  laptop: "IT",
+  wrench: "Support",
+  graduation: "Training",
+  award: "Recognition",
+  globe: "Global",
+  rocket: "Launch",
+  star: "Priority",
+} as const;
+export type ConversationIcon = keyof typeof CONVERSATION_ICONS;
+const ICON_KEYS = Object.keys(CONVERSATION_ICONS) as [ConversationIcon, ...ConversationIcon[]];
 
 export const appearanceInput = z
   .object({
-    icon: z
-      .string()
-      .trim()
-      .max(16)
-      .refine((v) => v === "" || EMOJI.test(v), "Choose a single emoji.")
-      .nullable()
-      .optional(),
+    icon: z.enum(ICON_KEYS, { message: "Choose one of the listed icons." }).nullable().optional(),
     color: z.enum(CONVERSATION_COLORS).nullable().optional(),
   })
   .strict();
 
 /**
- * Sets the emoji icon and name colour of a channel (channel admins) or group chat (any member). Everyone in the chat
+ * Sets the icon and name colour of a channel (channel admins) or group chat (any member). Everyone in the chat
  * sees the change, stamped in the timeline with who made it.
  */
 export async function setConversationAppearance(actor: Actor, conversationId: string, input: unknown) {
@@ -467,7 +491,7 @@ export async function setConversationAppearance(actor: Actor, conversationId: st
   if (conv.archivedAt) throw invalid("This channel is archived.");
   if (conv.kind === "CHANNEL" && !isChannelAdmin(actor, me))
     throw forbidden("Only channel admins can change the icon or colour.");
-  const icon = parsed.data.icon === undefined ? conv.icon : parsed.data.icon || null;
+  const icon = parsed.data.icon === undefined ? conv.icon : parsed.data.icon;
   const color = parsed.data.color === undefined ? conv.color : parsed.data.color;
   if (icon === conv.icon && color === conv.color) return;
   const what = conv.kind === "CHANNEL" ? "channel" : "group";
@@ -476,7 +500,9 @@ export async function setConversationAppearance(actor: Actor, conversationId: st
     await tx.conversation.update({ where: { id: conversationId }, data: { icon, color } });
     const out: MessageDTO[] = [];
     if (icon !== conv.icon) {
-      const body = icon ? `${actorName} set the ${what} icon to ${icon}` : `${actorName} removed the ${what} icon.`;
+      const body = icon
+        ? `${actorName} set the ${what} icon to ${CONVERSATION_ICONS[icon as ConversationIcon]}.`
+        : `${actorName} removed the ${what} icon.`;
       out.push(await appendSystemMessage(tx, conversationId, actor.userId, body, { type: "icon", icon }));
     }
     if (color !== conv.color) {
@@ -660,7 +686,7 @@ function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): C
     visibility: c.visibility,
     isAnnouncement: c.isAnnouncement,
     purpose: c.purpose,
-    icon: c.icon,
+    icon: c.icon && c.icon in CONVERSATION_ICONS ? (c.icon as ConversationIcon) : null,
     color: (CONVERSATION_COLORS as readonly string[]).includes(c.color ?? "") ? (c.color as ConversationColor) : null,
     category: c.category,
     memberCount: c._count.members,

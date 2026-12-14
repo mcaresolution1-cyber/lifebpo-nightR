@@ -123,16 +123,14 @@ test("channel admins give a channel an icon and colour; actions are stamped with
 
   await lead.getByRole("button", { name: "Conversation details" }).click();
   const details = lead.getByRole("complementary", { name: "Conversation details" });
-  await details.getByRole("button", { name: "Choose an icon" }).click();
-  await lead.getByRole("textbox", { name: "Search emoji" }).fill("rocket");
-  await lead.getByRole("listbox", { name: "Emoji" }).getByRole("button").first().click();
-  await expect(row.getByTestId("conversation-icon")).toHaveText("🚀");
+  await details.getByRole("radiogroup", { name: "Channel icon" }).getByRole("radio", { name: "Headset" }).click();
+  await expect(row.getByTestId("conversation-icon")).toHaveAttribute("data-icon", "headset");
   await details.getByRole("radio", { name: "Violet" }).click();
   await expect(row.locator("[data-color]")).toHaveAttribute("data-color", "violet");
 
   // Each change is stamped in the chat with its time.
   const log = lead.getByRole("log");
-  await expect(log.locator('[data-testid="activity-stamp"][data-type="icon"]')).toContainText("set the channel icon to 🚀");
+  await expect(log.locator('[data-testid="activity-stamp"][data-type="icon"]')).toContainText("set the channel icon to Headset.");
   const colour = log.locator('[data-testid="activity-stamp"][data-type="color"]');
   await expect(colour).toContainText("changed the channel colour to violet");
   await expect(colour.locator("time")).toHaveText(/\d{1,2}:\d{2}/);

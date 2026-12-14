@@ -18,9 +18,8 @@ import { api } from "@/lib/chat/api-client";
 import { useConversationActions, useMembers } from "@/lib/chat/hooks";
 import { keys } from "@/lib/chat/keys";
 import { useChat } from "@/lib/chat/realtime-provider";
-import { COLOR_STYLE, COLORS, conversationColor } from "@/lib/chat/appearance";
+import { COLOR_STYLE, COLORS, conversationColor, ICON_STYLE, ICONS } from "@/lib/chat/appearance";
 import { cn } from "@/lib/utils";
-import { EmojiPicker } from "./emoji-picker";
 import { PeoplePicker } from "./people-picker";
 import { PresenceDot } from "./presence-dot";
 import { StatusBadge } from "./custom-status";
@@ -30,7 +29,7 @@ import { RoleTag } from "@/components/ui/status";
 
 function MemberRole({ role }: { role?: Role }) {
   return role ? (
-    <RoleTag role={role} className="ms-1 align-middle">
+    <RoleTag role={role} className="shrink-0">
       {ROLE_LABEL[role]}
     </RoleTag>
   ) : null;
@@ -124,6 +123,7 @@ export function ChannelInfo({
   const [purpose, setPurpose] = useState(conversation.purpose ?? "");
   const people = new Map(members.map((m) => [m.userId, m]));
   const color = conversationColor(conversation);
+  const SelectedIcon = conversation.icon ? ICON_STYLE[conversation.icon]?.icon : undefined;
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {
@@ -142,7 +142,7 @@ export function ChannelInfo({
           <XIcon />
         </Button>
       </div>
-      <div className="grid gap-4 overflow-y-auto p-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-4">
         {editing ? (
           <form
             className="grid gap-3"
@@ -171,8 +171,8 @@ export function ChannelInfo({
           </form>
         ) : (
           <div className="grid gap-1">
-            <p className={cn("font-bold", color && COLOR_STYLE[color].text)}>
-              {conversation.icon ? <span className="me-1.5">{conversation.icon}</span> : null}
+            <p className={cn("flex items-center gap-2 font-bold", color && COLOR_STYLE[color].text)}>
+              {SelectedIcon ? <SelectedIcon className="size-4 shrink-0" strokeWidth={2.25} aria-hidden /> : null}
               {conversation.name}
             </p>
             {isChannel ? (
@@ -198,24 +198,34 @@ export function ChannelInfo({
         {canStyle ? (
           <section className="grid gap-2" aria-label="Icon and colour">
             <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Icon and colour</h3>
-            <div className="flex items-center gap-2">
-              <EmojiPicker
-                label="Choose an icon"
-                align="start"
-                onPick={(icon) => void run(() => actions.patch({ icon }), "Icon updated")}
-                trigger={
-                  <Button size="sm" variant="outline" aria-label="Choose an icon">
-                    <span className="text-base leading-none">{conversation.icon ?? "🙂"}</span>
-                    {conversation.icon ? "Change icon" : "Choose icon"}
-                  </Button>
-                }
-              />
-              {conversation.icon ? (
-                <Button size="sm" variant="ghost" onClick={() => void run(() => actions.patch({ icon: null }), "Icon removed")}>
-                  Remove
-                </Button>
-              ) : null}
+            <div className="grid grid-cols-7 gap-1" role="radiogroup" aria-label="Channel icon">
+              {ICONS.map((k) => {
+                const { label, icon: Icon } = ICON_STYLE[k]!;
+                const selected = conversation.icon === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={label}
+                    title={label}
+                    className={cn(
+                      "grid aspect-square w-full place-items-center rounded-md border transition-colors",
+                      selected
+                        ? cn("border-transparent ring-2 ring-foreground/70", color ? COLOR_STYLE[color].tile : "bg-accent")
+                        : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                    onClick={() =>
+                      void run(() => actions.patch({ icon: selected ? null : k }), selected ? "Icon removed" : "Icon updated")
+                    }
+                  >
+                    <Icon className="size-4" strokeWidth={2.25} aria-hidden />
+                  </button>
+                );
+              })}
             </div>
+            <p className="text-xs text-muted-foreground">Click the selected icon again to go back to the default.</p>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Name colour">
               {COLORS.map((k) => {
                 const selected = (conversation.color ?? null) === k;
@@ -264,11 +274,11 @@ export function ChannelInfo({
           ) : null}
         </div>
 
-        <section className="grid gap-2" aria-label="Members">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label="Members">
           <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {list.length} {list.length === 1 ? "member" : "members"}
           </h3>
-          <ul className="grid gap-1">
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-1">
             {list.map((m) => (
               <li key={m.userId} className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-accent">
                 <span className="relative">
@@ -276,9 +286,11 @@ export function ChannelInfo({
                   <PresenceDot userId={m.userId} overlay />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">
-                    {m.name}
-                    {m.userId === myId ? " (you)" : ""} <StatusBadge userId={m.userId} />
+                  <span className="flex min-w-0 items-center gap-1 text-sm">
+                    <span className="min-w-0 truncate">
+                      {m.name}
+                      {m.userId === myId ? " (you)" : ""} <StatusBadge userId={m.userId} />
+                    </span>
                     <MemberRole role={people.get(m.userId)?.role} />
                   </span>
                   {people.get(m.userId)?.jobTags[0] ? (

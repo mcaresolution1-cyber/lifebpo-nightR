@@ -3,7 +3,7 @@
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import { HashIcon, LockIcon, MegaphoneIcon, UsersIcon } from "lucide-react";
 import { UserAvatar } from "@/components/ui/avatar";
-import { COLOR_STYLE, conversationColor } from "@/lib/chat/appearance";
+import { COLOR_STYLE, conversationColor, ICON_STYLE } from "@/lib/chat/appearance";
 import { cn } from "@/lib/utils";
 import { PresenceDot } from "./presence-dot";
 
@@ -24,10 +24,11 @@ export function ConversationAvatar({ c, myName, className }: { c: ConversationSu
   if (c.kind === "SELF") return <UserAvatar name={myName} className={cn("size-7", className)} />;
   const color = conversationColor(c);
   const tile = cn(box, color && COLOR_STYLE[color].tile);
-  if (c.icon)
+  const Chosen = c.icon ? ICON_STYLE[c.icon]?.icon : undefined;
+  if (Chosen)
     return (
-      <span className={cn(tile, "text-base leading-none")} aria-hidden data-testid="conversation-icon">
-        {c.icon}
+      <span className={tile} aria-hidden data-testid="conversation-icon" data-icon={c.icon}>
+        <Chosen className="size-4" strokeWidth={2.25} />
       </span>
     );
   if (c.kind === "GROUP")

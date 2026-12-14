@@ -21,11 +21,12 @@ import {
   RotateCcwIcon,
   ShieldCheckIcon,
   ShieldOffIcon,
-  SmileIcon,
+  ShapesIcon,
   SparklesIcon,
   UserMinusIcon,
   UserPlusIcon,
 } from "lucide-react";
+import { ICON_STYLE } from "@/lib/chat/appearance";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
@@ -42,7 +43,7 @@ const STAMP: Record<string, { icon: LucideIcon; kind: Kind }> = {
   left: { icon: LogOutIcon, kind: "people" },
   renamed: { icon: PencilIcon, kind: "channel" },
   purpose: { icon: InfoIcon, kind: "channel" },
-  icon: { icon: SmileIcon, kind: "channel" },
+  icon: { icon: ShapesIcon, kind: "channel" },
   color: { icon: PaletteIcon, kind: "channel" },
   archived: { icon: ArchiveIcon, kind: "warn" },
   unarchived: { icon: ArchiveRestoreIcon, kind: "channel" },
@@ -79,9 +80,10 @@ function when(iso: string) {
 export function ActivityStamp({ m }: { m: MessageDTO }) {
   const t = useT();
   const { slug } = useChat();
-  const meta = (m.meta ?? {}) as { type?: string; at?: string; messageId?: string };
+  const meta = (m.meta ?? {}) as { type?: string; at?: string; messageId?: string; icon?: string | null };
   const s = STAMP[meta.type ?? ""] ?? { icon: ActivityIcon, kind: "channel" as const };
-  const Icon = s.icon;
+  // An icon change shows the icon that was chosen.
+  const Icon = (meta.type === "icon" && meta.icon ? ICON_STYLE[meta.icon]?.icon : undefined) ?? s.icon;
   const full = new Date(m.createdAt).toLocaleString([], { dateStyle: "full", timeStyle: "short" });
   return (
     <div
