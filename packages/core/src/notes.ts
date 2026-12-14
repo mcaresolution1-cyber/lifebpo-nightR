@@ -2,7 +2,7 @@ import { type Note, type Prisma, prisma } from "@teamhub/db";
 import * as Y from "yjs";
 import { z } from "zod";
 import type { Actor } from "./context";
-import { loadMembership } from "./conversations";
+import { loadMembership, stampActivity } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import type { NoteSummaryDTO } from "./realtime-types";
@@ -158,6 +158,10 @@ export async function createNote(actor: Actor, conversationId: string, input: un
     data: { conversationId, title: title.data, createdById: actor.userId, updatedById: actor.userId },
   });
   changed(note);
+  await stampActivity(conversationId, actor.userId, (n) => `${n} created a note: ${note.title}`, {
+    type: "note_created",
+    noteId: note.id,
+  });
   return toSummary(note);
 }
 

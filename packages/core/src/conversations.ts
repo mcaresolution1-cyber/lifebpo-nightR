@@ -55,6 +55,22 @@ export async function appendSystemMessage(
   return toMessageDTO(msg);
 }
 
+/**
+ * Stamps something a person did in a conversation ("Ali pinned a message") into its timeline, with the time, and
+ * sends it to everyone there. Stamps are not counted as unread and never notify.
+ */
+export async function stampActivity(
+  conversationId: string,
+  actorId: string,
+  text: (name: string) => string,
+  meta: Record<string, unknown>,
+) {
+  const name = await userName(actorId);
+  const message = await prisma.$transaction((tx) => appendSystemMessage(tx, conversationId, actorId, text(name), meta));
+  realtime().toConversation(conversationId, "message:new", message);
+  return message;
+}
+
 async function assertActiveWorkspaceMembers(workspaceId: string, userIds: string[]) {
   if (userIds.length === 0) return;
   const count = await prisma.workspaceMember.count({
@@ -359,6 +375,15 @@ export async function setChannelAdmin(actor: Actor, conversationId: string, user
     where: { conversationId_userId: { conversationId, userId } },
     data: { role: admin ? "ADMIN" : "MEMBER" },
   });
+  if (admin !== (target.role === "ADMIN")) {
+    const targetName = await userName(userId);
+    await stampActivity(
+      conversationId,
+      actor.userId,
+      (n) => (admin ? `${n} made ${targetName} a channel admin.` : `${n} removed ${targetName} as a channel admin.`),
+      { type: admin ? "admin_added" : "admin_removed", userId },
+    );
+  }
   realtime().toConversation(conversationId, "conversation:changed", { conversationId });
   await auditChannel(actor, me, conversationId, "channel.admin_changed", { userId, admin });
 }
@@ -399,6 +424,64 @@ export async function updateChannel(actor: Actor, conversationId: string, input:
           { type: "purpose" },
         ),
       );
+    }
+    return out;
+  });
+  for (const m of messages) realtime().toConversation(conversationId, "message:new", m);
+  realtime().toConversation(conversationId, "conversation:changed", { conversationId });
+}
+
+// ───────────────────────── icon and colour ─────────────────────────
+
+/** Name colours a channel or group can use; the web app maps each key to a readable shade in both themes. */
+export const CONVERSATION_COLORS = ["teal", "blue", "indigo", "violet", "pink", "red", "orange", "amber", "green"] as const;
+export type ConversationColor = (typeof CONVERSATION_COLORS)[number];
+
+// One emoji (with skin tones, flags or joined sequences), nothing else.
+const EMOJI =
+  /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f\u20e3])*$/u;
+
+export const appearanceInput = z
+  .object({
+    icon: z
+      .string()
+      .trim()
+      .max(16)
+      .refine((v) => v === "" || EMOJI.test(v), "Choose a single emoji.")
+      .nullable()
+      .optional(),
+    color: z.enum(CONVERSATION_COLORS).nullable().optional(),
+  })
+  .strict();
+
+/**
+ * Sets the emoji icon and name colour of a channel (channel admins) or group chat (any member). Everyone in the chat
+ * sees the change, stamped in the timeline with who made it.
+ */
+export async function setConversationAppearance(actor: Actor, conversationId: string, input: unknown) {
+  const parsed = appearanceInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid icon or colour.");
+  const me = await loadMembership(actor, conversationId);
+  const conv = me.conversation;
+  if (conv.kind !== "CHANNEL" && conv.kind !== "GROUP") throw invalid("Only channels and group chats have an icon and colour.");
+  if (conv.archivedAt) throw invalid("This channel is archived.");
+  if (conv.kind === "CHANNEL" && !isChannelAdmin(actor, me))
+    throw forbidden("Only channel admins can change the icon or colour.");
+  const icon = parsed.data.icon === undefined ? conv.icon : parsed.data.icon || null;
+  const color = parsed.data.color === undefined ? conv.color : parsed.data.color;
+  if (icon === conv.icon && color === conv.color) return;
+  const what = conv.kind === "CHANNEL" ? "channel" : "group";
+  const actorName = await userName(actor.userId);
+  const messages = await prisma.$transaction(async (tx) => {
+    await tx.conversation.update({ where: { id: conversationId }, data: { icon, color } });
+    const out: MessageDTO[] = [];
+    if (icon !== conv.icon) {
+      const body = icon ? `${actorName} set the ${what} icon to ${icon}` : `${actorName} removed the ${what} icon.`;
+      out.push(await appendSystemMessage(tx, conversationId, actor.userId, body, { type: "icon", icon }));
+    }
+    if (color !== conv.color) {
+      const body = color ? `${actorName} changed the ${what} colour to ${color}.` : `${actorName} reset the ${what} colour.`;
+      out.push(await appendSystemMessage(tx, conversationId, actor.userId, body, { type: "color", color }));
     }
     return out;
   });
@@ -577,6 +660,8 @@ function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): C
     visibility: c.visibility,
     isAnnouncement: c.isAnnouncement,
     purpose: c.purpose,
+    icon: c.icon,
+    color: (CONVERSATION_COLORS as readonly string[]).includes(c.color ?? "") ? (c.color as ConversationColor) : null,
     category: c.category,
     memberCount: c._count.members,
     participants,
@@ -598,6 +683,7 @@ function toSummary(row: MemberWithSummary, actorName: string, counts: Counts): C
           senderId: last.senderId,
           senderName: last.sender?.name ?? null,
           createdAt: last.createdAt.toISOString(),
+          system: last.kind === "SYSTEM",
           deleted: last.deletedAt !== null,
         }
       : null,

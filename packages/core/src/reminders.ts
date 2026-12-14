@@ -1,7 +1,7 @@
 import { type Prisma, prisma, type Reminder } from "@teamhub/db";
 import { z } from "zod";
 import type { Actor } from "./context";
-import { loadMembership, nextSeq } from "./conversations";
+import { loadMembership, nextSeq, stampActivity } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { messageInclude, toMessageDTO } from "./message-dto";
@@ -140,6 +140,7 @@ export async function createReminder(actor: Actor, input: unknown): Promise<Remi
   if (d.conversationId && d.messageId) throw invalid("Choose a conversation or a message, not both.");
 
   let text = d.text;
+  let stampIn: string | null = d.conversationId ?? null;
   if (d.conversationId) {
     const me = await loadMembership(actor, d.conversationId);
     assertCanPost(actor, me);
@@ -151,6 +152,7 @@ export async function createReminder(actor: Actor, input: unknown): Promise<Remi
     });
     if (!msg || msg.deletedAt) throw notFound("Message not found.");
     await loadMembership(actor, msg.conversationId);
+    stampIn = msg.conversationId;
     if (!text) text = `Message from ${msg.sender?.name ?? "TeamHub"}`;
   }
   if (!text) throw invalid("What should we remind you about?");
@@ -172,6 +174,14 @@ export async function createReminder(actor: Actor, input: unknown): Promise<Remi
     },
   });
   realtime().toUsers([actor.userId], "reminders:changed", {});
+  // The chat shows that a reminder was set and when it is due, not what it says (that stays with its owner).
+  if (stampIn) {
+    await stampActivity(stampIn, actor.userId, (n) => `${n} set a reminder.`, {
+      type: "reminder_set",
+      at: at.toISOString(),
+      ...(d.messageId ? { messageId: d.messageId } : {}),
+    });
+  }
   return toReminderDTO(r);
 }
 
