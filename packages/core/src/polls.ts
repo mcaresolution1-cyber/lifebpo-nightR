@@ -1,7 +1,7 @@
 import { prisma } from "@teamhub/db";
 import { z } from "zod";
 import { type Actor, can } from "./context";
-import { loadMembership, nextSeq } from "./conversations";
+import { loadMembership, nextSeq, stampActivity } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { assertCanPost } from "./messages";
@@ -146,6 +146,12 @@ export async function closePoll(actor: Actor, messageId: string): Promise<Messag
   const { poll, me } = await loadPoll(actor, messageId);
   const allowed = poll.message.senderId === actor.userId || me.role === "ADMIN" || can(actor, "message.delete.any");
   if (!allowed) throw forbidden("Only the poll's author or a channel admin can close it.");
-  if (!isPollClosed(poll)) await prisma.poll.update({ where: { messageId }, data: { closedAt: new Date() } });
-  return publishPoll(actor, messageId);
+  if (isPollClosed(poll)) return publishPoll(actor, messageId);
+  await prisma.poll.update({ where: { messageId }, data: { closedAt: new Date() } });
+  const out = await publishPoll(actor, messageId);
+  await stampActivity(poll.message.conversationId, actor.userId, (n) => `${n} closed the poll.`, {
+    type: "poll_closed",
+    messageId,
+  });
+  return out;
 }

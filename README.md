@@ -73,7 +73,10 @@ calls with screen sharing, and the admin console with security controls and back
 
 Notifications: the server decides who is alerted (chat level, mute, Do Not Disturb, thread followers, mentions); open
 tabs get an in-app alert over the socket, and people with no open tab get Web Push on every subscribed device. Push
-needs VAPID keys in `.env` (see below); without them everything else still works. Urdu covers the app's navigation,
+needs VAPID keys in `.env` (see below); without them everything else still works. A bar at the top asks each person
+once to turn notifications on (again a week after "Not now"; if the browser blocks them, it says how to allow them);
+turning them on also subscribes that device to push. Reminders stay on screen until dismissed, in the app and as a
+system notification. Urdu covers the app's navigation,
 chat, settings and help screens; admin screens and sign-in pages are still English. Interface strings are keyed by
 their English text, so anything not yet translated shows in English, and a test fails if a translated screen is
 missing an Urdu entry.
@@ -85,6 +88,12 @@ synced over the realtime service; edits are stored as they arrive and merged in 
 version every 30 minutes of editing as well as versions you save. Reminders are delivered by the worker (checked
 every 20 seconds) as an alert plus a note in "message myself", or posted in the chat for everyone; repeating
 reminders keep their local time across daylight-saving changes.
+
+Activity stamps: the chat timeline shows who did what and when (hover the time for the full date): joins, adds,
+removals, renames, icon and colour changes, admin changes, pins, shared to-dos added or completed, notes created, polls
+closed and reminders set on a chat or message. A reminder stamp shows when it is due, never its text. Stamps are not
+counted as unread and never notify. Channel admins (and anyone in a group chat) can give the chat an emoji icon and a
+name colour under Details; channel and group names show bold in their colour in the sidebar and header.
 
 Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); TeamHub stores who joined
 and for how long, and gives each person a 10-minute token for that call's room only. Direct and group chats ring

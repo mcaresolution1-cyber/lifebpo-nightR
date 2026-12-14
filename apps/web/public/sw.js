@@ -44,8 +44,10 @@ self.addEventListener("push", (event) => {
       if (windows.some((w) => w.visibilityState === "visible" && w.focused)) return;
       return self.registration.showNotification(title, {
         body: data.body || "",
-        tag: data.conversationId || undefined,
+        tag: data.conversationId || (data.kind === "reminder" ? `reminder:${data.url || ""}` : undefined),
         renotify: Boolean(data.conversationId),
+        // Reminders stay on screen until the person acts on them.
+        requireInteraction: data.kind === "reminder",
         icon: "/icons/icon-192.png",
         badge: "/icons/badge-72.png",
         data: { url: data.url || "/" },

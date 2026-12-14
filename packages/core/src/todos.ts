@@ -2,7 +2,7 @@ import { csvCell } from "./csv";
 import { type Prisma, prisma, type Todo } from "@teamhub/db";
 import { z } from "zod";
 import type { Actor } from "./context";
-import { loadMembership } from "./conversations";
+import { loadMembership, stampActivity } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { notifyUser } from "./notifications";
@@ -147,7 +147,15 @@ export async function createTodo(actor: Actor, input: unknown): Promise<TodoDTO>
     },
   });
   await tellAssignee(actor, t);
-  return publish(t);
+  const out = publish(t);
+  // Shared to-dos are stamped in their chat; personal ones stay private.
+  if (conversationId) {
+    await stampActivity(conversationId, actor.userId, (n) => `${n} added a to-do: ${t.title}`, {
+      type: "todo_added",
+      todoId: t.id,
+    });
+  }
+  return out;
 }
 
 export async function updateTodo(actor: Actor, id: string, input: unknown): Promise<TodoDTO> {
@@ -176,6 +184,14 @@ export async function updateTodo(actor: Actor, id: string, input: unknown): Prom
   };
   const updated = await prisma.todo.update({ where: { id }, data });
   if (d.assigneeId && d.assigneeId !== t.assigneeId) await tellAssignee(actor, updated);
+  if (t.conversationId && d.status !== undefined && (d.status === "DONE") !== (t.status === "DONE")) {
+    await stampActivity(
+      t.conversationId,
+      actor.userId,
+      (n) => (d.status === "DONE" ? `${n} completed the to-do: ${updated.title}` : `${n} reopened the to-do: ${updated.title}`),
+      { type: d.status === "DONE" ? "todo_done" : "todo_reopened", todoId: t.id },
+    );
+  }
   // The previous assignee of a personal to-do loses it: tell their devices too.
   return publish(updated, t.assigneeId && t.assigneeId !== updated.assigneeId ? [t.assigneeId] : []);
 }

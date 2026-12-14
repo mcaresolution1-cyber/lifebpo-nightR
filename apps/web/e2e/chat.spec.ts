@@ -102,3 +102,51 @@ test("people outside a private channel cannot open it", async ({ browser }) => {
   const api = await outsider.request.get(`${url.replace("/w/demo/c/", "/api/w/demo/conversations/")}/messages`);
   expect(api.status()).toBe(404);
 });
+
+test("channel admins give a channel an icon and colour; actions are stamped with the time for everyone", async ({ browser }) => {
+  const lead = await userPage(browser, "teamlead3@acme.test");
+  const name = `style-${Date.now().toString(36)}`;
+  await sidebar(lead).getByRole("button", { name: "New" }).click();
+  await lead.getByRole("menuitem", { name: "New channel" }).click();
+  const create = lead.getByRole("dialog", { name: "Create a channel" });
+  await create.getByLabel("Name").fill(name);
+  await create.getByRole("button", { name: "Next" }).click();
+  await lead
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Create/ })
+    .click();
+  await expect(lead).toHaveURL(/\/w\/demo\/c\//);
+
+  // Channel names in the sidebar are bold and coloured.
+  const row = sidebar(lead).getByRole("link").filter({ hasText: name });
+  await expect(row.locator("[data-color]")).toHaveCSS("font-weight", "700");
+
+  await lead.getByRole("button", { name: "Conversation details" }).click();
+  const details = lead.getByRole("complementary", { name: "Conversation details" });
+  await details.getByRole("button", { name: "Choose an icon" }).click();
+  await lead.getByRole("textbox", { name: "Search emoji" }).fill("rocket");
+  await lead.getByRole("listbox", { name: "Emoji" }).getByRole("button").first().click();
+  await expect(row.getByTestId("conversation-icon")).toHaveText("🚀");
+  await details.getByRole("radio", { name: "Violet" }).click();
+  await expect(row.locator("[data-color]")).toHaveAttribute("data-color", "violet");
+
+  // Each change is stamped in the chat with its time.
+  const log = lead.getByRole("log");
+  await expect(log.locator('[data-testid="activity-stamp"][data-type="icon"]')).toContainText("set the channel icon to 🚀");
+  const colour = log.locator('[data-testid="activity-stamp"][data-type="color"]');
+  await expect(colour).toContainText("changed the channel colour to violet");
+  await expect(colour.locator("time")).toHaveText(/\d{1,2}:\d{2}/);
+});
+
+test("people are asked once to turn on on-screen notifications", async ({ browser }) => {
+  const agent = await userPage(browser, "agent3@acme.test");
+  await agent.evaluate(() => localStorage.removeItem("teamhub:notify-prompt-dismissed"));
+  await agent.reload();
+  const prompt = agent.getByTestId("notify-prompt");
+  await expect(prompt).toBeVisible();
+  await prompt.getByRole("button", { name: /Not now|Dismiss/ }).click();
+  await expect(prompt).toHaveCount(0);
+  await agent.reload();
+  await expect(agent.getByRole("log").or(agent.locator("main")).first()).toBeVisible();
+  await expect(agent.getByTestId("notify-prompt")).toHaveCount(0);
+});

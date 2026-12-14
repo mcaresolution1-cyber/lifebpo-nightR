@@ -42,6 +42,7 @@ import { useMessageActions, useRestrictions } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { typingKey, useComposerFocus, useQuote } from "@/lib/chat/stores";
 import { cn } from "@/lib/utils";
+import { ActivityStamp } from "./activity-stamp";
 import { AttachmentList } from "./attachments";
 import { CallCard } from "./call";
 import { EmojiPicker, QUICK_REACTIONS } from "./emoji-picker";
@@ -228,13 +229,7 @@ export const MessageItem = memo(function MessageItem({
 
   if (m.kind === "SYSTEM" && meta?.type === "crm") return <CrmCard m={m} />;
 
-  if (m.kind === "SYSTEM") {
-    return (
-      <div className="px-4 py-1 text-center text-xs text-muted-foreground" data-seq={m.seq} data-message-id={m.id}>
-        {m.body} · {clockTime(m.createdAt)}
-      </div>
-    );
-  }
+  if (m.kind === "SYSTEM") return <ActivityStamp m={m} />;
 
   const deleted = m.deletedAt !== null;
   const live = !m.pending && !deleted;

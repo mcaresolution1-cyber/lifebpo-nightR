@@ -981,4 +981,14 @@ export const ur: Record<string, string> = {
   "An admin can add them under Admin → Workflows.": "ایڈمن انہیں ایڈمن ← ورک فلوز میں شامل کر سکتا ہے۔",
   "No request forms yet": "ابھی کوئی درخواست فارم نہیں",
   "Fix it now": "ابھی درست کریں",
+  "Due {time}": "مقررہ وقت {time}",
+  "Notifications are on": "اطلاعات آن ہیں",
+  "You will see new messages and reminders here.": "آپ کو نئے پیغامات اور یاد دہانیاں یہاں نظر آئیں گی۔",
+  "Turn on notifications to see new messages and reminders pop up on screen, even when TeamHub is in the background.":
+    "اطلاعات آن کریں تاکہ نئے پیغامات اور یاد دہانیاں اسکرین پر ظاہر ہوں، چاہے TeamHub پس منظر میں ہو۔",
+  "Turn on": "آن کریں",
+  "Not now": "ابھی نہیں",
+  "Notifications are blocked in this browser. Click the lock icon in the address bar, allow Notifications, then reload the page.":
+    "اس براؤزر میں اطلاعات بند ہیں۔ ایڈریس بار میں تالے کے آئیکن پر کلک کریں، اطلاعات کی اجازت دیں، پھر صفحہ دوبارہ لوڈ کریں۔",
+  Reminder: "یاد دہانی",
 };

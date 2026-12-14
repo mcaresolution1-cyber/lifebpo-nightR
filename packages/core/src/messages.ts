@@ -16,7 +16,7 @@ import {
   sanitizeDoc,
 } from "./content";
 import { type Actor, can } from "./context";
-import { loadMembership, nextSeq } from "./conversations";
+import { loadMembership, nextSeq, stampActivity } from "./conversations";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { queueMessageNotifications } from "./notify-queue";
@@ -334,6 +334,7 @@ export async function setMessagePinned(actor: Actor, messageId: string, pinned: 
   if (me.conversation.kind === "CHANNEL" && me.role !== "ADMIN" && !can(actor, "member.manage")) {
     throw forbidden("Only channel admins can pin messages.");
   }
+  const was = (await prisma.pin.count({ where: { messageId } })) > 0;
   if (pinned) {
     await prisma.pin.upsert({
       where: { messageId },
@@ -343,7 +344,19 @@ export async function setMessagePinned(actor: Actor, messageId: string, pinned: 
   } else {
     await prisma.pin.deleteMany({ where: { messageId } });
   }
-  return publishMessageUpdate(messageId);
+  const updated = await publishMessageUpdate(messageId);
+  if (was !== pinned) {
+    await stampActivity(
+      msg.conversationId,
+      actor.userId,
+      (n) => (pinned ? `${n} pinned a message.` : `${n} unpinned a message.`),
+      {
+        type: pinned ? "pinned" : "unpinned",
+        messageId,
+      },
+    );
+  }
+  return updated;
 }
 
 export async function listPinnedMessages(actor: Actor, conversationId: string): Promise<MessageDTO[]> {

@@ -16,6 +16,7 @@ import { api } from "@/lib/chat/api-client";
 import { useConversations } from "@/lib/chat/hooks";
 import { useChat } from "@/lib/chat/realtime-provider";
 import { useQueryClient } from "@tanstack/react-query";
+import { COLOR_STYLE, conversationColor } from "@/lib/chat/appearance";
 import { keys } from "@/lib/chat/keys";
 import { cn } from "@/lib/utils";
 import { ConversationAvatar } from "./conversation-avatar";
@@ -29,6 +30,7 @@ function preview(c: ConversationSummaryDTO, myId: string, t: TFunction): string 
   if (!m) return c.kind === "CHANNEL" ? (c.purpose ?? t("No messages yet")) : t("No messages yet");
   if (m.deleted) return t("Message deleted");
   const body = m.body.replace(/\s+/g, " ");
+  if (m.system) return body;
   if (m.senderId === myId) return t("You: {text}", { text: body });
   if (c.kind === "DM" || !m.senderName) return body;
   return `${m.senderName.split(" ")[0]}: ${body}`;
@@ -41,6 +43,7 @@ function Row({ c, myId, myName, active }: { c: ConversationSummaryDTO; myId: str
   const router = useRouter();
   const unread = c.unread > 0 && !active;
   const quiet = isMuted(c) || c.notifyLevel === "NONE";
+  const color = conversationColor(c);
   const setPinned = async (pinned: boolean) => {
     try {
       await api(`/api/w/${slug}/conversations/${c.id}`, { method: "PATCH", body: { pinned } });
@@ -72,7 +75,16 @@ function Row({ c, myId, myName, active }: { c: ConversationSummaryDTO; myId: str
         <ConversationAvatar c={c} myName={myName} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span dir="auto" className={cn("min-w-0 flex-1 truncate text-start text-sm", unread && !quiet && "font-semibold")}>
+            <span
+              dir="auto"
+              className={cn(
+                "min-w-0 flex-1 truncate text-start text-sm",
+                unread && !quiet && "font-semibold",
+                // Channels and groups: bold, in their own colour.
+                color && cn("font-bold", COLOR_STYLE[color].text),
+              )}
+              data-color={color ?? undefined}
+            >
               {c.name}
             </span>
             {quiet ? <BellOffIcon className="size-3 shrink-0 text-muted-foreground" aria-label={t("Muted")} /> : null}

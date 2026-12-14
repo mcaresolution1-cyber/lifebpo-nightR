@@ -103,6 +103,10 @@ export interface ConversationSummaryDTO {
   visibility: "PUBLIC" | "PRIVATE";
   isAnnouncement: boolean;
   purpose: string | null;
+  /** Emoji icon for channels and groups (null: the default icon). */
+  icon: string | null;
+  /** Name colour key for channels and groups (null: picked from the id). */
+  color: "teal" | "blue" | "indigo" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | null;
   category: "PROJECT" | "DEPARTMENT" | "INTEREST" | "OTHER" | null;
   memberCount: number;
   /** Other participants for DM / GROUP (empty for channels and SELF). */
@@ -126,7 +130,15 @@ export interface ConversationSummaryDTO {
   restrictForward: boolean;
   /** Messages here are deleted after this many days (null: the workspace's setting). */
   retentionDays: number | null;
-  lastMessage: { body: string; senderId: string | null; senderName: string | null; createdAt: string; deleted: boolean } | null;
+  lastMessage: {
+    body: string;
+    senderId: string | null;
+    senderName: string | null;
+    createdAt: string;
+    deleted: boolean;
+    /** An activity stamp ("Ali pinned a message"): it already names who did it. */
+    system?: boolean;
+  } | null;
   lastMessageAt: string | null;
 }
 

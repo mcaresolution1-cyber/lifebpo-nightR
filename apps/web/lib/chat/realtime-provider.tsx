@@ -14,6 +14,7 @@ import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, 
 import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n/client";
+import { AlarmClockIcon } from "lucide-react";
 import { showDesktopNotification } from "@/lib/notify/desktop";
 import { playSound } from "@/lib/notify/sounds";
 import { useCustomStatus } from "@/lib/notify/status";
@@ -233,16 +234,22 @@ function ChatProviderInner({
       aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
     if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
     if (!p || p.sound !== "none") playSound(p?.sound ?? "chime");
+    // A reminder stays on screen until it is dismissed or opened; everything else fades after a few seconds.
+    const reminder = n.kind === "reminder";
     if (document.visibilityState === "visible") {
       toast(n.title, {
         description: n.body,
+        icon: reminder ? <AlarmClockIcon className="size-4 text-amber-600" aria-hidden /> : undefined,
+        duration: reminder ? Infinity : undefined,
+        closeButton: reminder,
         action: { label: tRef.current("Open"), onClick: () => router.push(n.url) },
       });
     }
-    // In the background or behind another window: a system notification as well, if wanted.
-    if (p?.desktop && (document.visibilityState !== "visible" || !document.hasFocus())) {
-      void showDesktopNotification({ title: n.title, body: n.body, tag: n.conversationId ?? n.kind, url: n.url }, (url) =>
-        router.push(url),
+    // In the background or behind another window (and for reminders, always): a system notification as well.
+    if (p?.desktop && (reminder || document.visibilityState !== "visible" || !document.hasFocus())) {
+      void showDesktopNotification(
+        { title: n.title, body: n.body, tag: n.conversationId ?? n.kind, url: n.url, requireInteraction: reminder },
+        (url) => router.push(url),
       );
     }
   }
