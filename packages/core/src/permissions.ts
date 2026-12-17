@@ -1,21 +1,33 @@
 import type { Role } from "@teamhub/db";
 
-export const ROLES = ["OWNER", "ADMIN", "HOD", "MANAGER", "TEAM_LEAD", "AGENT", "GUEST"] as const satisfies readonly Role[];
+export const ROLES = ["OWNER", "ADMIN", "HR", "HOD", "MANAGER", "TEAM_LEAD", "AGENT", "GUEST"] as const satisfies readonly Role[];
 
-/** Lower number = more privileged. */
+/**
+ * Lower number = more privileged. HR sits below Owner and Admin and above the line roles, so only an Owner or
+ * Admin can make someone HR; what HR may actually do comes from the permission matrix below.
+ */
 export const ROLE_RANK: Record<Role, number> = {
   OWNER: 0,
   ADMIN: 1,
-  HOD: 2,
-  MANAGER: 3,
-  TEAM_LEAD: 4,
-  AGENT: 5,
-  GUEST: 6,
+  HR: 2,
+  HOD: 3,
+  MANAGER: 4,
+  TEAM_LEAD: 5,
+  AGENT: 6,
+  GUEST: 7,
 };
+
+/**
+ * Owner and Admin: their own shifts, roster, monitoring and attendance are managed only by an Owner or Admin,
+ * and the post-shift lock never applies to them.
+ */
+export const PROTECTED_ROLES: ReadonlySet<Role> = new Set(["OWNER", "ADMIN"]);
+export const isProtectedRole = (role: Role) => PROTECTED_ROLES.has(role);
 
 export const ROLE_LABEL: Record<Role, string> = {
   OWNER: "Owner",
   ADMIN: "Admin",
+  HR: "HR",
   HOD: "Head of Department",
   MANAGER: "Manager",
   TEAM_LEAD: "Team Lead",
@@ -50,6 +62,8 @@ export const PERMISSIONS = {
   "headcount.view": "View the headcount directory",
   "headcount.export": "Export the headcount directory",
   "attendance.manage": "Manage shifts and attendance",
+  "monitoring.manage": "Configure breaks and the monitoring policy",
+  "shift.lock.override": "Extend or lift someone's post-shift lock",
   "targets.manage": "Set team targets",
   "analytics.view": "View analytics",
   "audit.view": "View the audit log and retention settings",
@@ -59,9 +73,10 @@ export const PERMISSIONS = {
 export type Permission = keyof typeof PERMISSIONS;
 
 type Row = Record<Role, Scope>;
-const row = (o: Scope, a: Scope, h: Scope, m: Scope, tl: Scope, ag: Scope, g: Scope): Row => ({
+const row = (o: Scope, a: Scope, hr: Scope, h: Scope, m: Scope, tl: Scope, ag: Scope, g: Scope): Row => ({
   OWNER: o,
   ADMIN: a,
+  HR: hr,
   HOD: h,
   MANAGER: m,
   TEAM_LEAD: tl,
@@ -71,33 +86,40 @@ const row = (o: Scope, a: Scope, h: Scope, m: Scope, tl: Scope, ag: Scope, g: Sc
 
 /** Default permission matrix (see docs/TEAMHUB_PLAN.md §5). Workspaces may override per role. */
 export const DEFAULT_MATRIX: Record<Permission, Row> = {
-  "channel.create.public": row("all", "all", "all", "all", "all", "none", "none"),
-  "channel.create.private": row("all", "all", "all", "all", "all", "none", "none"),
-  "channel.members.add": row("all", "all", "all", "all", "all", "none", "none"),
-  "channel.manage.any": row("all", "all", "none", "none", "none", "none", "none"),
-  "dm.start": row("all", "all", "all", "all", "all", "all", "assigned"),
-  "group.create": row("all", "all", "all", "all", "all", "none", "none"),
-  "announcement.post": row("all", "all", "all", "none", "none", "none", "none"),
-  "mention.channel": row("all", "all", "all", "all", "all", "none", "none"),
-  "mention.all": row("all", "all", "all", "none", "none", "none", "none"),
-  "message.delete.any": row("all", "all", "dept", "none", "none", "none", "none"),
-  "member.invite": row("all", "all", "all", "all", "none", "none", "none"),
-  "member.invite.guest": row("all", "all", "all", "none", "none", "none", "none"),
-  "member.manage": row("all", "all", "none", "none", "none", "none", "none"),
-  "permissions.manage": row("all", "none", "none", "none", "none", "none", "none"),
-  "workspace.manage": row("all", "all", "none", "none", "none", "none", "none"),
-  "data.export": row("all", "all", "none", "none", "none", "none", "none"),
-  "headcount.view": row("all", "all", "dept", "teams", "team", "none", "none"),
-  "headcount.export": row("all", "all", "dept", "none", "none", "none", "none"),
-  "attendance.manage": row("all", "all", "all", "all", "team", "self", "none"),
-  "targets.manage": row("all", "all", "dept", "teams", "team", "none", "none"),
-  "analytics.view": row("all", "all", "dept", "teams", "none", "none", "none"),
-  "audit.view": row("all", "all", "none", "none", "none", "none", "none"),
-  "integrations.manage": row("all", "all", "none", "none", "none", "none", "none"),
+  "channel.create.public": row("all", "all", "all", "all", "all", "all", "none", "none"),
+  "channel.create.private": row("all", "all", "all", "all", "all", "all", "none", "none"),
+  "channel.members.add": row("all", "all", "all", "all", "all", "all", "none", "none"),
+  "channel.manage.any": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "dm.start": row("all", "all", "all", "all", "all", "all", "all", "assigned"),
+  "group.create": row("all", "all", "all", "all", "all", "all", "none", "none"),
+  "announcement.post": row("all", "all", "none", "all", "none", "none", "none", "none"),
+  "mention.channel": row("all", "all", "all", "all", "all", "all", "none", "none"),
+  "mention.all": row("all", "all", "none", "all", "none", "none", "none", "none"),
+  "message.delete.any": row("all", "all", "none", "dept", "none", "none", "none", "none"),
+  "member.invite": row("all", "all", "none", "all", "all", "none", "none", "none"),
+  "member.invite.guest": row("all", "all", "none", "all", "none", "none", "none", "none"),
+  "member.manage": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "permissions.manage": row("all", "none", "none", "none", "none", "none", "none", "none"),
+  "workspace.manage": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "data.export": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "headcount.view": row("all", "all", "none", "dept", "teams", "team", "none", "none"),
+  "headcount.export": row("all", "all", "none", "dept", "none", "none", "none", "none"),
+  "attendance.manage": row("all", "all", "all", "all", "all", "team", "self", "none"),
+  "monitoring.manage": row("all", "all", "all", "none", "none", "none", "none", "none"),
+  "shift.lock.override": row("all", "all", "all", "none", "none", "none", "none", "none"),
+  "targets.manage": row("all", "all", "none", "dept", "teams", "team", "none", "none"),
+  "analytics.view": row("all", "all", "none", "dept", "teams", "none", "none", "none"),
+  "audit.view": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "integrations.manage": row("all", "all", "none", "none", "none", "none", "none", "none"),
 };
 
 /** Permissions the Owner always keeps, so a workspace can never lock itself out. */
-export const OWNER_LOCKED: ReadonlySet<Permission> = new Set(["permissions.manage", "member.manage", "workspace.manage"]);
+export const OWNER_LOCKED: ReadonlySet<Permission> = new Set([
+  "permissions.manage",
+  "member.manage",
+  "workspace.manage",
+  "monitoring.manage",
+]);
 
 export interface Grant {
   role: Role;

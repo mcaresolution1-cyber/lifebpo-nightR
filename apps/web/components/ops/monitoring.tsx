@@ -1028,27 +1028,32 @@ const MONITORABLE_ROLES = [
   ["TEAM_LEAD", msg("Team leads")],
   ["MANAGER", msg("Managers")],
   ["HOD", msg("Heads of department")],
+  ["HR", msg("HR")],
   ["ADMIN", msg("Admins")],
 ] as const;
 
-export function MonitoringSettings({ slug, isOwner }: { slug: string; isOwner: boolean }) {
+type PolicyView = MonitoringPolicyDTO & { canEdit: boolean; lockedRoles: string[]; canEditAdminAccess: boolean };
+
+export function MonitoringSettings({ slug, canEditBreaks }: { slug: string; canEditBreaks: boolean }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <PolicyEditor slug={slug} isOwner={isOwner} />
-      <BreakTypesEditor slug={slug} />
+      <PolicyEditor slug={slug} />
+      {canEditBreaks ? <BreakTypesEditor slug={slug} /> : null}
     </div>
   );
 }
 
-function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
+function PolicyEditor({ slug }: { slug: string }) {
   const t = useT();
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: keys.ops(slug, "monitoring", "policy"),
-    queryFn: () => api<MonitoringPolicyDTO>(`/api/w/${slug}/monitoring/policy`),
+    queryFn: () => api<PolicyView>(`/api/w/${slug}/monitoring/policy`),
   });
-  const [draft, setDraft] = useState<MonitoringPolicyDTO | null>(null);
+  const [draft, setDraft] = useState<PolicyView | null>(null);
   const p = draft ?? q.data;
+  const canEdit = q.data?.canEdit ?? false;
+  const locked = new Set(q.data?.lockedRoles ?? []);
   const save = useMutation({
     mutationFn: (body: MonitoringPolicyDTO) =>
       api<MonitoringPolicyDTO>(`/api/w/${slug}/monitoring/policy`, {
@@ -1063,8 +1068,7 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
           monitoredRoles: body.monitoredRoles,
         },
       }),
-    onSuccess: (data) => {
-      qc.setQueryData(keys.ops(slug, "monitoring", "policy"), data);
+    onSuccess: () => {
       setDraft(null);
       void qc.invalidateQueries({ queryKey: keys.ops(slug, "monitoring") });
       toast.success(t("Monitoring policy saved."));
@@ -1072,7 +1076,7 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
     onError: (e) => toast.error((e as Error).message),
   });
   if (!p) return <p className="text-sm text-muted-foreground">{q.error ? (q.error as Error).message : t("Loading…")}</p>;
-  const set = (patch: Partial<MonitoringPolicyDTO>) => setDraft({ ...p, ...patch });
+  const set = (patch: Partial<PolicyView>) => setDraft({ ...p, ...patch });
   const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
   return (
     <Card>
@@ -1087,10 +1091,16 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
             save.mutate(p);
           }}
         >
-          {!isOwner ? (
+          {!canEdit ? (
             <p className="text-sm text-muted-foreground">{t("Only the workspace owner can change the policy.")}</p>
+          ) : locked.size ? (
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by the Owner or an Admin.",
+              )}
+            </p>
           ) : null}
-          <fieldset disabled={!isOwner || save.isPending} className="grid gap-4">
+          <fieldset disabled={!canEdit || save.isPending} className="grid gap-4">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input type="checkbox" checked={p.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
               {t("Monitoring is on")}
@@ -1101,6 +1111,7 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
                 <label key={role} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    disabled={locked.has(role)}
                     checked={p.monitoredRoles.includes(role)}
                     onChange={(e) =>
                       set({
@@ -1153,7 +1164,12 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
               <legend className="mb-1 text-sm font-medium">{t("Who may open screenshots, with a stated reason")}</legend>
               <p className="text-xs text-muted-foreground">{t("The owner always can. Every view is shown to the person.")}</p>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={p.rawAccessAdmins} onChange={(e) => set({ rawAccessAdmins: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  disabled={!p.canEditAdminAccess}
+                  checked={p.rawAccessAdmins}
+                  onChange={(e) => set({ rawAccessAdmins: e.target.checked })}
+                />
                 {t("Admins")}
               </label>
               <label className="flex items-center gap-2 text-sm">
@@ -1170,7 +1186,7 @@ function PolicyEditor({ slug, isOwner }: { slug: string; isOwner: boolean }) {
               )}
             </p>
           </fieldset>
-          {isOwner ? (
+          {canEdit ? (
             <div className="flex gap-2">
               <Button type="submit" disabled={!draft || save.isPending}>
                 {t("Save policy")}

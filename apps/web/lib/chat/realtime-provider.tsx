@@ -229,15 +229,18 @@ function ChatProviderInner({
   function notify(n: NotificationDTO) {
     const p = prefsRef.current;
     // Messages in the chat I am reading need no alert; to-dos and reminders are not shown in the chat, so they always do.
-    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "workflow";
+    const aboutMessage = n.kind !== "todo" && n.kind !== "reminder" && n.kind !== "workflow" && n.kind !== "shift";
     const lookingAtIt =
       aboutMessage && viewing.current === n.conversationId && document.visibilityState === "visible" && document.hasFocus();
     if (lookingAtIt || !claimOnce(n.messageId ?? `${n.kind}:${n.url}:${n.body}`)) return;
     if (!p || p.sound !== "none") playSound(p?.sound ?? "chime");
     // A reminder stays on screen until it is dismissed or opened; everything else fades after a few seconds.
-    const reminder = n.kind === "reminder";
+    // Shift notices (check in now, more time given) also stay until acted on; the shift gate dismisses them.
+    const reminder = n.kind === "reminder" || n.kind === "shift";
+    if (n.kind === "shift") void qc.invalidateQueries({ queryKey: keys.ops(slug, "attendance") });
     if (document.visibilityState === "visible") {
       toast(n.title, {
+        id: n.kind === "shift" ? "shift-notice" : undefined,
         description: n.body,
         icon: reminder ? <AlarmClockIcon className="size-4 text-amber-600" aria-hidden /> : undefined,
         duration: reminder ? Infinity : undefined,

@@ -1,9 +1,10 @@
-import { type Attendance, type AttendanceBreak, prisma, type Shift } from "@teamhub/db";
+import { type Attendance, type AttendanceBreak, prisma, type Role, type Shift } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
 import { type Actor, assertCan, scopeOf } from "./context";
 import { csvFile } from "./csv";
 import { conflict, forbidden, invalid, notFound } from "./errors";
+import { isProtectedRole, PROTECTED_ROLES } from "./permissions";
 import { realtime } from "./events";
 import { peopleInScope } from "./scope";
 import { addDays, DAY_RE, dateToDay, dayToDate, localDay, weekday, zonedInstant } from "./zoned";
@@ -64,7 +65,56 @@ export interface BoardRowDTO {
   name: string;
   shift: { id: string; name: string; start: string; end: string } | null;
   attendance: AttendanceDTO | null;
-  flags: ("late" | "absent" | "over_break" | "left_early" | "on_break" | "not_rostered" | "idle" | "not_sharing")[];
+  flags: (
+    | "late"
+    | "absent"
+    | "not_checked_in"
+    | "over_break"
+    | "left_early"
+    | "on_break"
+    | "not_rostered"
+    | "idle"
+    | "not_sharing"
+    | "locked"
+  )[];
+  /** The post-shift lock for someone still checked in after a rostered shift (never for Owners or Admins). */
+  lock: ShiftLockDTO | null;
+}
+
+/** The app locks this long after a shift ends for people still checked in. */
+export const LOCK_AFTER_SHIFT_MINUTES = 60;
+export const LOCK_EXTENSIONS = [30, 60, 120, 240] as const;
+export interface ShiftLockDTO {
+  locked: boolean;
+  /** When the shift ended and when the app locks (or locked). */
+  shiftEnd: string;
+  lockAt: string;
+  shiftName: string | null;
+  extendedUntil: string | null;
+  released: boolean;
+}
+
+type LockRow = {
+  shiftName: string | null;
+  shiftEnd: Date | null;
+  checkOutAt: Date | null;
+  lockExtendedUntil: Date | null;
+  lockReleasedAt: Date | null;
+};
+
+/** The lock for one attendance record (null when it cannot lock: checked out, or not on a rostered shift). */
+export function lockOf(a: LockRow, role: Role, now = new Date()): ShiftLockDTO | null {
+  if (isProtectedRole(role) || a.checkOutAt || !a.shiftEnd) return null;
+  const base = a.shiftEnd.getTime() + LOCK_AFTER_SHIFT_MINUTES * 60_000;
+  const lockAt = Math.max(base, a.lockExtendedUntil?.getTime() ?? 0);
+  return {
+    locked: !a.lockReleasedAt && now.getTime() >= lockAt,
+    shiftEnd: a.shiftEnd.toISOString(),
+    lockAt: new Date(lockAt).toISOString(),
+    shiftName: a.shiftName,
+    extendedUntil: a.lockExtendedUntil?.toISOString() ?? null,
+    released: !!a.lockReleasedAt,
+  };
 }
 
 export interface RosterDTO {
@@ -170,8 +220,28 @@ function assertManagesAll(actor: Actor) {
   if (scopeOf(actor, "attendance.manage") !== "all") throw forbidden("Only workspace-wide attendance managers can edit shifts.");
 }
 
+export const PROTECTED_SHIFT_MESSAGE = "Only an Owner or Admin can change an Owner's or Admin's shifts.";
+
+/**
+ * Owner and Admin shifts stay theirs: anyone else (HR, a Head of Department...) may not edit or archive a shift
+ * that an Owner or Admin is rostered on from today onwards.
+ */
+async function assertShiftNotProtected(actor: Actor, shiftId: string) {
+  if (isProtectedRole(actor.role)) return;
+  const today = localDay(await timeZoneOf(actor.workspaceId));
+  const owners = await prisma.workspaceMember.findMany({
+    where: { workspaceId: actor.workspaceId, role: { in: [...PROTECTED_ROLES] } },
+    select: { userId: true },
+  });
+  const used = await prisma.rosterEntry.count({
+    where: { shiftId, date: { gte: dayToDate(today) }, userId: { in: owners.map((o) => o.userId) } },
+  });
+  if (used) throw forbidden(PROTECTED_SHIFT_MESSAGE);
+}
+
 export async function saveShift(actor: Actor, id: string | null, input: unknown): Promise<ShiftDTO> {
   assertManagesAll(actor);
+  if (id) await assertShiftNotProtected(actor, id);
   const parsed = shiftInput.safeParse(input);
   if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid shift.");
   const d = parsed.data;
@@ -208,6 +278,7 @@ export async function archiveShift(actor: Actor, id: string) {
   assertManagesAll(actor);
   const shift = await prisma.shift.findFirst({ where: { id, workspaceId: actor.workspaceId, archivedAt: null } });
   if (!shift) throw notFound("Shift not found.");
+  await assertShiftNotProtected(actor, id);
   const today = localDay(await timeZoneOf(actor.workspaceId));
   await prisma.$transaction(async (tx) => {
     await tx.shift.update({
@@ -229,6 +300,10 @@ export async function archiveShift(actor: Actor, id: string) {
 
 // ── Roster ─────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The people whose shifts and attendance the actor manages: their attendance.manage scope, without guests, and
+ * without Owners and Admins unless the actor is one.
+ */
 async function peopleFor(actor: Actor, teamId: string | null) {
   const scope = await peopleInScope(actor, "attendance.manage");
   let ids: string[] | null = scope === "all" ? null : [...scope];
@@ -242,11 +317,16 @@ async function peopleFor(actor: Actor, teamId: string | null) {
     ids = ids ? ids.filter((id) => inTeam.includes(id)) : inTeam;
   }
   const members = await prisma.workspaceMember.findMany({
-    where: { workspaceId: actor.workspaceId, status: "ACTIVE", role: { not: "GUEST" }, ...(ids ? { userId: { in: ids } } : {}) },
-    select: { userId: true, user: { select: { name: true } } },
+    where: {
+      workspaceId: actor.workspaceId,
+      status: "ACTIVE",
+      role: { notIn: isProtectedRole(actor.role) ? ["GUEST"] : ["GUEST", ...PROTECTED_ROLES] },
+      ...(ids ? { userId: { in: ids } } : {}),
+    },
+    select: { userId: true, role: true, user: { select: { name: true } } },
     orderBy: { user: { name: "asc" } },
   });
-  return members.map((m) => ({ userId: m.userId, name: m.user.name }));
+  return members.map((m) => ({ userId: m.userId, name: m.user.name, role: m.role }));
 }
 
 const rosterQuery = z.object({
@@ -271,7 +351,12 @@ export async function getRoster(actor: Actor, input: unknown): Promise<RosterDTO
   });
   const entries: RosterDTO["entries"] = {};
   for (const r of rows) (entries[r.userId] ??= {})[dateToDay(r.date)] = r.shiftId;
-  return { days, people, entries, canEdit: !["self", "assigned"].includes(scopeOf(actor, "attendance.manage")) };
+  return {
+    days,
+    people: people.map(({ userId, name }) => ({ userId, name })),
+    entries,
+    canEdit: !["self", "assigned"].includes(scopeOf(actor, "attendance.manage")),
+  };
 }
 
 const rosterInput = z.object({
@@ -298,7 +383,14 @@ export async function setRoster(actor: Actor, input: unknown): Promise<{ changed
   }
   const allowed = new Set((await peopleFor(actor, null)).map((p) => p.userId));
   const outside = userIds.filter((id) => !allowed.has(id));
-  if (outside.length) throw forbidden("Some of these people are outside the teams you manage.");
+  if (outside.length) {
+    const protectedCount = isProtectedRole(actor.role)
+      ? 0
+      : await prisma.workspaceMember.count({
+          where: { workspaceId: actor.workspaceId, userId: { in: outside }, role: { in: [...PROTECTED_ROLES] } },
+        });
+    throw forbidden(protectedCount ? PROTECTED_SHIFT_MESSAGE : "Some of these people are outside the teams you manage.");
+  }
   if (shiftId && !(await prisma.shift.findFirst({ where: { id: shiftId, workspaceId: actor.workspaceId, archivedAt: null } })))
     throw notFound("Shift not found.");
 
@@ -454,13 +546,22 @@ export async function setAttendanceNote(actor: Actor, id: string, note: unknown)
   if (!text.success) throw invalid(text.error.issues[0]!.message);
   const a = await prisma.attendance.findFirst({ where: { id, workspaceId: actor.workspaceId } });
   if (!a) throw notFound("Attendance record not found.");
-  if (a.userId !== actor.userId) {
-    const scope = await peopleInScope(actor, "attendance.manage");
-    if (scope !== "all" && (!scope.has(a.userId) || ["self", "assigned"].includes(scopeOf(actor, "attendance.manage"))))
-      throw notFound("Attendance record not found.");
-  }
+  if (a.userId !== actor.userId && !(await managesPerson(actor, a.userId))) throw notFound("Attendance record not found.");
   await prisma.attendance.update({ where: { id }, data: { note: text.data } });
   changed(actor.workspaceId);
+}
+
+/** Whether the actor manages this person's attendance (their scope, never an Owner or Admin unless they are one). */
+export async function managesPerson(actor: Actor, userId: string): Promise<boolean> {
+  const scope = scopeOf(actor, "attendance.manage");
+  if (scope === "none" || scope === "self" || scope === "assigned") return false;
+  const m = await prisma.workspaceMember.findFirst({
+    where: { workspaceId: actor.workspaceId, userId, status: "ACTIVE" },
+    select: { role: true },
+  });
+  if (!m || m.role === "GUEST" || (isProtectedRole(m.role) && !isProtectedRole(actor.role))) return false;
+  const people = await peopleInScope(actor, "attendance.manage");
+  return people === "all" || people.has(userId);
 }
 
 // ── Break types ───────────────────────────────────────────────────────────────────────────────────
@@ -566,6 +667,14 @@ export async function attendanceBoard(
   const statusOf = new Map(statuses.map((st) => [st.userId, st]));
   const shiftOf = new Map(roster.map((r) => [r.userId, r.shift]));
   const recordOf = new Map(records.map((r) => [r.userId, r]));
+  // Today, people still checked in from an earlier day (an overnight shift, a forgotten check-out) show too.
+  if (day === localDay(tz, now)) {
+    const open = await prisma.attendance.findMany({
+      where: { workspaceId: actor.workspaceId, userId: { in: ids }, checkOutAt: null, date: { lt: dayToDate(day) } },
+      include: withBreaks,
+    });
+    for (const r of open) if (!recordOf.has(r.userId)) recordOf.set(r.userId, r);
+  }
   const rows: BoardRowDTO[] = [];
   for (const p of people) {
     const shift = shiftOf.get(p.userId);
@@ -573,7 +682,9 @@ export async function attendanceBoard(
     if (!shift && !rec) continue;
     const w = shift ? shiftWindow(tz, day, shift) : null;
     const flags: BoardRowDTO["flags"] = [];
+    const lock = rec ? lockOf(rec, p.role, now) : null;
     if (!shift) flags.push("not_rostered");
+    if (lock?.locked) flags.push("locked");
     if (rec) {
       if (rec.lateMinutes > 0) flags.push("late");
       if (rec.breaks.some((b) => !b.endedAt) && !rec.checkOutAt) flags.push("on_break");
@@ -591,13 +702,21 @@ export async function attendanceBoard(
       }
       const end = rec.shiftEnd ?? w?.end;
       if (rec.checkOutAt && end && rec.checkOutAt.getTime() < end.getTime() - 5 * 60_000) flags.push("left_early");
-    } else if (shift && w && now.getTime() > w.start.getTime() + shift.graceMinutes * 60_000) flags.push("absent");
+    } else if (shift && w && now >= w.start) {
+      // Shift started without a check-in: "not checked in" until it ends, late after the grace time, then absent.
+      if (now >= w.end) flags.push("absent");
+      else {
+        flags.push("not_checked_in");
+        if (now.getTime() >= w.start.getTime() + shift.graceMinutes * 60_000) flags.push("late");
+      }
+    }
     rows.push({
       userId: p.userId,
       name: p.name,
       shift: shift && w ? { id: shift.id, name: shift.name, start: w.start.toISOString(), end: w.end.toISOString() } : null,
       attendance: rec ? toAttendanceDTO(rec, now) : null,
       flags,
+      lock,
     });
   }
   return { day, rows };

@@ -1,5 +1,14 @@
 import "server-only";
-import { type Actor, DomainError, loadActor, RateLimitError, rateLimit, UnauthorizedError } from "@teamhub/core";
+import {
+  type Actor,
+  assertNotShiftLocked,
+  DomainError,
+  loadActor,
+  RateLimitError,
+  rateLimit,
+  ShiftLockedError,
+  UnauthorizedError,
+} from "@teamhub/core";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
@@ -22,7 +31,8 @@ const WRITES_PER_MINUTE = Number(process.env.API_WRITE_RATE_LIMIT) || 240;
  */
 export function workspaceRoute<P extends { slug: string }>(
   handler: (args: { actor: Actor; params: P; request: Request; body: unknown; sessionId: string }) => Promise<unknown>,
-  opts: { rawBody?: boolean } = {},
+  /** allowWhenLocked: routes a person may still use behind the post-shift lock (their shift and checking out). */
+  opts: { rawBody?: boolean; allowWhenLocked?: boolean } = {},
 ) {
   return async (request: Request, ctx: Ctx<P>) => {
     const params = await ctx.params;
@@ -49,12 +59,15 @@ export function workspaceRoute<P extends { slug: string }>(
     try {
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
       const actor = await loadActor(session.user.id, params.slug, ip);
+      if (!opts.allowWhenLocked) await assertNotShiftLocked(actor);
       if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
       const data = await handler({ actor, params, request, body, sessionId: session.session.id });
       if (data instanceof Response) return data;
       return json(200, data ?? { ok: true });
     } catch (e) {
       if (e instanceof RateLimitError) return json(429, { error: e.message });
+      // 423 Locked: the app shows its lock screen.
+      if (e instanceof ShiftLockedError) return json(423, { error: e.message, lock: e.lock });
       if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
       console.error(e);
       return json(500, { error: "Something went wrong." });

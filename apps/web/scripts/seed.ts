@@ -92,6 +92,7 @@ async function main() {
   const plan: { role: Role; count: number; tags: string[] }[] = [
     { role: "OWNER", count: 1, tags: [] },
     { role: "ADMIN", count: 2, tags: [] },
+    { role: "HR", count: 1, tags: [] },
     { role: "HOD", count: 2, tags: [] },
     { role: "MANAGER", count: 3, tags: [] },
     { role: "TEAM_LEAD", count: 4, tags: [] },

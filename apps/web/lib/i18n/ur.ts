@@ -991,4 +991,30 @@ export const ur: Record<string, string> = {
   "Notifications are blocked in this browser. Click the lock icon in the address bar, allow Notifications, then reload the page.":
     "اس براؤزر میں اطلاعات بند ہیں۔ ایڈریس بار میں تالے کے آئیکن پر کلک کریں، اطلاعات کی اجازت دیں، پھر صفحہ دوبارہ لوڈ کریں۔",
   Reminder: "یاد دہانی",
+  "Checked in.": "چیک ان ہو گیا۔",
+  "Checked out.": "چیک آؤٹ ہو گیا۔",
+  "Access is locked": "رسائی بند ہے",
+  "Your shift ended at {time}. Access is locked. Contact HR/your admin if you need more time.":
+    "آپ کی شفٹ {time} پر ختم ہو گئی۔ رسائی بند ہے۔ اگر مزید وقت چاہیے تو HR یا اپنے ایڈمن سے رابطہ کریں۔",
+  "You are still checked in. Check out to finish your shift.": "آپ ابھی تک چیک ان ہیں۔ اپنی شفٹ ختم کرنے کے لیے چیک آؤٹ کریں۔",
+  "You have not checked in. Your shift started at {time}.": "آپ نے چیک ان نہیں کیا۔ آپ کی شفٹ {time} پر شروع ہوئی۔",
+  "Your shift starts now — check in to access TeamHub.":
+    "آپ کی شفٹ ابھی شروع ہو رہی ہے — TeamHub استعمال کرنے کے لیے چیک ان کریں۔",
+  "Locked out": "رسائی بند",
+  "{name} is unlocked for the rest of this shift.": "{name} کی رسائی اس شفٹ کے باقی وقت کے لیے کھول دی گئی۔",
+  "{name} has more time.": "{name} کو مزید وقت دے دیا گیا۔",
+  "Unlocked for this shift": "اس شفٹ کے لیے کھلا ہے",
+  "Locked since {time}": "{time} سے بند",
+  "Locks at {time}": "{time} پر بند ہوگا",
+  "More time for {name}": "{name} کے لیے مزید وقت",
+  "{n} h": "{n} گھنٹے",
+  Extend: "بڑھائیں",
+  "Unlock {name}": "{name} کو کھولیں",
+  Unlock: "کھولیں",
+  "Only people who have not checked in": "صرف وہ لوگ جنہوں نے چیک ان نہیں کیا",
+  "Post-shift lock": "شفٹ کے بعد لاک",
+  "Everyone on a shift right now has checked in.": "اس وقت شفٹ پر موجود سب نے چیک ان کر لیا ہے۔",
+  HR: "HR",
+  "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by the Owner or an Admin.":
+    "ایڈمنز اور HR کی نگرانی، اور ایڈمنز اسکرین شاٹس کھول سکتے ہیں یا نہیں، یہ مالک یا ایڈمن طے کرتے ہیں۔",
 };

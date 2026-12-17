@@ -157,7 +157,7 @@ export interface NotificationDTO {
   messageId: string | null;
   conversationId: string | null;
   threadId: string | null;
-  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow" | "crm" | "activity";
+  kind: "mention" | "direct" | "message" | "thread" | "todo" | "reminder" | "call" | "workflow" | "crm" | "activity" | "shift";
   title: string;
   body: string;
   /** App path to open, e.g. /w/demo/c/<id>?msg=<id>. */

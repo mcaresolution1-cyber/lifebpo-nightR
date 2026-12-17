@@ -147,11 +147,12 @@ describe("monitoring: nothing is captured without current consent", () => {
     ).rejects.toThrow(/append-only/);
   });
 
-  it("applies only to the chosen roles, and only the owner sets the policy", async () => {
+  it("applies only to the chosen roles, and only policy managers set it", async () => {
     const env = await setup();
     expect((await monitoringState(env.lead.actor)).monitored).toBe(false);
     expect((await monitoringState(env.lead.actor)).consent).toBe("not_required");
-    await expect(updateMonitoringPolicy(env.admin.actor, POLICY)).rejects.toThrow(/owner/);
+    // Owner, Admin and HR set the policy (monitoring.manage); line roles do not.
+    await expect(updateMonitoringPolicy(env.lead.actor, POLICY)).rejects.toThrow(/cannot change/);
     const terms = monitoringTerms(POLICY);
     expect(terms.notCaptured.join(" ")).toMatch(/keystrokes/);
     expect(terms.retention).toMatch(/30 days/);

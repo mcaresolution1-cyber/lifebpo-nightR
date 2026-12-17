@@ -306,7 +306,10 @@ async function namedApprovers(step: WorkflowStep, ctx: Ctx): Promise<string[]> {
   let ids: string[];
   if (step.kind === "person") ids = [step.userId];
   else if (step.kind === "role") {
-    const roles = ROLES.filter((r) => r !== "GUEST" && ROLE_RANK[r] <= ROLE_RANK[step.role]);
+    // HR is a people-operations role, not part of the approval line: "Manager or above" does not include it.
+    const roles = ROLES.filter(
+      (r) => r !== "GUEST" && (r !== "HR" || step.role === "HR") && ROLE_RANK[r] <= ROLE_RANK[step.role],
+    );
     ids = (await prisma.workspaceMember.findMany({ where: { ...active, role: { in: roles } }, select: { userId: true } })).map(
       (m) => m.userId,
     );

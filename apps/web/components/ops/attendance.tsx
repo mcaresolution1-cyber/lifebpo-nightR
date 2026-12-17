@@ -11,6 +11,8 @@ import {
   CoffeeIcon,
   DownloadIcon,
   LayoutDashboardIcon,
+  LockIcon,
+  LockOpenIcon,
   LogInIcon,
   LogOutIcon,
   type LucideIcon,
@@ -47,6 +49,8 @@ import { MonitoringSettings, MyActivity, TeamActivity } from "./monitoring";
 const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   late: msg("Late"),
   absent: msg("Absent"),
+  not_checked_in: msg("Not checked in"),
+  locked: msg("Locked out"),
   over_break: msg("Long breaks"),
   left_early: msg("Left early"),
   on_break: msg("On break"),
@@ -58,6 +62,8 @@ const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
 const FLAG_STYLE: Record<BoardRowDTO["flags"][number], { tone: Tone; icon: LucideIcon }> = {
   late: { tone: "warning", icon: AlarmClockIcon },
   absent: { tone: "danger", icon: UserXIcon },
+  not_checked_in: { tone: "warning", icon: LogInIcon },
+  locked: { tone: "danger", icon: LockIcon },
   over_break: { tone: "danger", icon: TimerIcon },
   left_early: { tone: "warning", icon: LogOutIcon },
   on_break: { tone: "info", icon: CoffeeIcon },
@@ -73,13 +79,15 @@ export function AttendancePage({
   slug,
   canManage,
   canEditShifts,
-  isOwner,
+  canManageMonitoring,
+  canOverrideLock,
   teams,
 }: {
   slug: string;
   canManage: boolean;
   canEditShifts: boolean;
-  isOwner: boolean;
+  canManageMonitoring: boolean;
+  canOverrideLock: boolean;
   teams: Option[];
 }) {
   const t = useT();
@@ -94,7 +102,7 @@ export function AttendancePage({
         ] as const)
       : []),
     ...(canEditShifts ? ([{ value: "shifts", label: t("Shifts"), icon: TimerIcon }] as const) : []),
-    ...(canEditShifts || isOwner
+    ...(canEditShifts || canManageMonitoring
       ? ([{ value: "monitoring", label: t("Breaks and monitoring"), icon: SettingsIcon }] as const)
       : []),
   ];
@@ -115,7 +123,7 @@ export function AttendancePage({
       {tabs.length > 1 ? <Tabs value={tab} onChange={setTab} tabs={tabs} label={t("Attendance sections")} /> : null}
       {tab === "me" ? <MyShift slug={slug} /> : null}
       {tab === "activity" ? <MyActivity slug={slug} /> : null}
-      {tab === "today" ? <TeamBoard slug={slug} teams={teams} /> : null}
+      {tab === "today" ? <TeamBoard slug={slug} teams={teams} canOverrideLock={canOverrideLock} /> : null}
       {tab === "team-activity" ? (
         me.data ? (
           <TeamActivity slug={slug} teams={teams} timeZone={me.data.timeZone} />
@@ -123,7 +131,7 @@ export function AttendancePage({
           <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
         )
       ) : null}
-      {tab === "monitoring" ? <MonitoringSettings slug={slug} isOwner={isOwner} /> : null}
+      {tab === "monitoring" ? <MonitoringSettings slug={slug} canEditBreaks={canEditShifts} /> : null}
       {tab === "roster" ? <Roster slug={slug} teams={teams} /> : null}
       {tab === "shifts" ? <Shifts slug={slug} /> : null}
     </Page>
@@ -355,8 +363,77 @@ function TeamFilter({ teams, value, onChange }: { teams: Option[]; value: string
   );
 }
 
-function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
+const EXTENSIONS = [30, 60, 120, 240] as const;
+
+/** Extend or lift someone's post-shift lock (HR, Admins, Owner). */
+function LockCell({ slug, row, tz }: { slug: string; row: BoardRowDTO; tz: string }) {
   const t = useT();
+  const qc = useQueryClient();
+  const f = useZonedFormat(tz);
+  const [minutes, setMinutes] = useState<number>(60);
+  const change = useMutation({
+    mutationFn: (body: unknown) => api(`/api/w/${slug}/attendance/lock/${row.userId}`, { method: "POST", body }),
+    onSuccess: (_d, body) => {
+      void qc.invalidateQueries({ queryKey: keys.ops(slug, "attendance") });
+      toast.success(
+        (body as { action: string }).action === "release"
+          ? t("{name} is unlocked for the rest of this shift.", { name: row.name })
+          : t("{name} has more time.", { name: row.name }),
+      );
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+  const lock = row.lock;
+  if (!lock) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="grid gap-1">
+      <span className="text-xs text-muted-foreground">
+        {lock.released
+          ? t("Unlocked for this shift")
+          : lock.locked
+            ? t("Locked since {time}", { time: f.time(lock.lockAt) })
+            : t("Locks at {time}", { time: f.time(lock.lockAt) })}
+      </span>
+      {!lock.released ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <NativeSelect
+            aria-label={t("More time for {name}", { name: row.name })}
+            value={String(minutes)}
+            onChange={(e) => setMinutes(Number(e.target.value))}
+            className="h-8 w-24"
+          >
+            {EXTENSIONS.map((m) => (
+              <option key={m} value={m}>
+                {m < 60 ? t("{n} min", { n: m }) : t("{n} h", { n: m / 60 })}
+              </option>
+            ))}
+          </NativeSelect>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={change.isPending}
+            onClick={() => change.mutate({ action: "extend", minutes })}
+          >
+            <TimerIcon /> {t("Extend")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={change.isPending}
+            onClick={() => change.mutate({ action: "release" })}
+            aria-label={t("Unlock {name}", { name: row.name })}
+          >
+            <LockOpenIcon /> {t("Unlock")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TeamBoard({ slug, teams, canOverrideLock }: { slug: string; teams: Option[]; canOverrideLock: boolean }) {
+  const t = useT();
+  const [onlyMissing, setOnlyMissing] = useState(false);
   const me = useQuery({
     queryKey: keys.ops(slug, "attendance", "me"),
     queryFn: () => api<MyShiftDTO>(`/api/w/${slug}/attendance/me`),
@@ -372,9 +449,11 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
     refetchInterval: 60_000,
   });
   const f = useZonedFormat(tz);
-  const rows = board.data?.rows ?? [];
-  const count = (flag: BoardRowDTO["flags"][number]) => rows.filter((r) => r.flags.includes(flag)).length;
-  const present = rows.filter((r) => r.attendance).length;
+  const allRows = board.data?.rows ?? [];
+  const count = (flag: BoardRowDTO["flags"][number]) => allRows.filter((r) => r.flags.includes(flag)).length;
+  const present = allRows.filter((r) => r.attendance).length;
+  const rows = onlyMissing ? allRows.filter((r) => r.flags.includes("not_checked_in")) : allRows;
+  const showLock = canOverrideLock && allRows.some((r) => r.lock);
 
   return (
     <section aria-labelledby="board-title" className="grid gap-4">
@@ -387,14 +466,19 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
           <Input id="board-day" type="date" value={shownDay} onChange={(e) => setDay(e.target.value)} className="w-44" />
         </div>
         <TeamFilter teams={teams} value={teamId} onChange={setTeamId} />
+        <label className="flex items-center gap-2 pb-2 text-sm">
+          <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
+          {t("Only people who have not checked in")}
+        </label>
         <Button variant="outline" asChild>
           <a href={`/api/w/${slug}/attendance/export?from=${shownDay}&to=${shownDay}&teamId=${teamId}`} download>
             <DownloadIcon /> {t("Export CSV")}
           </a>
         </Button>
       </div>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatCard label={t("Present")} icon={UserCheckIcon} tone="success" value={present} />
+        <StatCard label={t("Not checked in")} icon={LogInIcon} tone="warning" value={count("not_checked_in")} />
         <StatCard label={t("Late")} icon={AlarmClockIcon} tone="warning" value={count("late")} />
         <StatCard label={t("Absent")} icon={UserXIcon} tone="danger" value={count("absent")} />
         <StatCard label={t("On break")} icon={CoffeeIcon} tone="info" value={count("on_break")} />
@@ -410,6 +494,7 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
                 <th className="p-2 text-start font-medium">{t("Out")}</th>
                 <th className="p-2 text-start font-medium">{t("Breaks")}</th>
                 <th className="p-2 text-start font-medium">{t("Flags")}</th>
+                {showLock ? <th className="p-2 text-start font-medium">{t("Post-shift lock")}</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -432,13 +517,24 @@ function TeamBoard({ slug, teams }: { slug: string; teams: Option[] }) {
                       ))}
                     </div>
                   </td>
+                  {showLock ? (
+                    <td className="p-2">
+                      <LockCell slug={slug} row={r} tz={tz} />
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <Empty>{board.isLoading ? t("Loading…") : t("Nobody is rostered or checked in on this day.")}</Empty>
+        <Empty>
+          {board.isLoading
+            ? t("Loading…")
+            : onlyMissing && allRows.length
+              ? t("Everyone on a shift right now has checked in.")
+              : t("Nobody is rostered or checked in on this day.")}
+        </Empty>
       )}
     </section>
   );

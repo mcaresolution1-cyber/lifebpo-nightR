@@ -22,6 +22,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (res.status === 401) {
     window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
   }
+  // 423: the post-shift lock is on; the shift gate shows the lock screen.
+  if (res.status === 423) window.dispatchEvent(new Event("teamhub:shift-locked"));
   if (!res.ok) throw new ApiError(data.error ?? "Something went wrong.", res.status);
   return data as T;
 }

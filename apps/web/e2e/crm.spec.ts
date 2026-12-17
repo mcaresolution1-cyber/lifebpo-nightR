@@ -3,7 +3,7 @@ import { PASSWORD, sidebar, userPage } from "./helpers";
 
 // Seeded Closer CRM (scripts/seed.ts): owner1 is the Super Admin, agent1-6 are closers, agent7-9 writers.
 const PIN = "582047";
-type List = { leads: { id: string; status: string; limited: boolean }[] };
+type List = { leads: { id: string; status: string; limited: boolean; writer: { id: string } | null }[] };
 
 async function unlock(page: Page) {
   await page.goto("/w/demo/crm");
@@ -161,9 +161,12 @@ test("every writer sees all closed deals read-only, with sensitive details hidde
 
   const all = (await list(owner, "closed")).leads.map((l) => l.id).sort();
   expect(all.length).toBeGreaterThan(0);
-  const seen = (await list(writer, "closed")).leads.map((l) => l.id);
+  const leads = (await list(writer, "closed")).leads;
+  const seen = leads.map((l) => l.id);
   expect([...seen].sort()).toEqual(all);
-  const id = seen[0]!; // first row in the writer's list
+  // A closed deal written by someone else (their own assigned deals keep the assigned writer's rights).
+  const me = ((await (await writer.request.get("/api/auth/get-session")).json()) as { user: { id: string } }).user.id;
+  const id = leads.find((l) => l.writer?.id !== me)!.id;
   const reveal = await writer.request.post(`/api/w/demo/crm/leads/${id}/actions`, { data: { action: "reveal", field: "ssn" } });
   expect(reveal.status()).toBe(403);
   expect((await writer.request.get(`/api/w/demo/crm/leads/${id}/dnc-link`)).status()).toBe(404);

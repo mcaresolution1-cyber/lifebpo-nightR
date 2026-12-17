@@ -98,9 +98,13 @@ describe("shifts and attendance", () => {
     const after = await attendanceBoard(lead.actor, { day: "2026-03-02" }, at(String(29 * 60)));
     expect(after.rows[0]!.flags).toContain("left_early");
 
-    // The next night nobody checked in: absent once the grace time passes.
+    // The next night nobody checked in: late (not checked in) once the grace time passes, absent once it ends.
     const nextNight = new Date(zonedInstant(TZ, "2026-03-03", 20 * 60 + 30).getTime());
-    expect((await attendanceBoard(lead.actor, { day: "2026-03-03" }, nextNight)).rows[0]!.flags).toContain("absent");
+    expect((await attendanceBoard(lead.actor, { day: "2026-03-03" }, nextNight)).rows[0]!.flags).toEqual(
+      expect.arrayContaining(["late", "not_checked_in"]),
+    );
+    const morning = new Date(zonedInstant(TZ, "2026-03-03", 29 * 60).getTime());
+    expect((await attendanceBoard(lead.actor, { day: "2026-03-03" }, morning)).rows[0]!.flags).toContain("absent");
 
     // Agents only see themselves; exports are audited and team leads may export their team.
     expect((await attendanceBoard(agent.actor, { day: "2026-03-02" })).rows.map((r) => r.userId)).toEqual([agent.user.id]);
