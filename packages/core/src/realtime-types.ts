@@ -103,7 +103,7 @@ export interface ConversationSummaryDTO {
   visibility: "PUBLIC" | "PRIVATE";
   isAnnouncement: boolean;
   purpose: string | null;
-  /** Emoji icon for channels and groups (null: the default icon). */
+  /** Business icon key for channels and groups (see CONVERSATION_ICONS; null: the default icon). */
   icon: string | null;
   /** Name colour key for channels and groups (null: picked from the id). */
   color: "teal" | "blue" | "indigo" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | null;

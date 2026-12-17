@@ -92,7 +92,7 @@ reminders keep their local time across daylight-saving changes.
 Activity stamps: the chat timeline shows who did what and when (hover the time for the full date): joins, adds,
 removals, renames, icon and colour changes, admin changes, pins, shared to-dos added or completed, notes created, polls
 closed and reminders set on a chat or message. A reminder stamp shows when it is due, never its text. Stamps are not
-counted as unread and never notify. Channel admins (and anyone in a group chat) can give the chat an emoji icon and a
+counted as unread and never notify. Channel admins (and anyone in a group chat) can give the chat a business icon (28 line icons such as Headset, Deals, Reports, Compliance) and a
 name colour under Details; channel and group names show bold in their colour in the sidebar and header.
 
 Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); TeamHub stores who joined

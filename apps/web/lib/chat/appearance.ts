@@ -1,4 +1,35 @@
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
+import {
+  AwardIcon,
+  BriefcaseIcon,
+  Building2Icon,
+  CalendarDaysIcon,
+  ChartColumnIcon,
+  CircleDollarSignIcon,
+  ClipboardListIcon,
+  ClockIcon,
+  FileTextIcon,
+  GlobeIcon,
+  GraduationCapIcon,
+  HandshakeIcon,
+  HeadsetIcon,
+  HeartPulseIcon,
+  LaptopIcon,
+  type LucideIcon,
+  MailIcon,
+  MegaphoneIcon,
+  PhoneIcon,
+  ReceiptIcon,
+  RocketIcon,
+  ScaleIcon,
+  ShieldCheckIcon,
+  StarIcon,
+  TargetIcon,
+  TrendingUpIcon,
+  UsersIcon,
+  WalletIcon,
+  WrenchIcon,
+} from "lucide-react";
 
 export type ConversationColor = NonNullable<ConversationSummaryDTO["color"]>;
 
@@ -70,3 +101,37 @@ export function conversationColor(c: Pick<ConversationSummaryDTO, "id" | "kind" 
   for (const ch of c.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return COLORS[h % COLORS.length]!;
 }
+
+/** The business icons a channel or group can use, in picker order. Keys match CONVERSATION_ICONS on the server. */
+export const ICON_STYLE: Record<string, { label: string; icon: LucideIcon }> = {
+  briefcase: { label: "Briefcase", icon: BriefcaseIcon },
+  building: { label: "Office", icon: Building2Icon },
+  headset: { label: "Headset", icon: HeadsetIcon },
+  phone: { label: "Phone", icon: PhoneIcon },
+  megaphone: { label: "Announcements", icon: MegaphoneIcon },
+  users: { label: "Team", icon: UsersIcon },
+  handshake: { label: "Deals", icon: HandshakeIcon },
+  target: { label: "Targets", icon: TargetIcon },
+  chart: { label: "Reports", icon: ChartColumnIcon },
+  trending: { label: "Growth", icon: TrendingUpIcon },
+  dollar: { label: "Finance", icon: CircleDollarSignIcon },
+  wallet: { label: "Payroll", icon: WalletIcon },
+  receipt: { label: "Billing", icon: ReceiptIcon },
+  shield: { label: "Compliance", icon: ShieldCheckIcon },
+  scale: { label: "Legal", icon: ScaleIcon },
+  heart: { label: "Health", icon: HeartPulseIcon },
+  clipboard: { label: "Tasks", icon: ClipboardListIcon },
+  calendar: { label: "Schedule", icon: CalendarDaysIcon },
+  clock: { label: "Shifts", icon: ClockIcon },
+  file: { label: "Documents", icon: FileTextIcon },
+  mail: { label: "Email", icon: MailIcon },
+  laptop: { label: "IT", icon: LaptopIcon },
+  wrench: { label: "Support", icon: WrenchIcon },
+  graduation: { label: "Training", icon: GraduationCapIcon },
+  award: { label: "Recognition", icon: AwardIcon },
+  globe: { label: "Global", icon: GlobeIcon },
+  rocket: { label: "Launch", icon: RocketIcon },
+  star: { label: "Priority", icon: StarIcon },
+};
+
+export const ICONS = Object.keys(ICON_STYLE);

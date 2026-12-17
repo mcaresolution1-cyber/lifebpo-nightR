@@ -56,19 +56,21 @@ async function stamps(actor: Parameters<typeof listMessages>[0], conversationId:
 describe("channel and group icon and colour", () => {
   it("channel admins set them; members and DMs cannot; each change is stamped", async () => {
     const { owner, a, b, c, channel } = await setup();
-    await expect(setConversationAppearance(a, channel.id, { icon: "🚀" })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(setConversationAppearance(owner, channel.id, { icon: "rocket" })).rejects.toMatchObject({ code: "INVALID" });
+    await expect(setConversationAppearance(a, channel.id, { icon: "headset" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Only the listed business icons: no emoji, no made-up names.
+    await expect(setConversationAppearance(owner, channel.id, { icon: "🚀" })).rejects.toMatchObject({ code: "INVALID" });
+    await expect(setConversationAppearance(owner, channel.id, { icon: "unicorn" })).rejects.toMatchObject({ code: "INVALID" });
     await expect(setConversationAppearance(owner, channel.id, { color: "beige" })).rejects.toMatchObject({ code: "INVALID" });
-    await setConversationAppearance(owner, channel.id, { icon: "🚀", color: "violet" });
+    await setConversationAppearance(owner, channel.id, { icon: "headset", color: "violet" });
     const s = await getConversationSummary(a, channel.id);
-    expect(s).toMatchObject({ icon: "🚀", color: "violet" });
+    expect(s).toMatchObject({ icon: "headset", color: "violet" });
     const list = await stamps(b, channel.id);
     expect(list.slice(-2)).toEqual([
-      { body: expect.stringMatching(/set the channel icon to 🚀$/), type: "icon" },
+      { body: expect.stringMatching(/set the channel icon to Headset\.$/), type: "icon" },
       { body: expect.stringMatching(/changed the channel colour to violet\.$/), type: "color" },
     ]);
     // Unchanged values add no stamp; clearing does.
-    await setConversationAppearance(owner, channel.id, { icon: "🚀" });
+    await setConversationAppearance(owner, channel.id, { icon: "headset" });
     await setConversationAppearance(owner, channel.id, { icon: null });
     expect((await stamps(b, channel.id)).slice(-1)[0]).toMatchObject({
       type: "icon",
@@ -78,10 +80,10 @@ describe("channel and group icon and colour", () => {
 
     // Anyone in a group chat can style it; DMs have no icon.
     const group = await openDirectConversation(owner, [b.userId, c.userId]);
-    await setConversationAppearance(c, group.id, { icon: "👩🏽‍💻", color: "green" });
-    expect(await getConversationSummary(b, group.id)).toMatchObject({ icon: "👩🏽‍💻", color: "green" });
+    await setConversationAppearance(c, group.id, { icon: "laptop", color: "green" });
+    expect(await getConversationSummary(b, group.id)).toMatchObject({ icon: "laptop", color: "green" });
     const dm = await openDirectConversation(a, [b.userId]);
-    await expect(setConversationAppearance(a, dm.id, { icon: "🙂" })).rejects.toMatchObject({ code: "INVALID" });
+    await expect(setConversationAppearance(a, dm.id, { icon: "briefcase" })).rejects.toMatchObject({ code: "INVALID" });
     // Stamps never count as unread.
     expect((await getConversationSummary(b, channel.id)).unread).toBe(0);
   });
