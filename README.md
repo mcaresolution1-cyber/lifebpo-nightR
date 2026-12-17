@@ -196,9 +196,11 @@ The development seed creates a CRM with fake data; every seeded CRM account uses
 
 ## Activity monitoring (transparent, opt-in per person)
 
-Off until the workspace owner turns it on (Attendance → Breaks and monitoring). It is built to be seen, never hidden:
+Off until the Owner, an Admin or HR turns it on (Attendance → Breaks and monitoring; who may is the
+`monitoring.manage` row of the permission matrix). HR sets it for the roles below Admin; whether Admins or HR are
+monitored, and whether Admins may open screenshots, stay with the Owner and Admins. It is built to be seen, never hidden:
 
-- **Consent first.** Everyone in a monitored role (chosen by the owner; all locations) is shown the terms and picks
+- **Consent first.** Everyone in a monitored role (chosen in the policy; all locations) is shown the terms and picks
   "I agree" or "I don't agree"; the decision is kept with time, IP and browser, and cannot be edited. Anyone who
   declines can still clock in; nothing is captured and their manager sees that they declined. Consent can be
   withdrawn at any time, and changing what is captured, how long it is kept or who may open it asks everyone again.
@@ -215,6 +217,37 @@ Off until the workspace owner turns it on (Attendance → Breaks and monitoring)
 - **Storage.** Screenshots are encrypted with `CRM_ENCRYPTION_KEY` (so monitoring cannot be turned on without it),
   served through one-minute links bound to the viewer, kept out of chat, search and notifications, and deleted by the
   worker after the retention period (30 days by default).
+
+## HR role, shift check-in and the post-shift lock
+
+**HR** is a workspace role between Admin and Head of Department, for people operations. What it may do comes from the
+permission matrix (Admin console → Permissions has an HR column like every other role), and its defaults are narrow:
+
+- `attendance.manage` (all): shifts, the weekly roster (one person or many at once), the Team board, break types and
+  the attendance export; `monitoring.manage`: the Breaks and monitoring policy; `shift.lock.override`: extend or lift
+  someone's post-shift lock. Chat basics as for a Manager. Nothing else: no CRM (that still needs a CRM access key),
+  no member, permission, security, audit, analytics or integration settings, and HR is not counted in "Manager or
+  above" workflow approval steps. Any of this can be widened or narrowed from the matrix.
+- HR covers Head of Department, Manager, Team Lead and Agent. Owners' and Admins' shifts, roster days, attendance and
+  monitoring are only changed by an Owner or Admin (the server refuses it, and HR's Team board leaves them out).
+- Only an Owner or Admin can make someone HR (Admin console → Members and invites; audited as `member.role_changed`).
+- Every HR action is in the audit log: `shift.created`/`updated`/`archived`, `roster.updated`,
+  `monitoring.policy_changed`, `shift.lock_extended`, `shift.lock_released`.
+
+**Check-in reminder.** At the start of each rostered shift, everyone below Admin (HR included) who has not checked in
+gets "Your shift starts now — check in to access TeamHub." in the app (a bar with a Check in button), by Web Push when
+the app is closed, and by email when `SMTP_URL` is set. Once the shift's grace time has passed (15 minutes by default,
+set per shift under Attendance → Shifts) they are reminded again and the Team board shows them as **Late** and **Not
+checked in**; after the shift ends without a check-in they show as **Absent**. The worker checks every minute and sends
+each reminder once; checking in clears the bar and the reminders. The Team board has a "Not checked in" count and a
+filter for exactly those people. Do Not Disturb does not hold these back.
+
+**Post-shift lock.** One hour after a rostered shift ends, anyone below Admin who is still checked in sees a full-screen
+lock ("Your shift ended at … Access is locked. Contact HR/your admin if you need more time.") with Check out and Sign
+out. The server refuses every other request (HTTP 423) and every chat or note write, so the lock is not only visual.
+Checking out ends it. HR, Admins and the Owner see each person's lock time on the Team board and can **Extend** it (30
+minutes to 4 hours) or **Unlock** it for the rest of that shift; both are audited and the person is told. Owners and
+Admins are never locked, and people who check out on time never see it.
 
 ## Sign-in rules
 
@@ -300,8 +333,8 @@ pnpm dev
 ```
 
 `pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
-on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker only handles notifications. The seed creates workspace `demo` with 37
-fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hod1`, `manager1`,
+on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker only handles notifications. The seed creates workspace `demo` with 38
+fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hr1`, `hod1`, `manager1`,
 `teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`. Without `SMTP_URL`, emails are printed to the dev
 server log. To see realtime chat, sign in as two people in two browser profiles (or a normal and a private window).
 

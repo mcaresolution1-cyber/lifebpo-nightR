@@ -11,6 +11,7 @@ import {
   ipAllowed,
   listConversationIdsForUser,
   loadActorById,
+  assertNotShiftLocked,
   markDelivered,
   markRead,
   sendMessage,
@@ -205,6 +206,7 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
       guard("message:send", async (input, ack) => {
         if (typeof ack !== "function") return;
         const actor = await actorFor(socket, String(input?.conversationId ?? ""));
+        await assertNotShiftLocked(actor); // the post-shift lock stops chatting too
         const message = await sendMessage(actor, input);
         ack({ ok: true, data: message });
       }),
@@ -297,6 +299,7 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
         const noteId = String(input?.noteId ?? "");
         const conversationId = await noteConversation(noteId);
         const actor = await actorFor(socket, conversationId);
+        await assertNotShiftLocked(actor);
         const { state } = await getNoteState(actor, noteId);
         socket.data.openNotes.set(noteId, conversationId);
         await socket.join(noteRoom(noteId));
@@ -317,7 +320,9 @@ export async function createRealtimeServer(opts: RealtimeOptions) {
         const conversationId = socket.data.openNotes.get(noteId);
         if (!conversationId) throw new DomainError("Open the note first.", "INVALID");
         // Membership is checked again on every edit (appendNoteUpdate → loadNote).
-        await appendNoteUpdate(await actorFor(socket, conversationId), noteId, input.update);
+        const actor = await actorFor(socket, conversationId);
+        await assertNotShiftLocked(actor);
+        await appendNoteUpdate(actor, noteId, input.update);
         socket.to(noteRoom(noteId)).emit("note:update", { noteId, update: input.update });
         if (typeof ack === "function") ack({ ok: true, data: null });
       }),

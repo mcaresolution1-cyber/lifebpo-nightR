@@ -4,7 +4,7 @@ import { type MonitoringPolicy, prisma, type Role } from "@teamhub/db";
 import { z } from "zod";
 import { workedMinutes } from "./attendance";
 import { appendAudit } from "./audit";
-import { type Actor, scopeOf } from "./context";
+import { type Actor, can, scopeOf } from "./context";
 import { crmConfigured, decryptBytes, encryptBytes, safeEqual, signValue } from "./crm/crypto";
 import { sniffImage } from "./crm/files";
 import { conflict, forbidden, invalid, notFound } from "./errors";
@@ -22,6 +22,7 @@ import type {
   ViewRecordDTO,
 } from "./monitoring-types";
 import { notifyUser } from "./notifications";
+import { isProtectedRole, PROTECTED_ROLES, ROLE_RANK } from "./permissions";
 import { peopleInScope } from "./scope";
 import { addDays, DAY_RE, localDay, zonedInstant } from "./zoned";
 
@@ -70,18 +71,35 @@ const policyInput = z.object({
   retentionDays: z.number().int().min(1).max(365),
   rawAccessLeads: z.boolean(),
   rawAccessAdmins: z.boolean(),
-  monitoredRoles: z.array(z.enum(["ADMIN", "HOD", "MANAGER", "TEAM_LEAD", "AGENT"])).min(1, "Choose who is monitored."),
+  monitoredRoles: z.array(z.enum(["ADMIN", "HR", "HOD", "MANAGER", "TEAM_LEAD", "AGENT"])).min(1, "Choose who is monitored."),
 });
 
-/** Only the owner (the Super Admin) sets the policy. Any change people agreed to asks everyone again. */
+/** Roles whose monitoring this actor may not change: Owner and Admin, and for HR also HR itself. */
+export function lockedMonitoringRoles(actor: Actor): Role[] {
+  if (isProtectedRole(actor.role)) return [];
+  return (["ADMIN", "HR", "HOD", "MANAGER", "TEAM_LEAD", "AGENT"] as Role[]).filter(
+    (r) => PROTECTED_ROLES.has(r) || ROLE_RANK[r] <= ROLE_RANK[actor.role],
+  );
+}
+
+/**
+ * Who sets the policy comes from the permission matrix (monitoring.manage: Owner, Admin and HR by default). HR
+ * configures it for the roles below Admin; whether Admins (or HR) are monitored, and whether Admins may open
+ * screenshots, stay with the Owner and Admins. Any change people agreed to asks everyone again.
+ */
 export async function updateMonitoringPolicy(actor: Actor, input: unknown): Promise<MonitoringPolicyDTO> {
-  if (actor.role !== "OWNER") throw forbidden("Only the workspace owner can change the monitoring policy.");
+  if (!can(actor, "monitoring.manage")) throw forbidden("You cannot change the monitoring policy.");
   const p = policyInput.safeParse(input);
   if (!p.success) throw invalid(p.error.issues[0]?.message ?? "Invalid policy.");
   if (p.data.enabled && !crmConfigured())
     throw invalid("Set CRM_ENCRYPTION_KEY on the server first: screenshots are stored encrypted with it.");
   const before = await monitoringPolicy(actor.workspaceId);
   const d = p.data;
+  for (const role of lockedMonitoringRoles(actor))
+    if (d.monitoredRoles.includes(role as never) !== before.monitoredRoles.includes(role))
+      throw forbidden("Only an Owner or Admin can change whether Admins or HR are monitored.");
+  if (!isProtectedRole(actor.role) && d.rawAccessAdmins !== before.rawAccessAdmins)
+    throw forbidden("Only an Owner or Admin can change whether Admins may open screenshots.");
   const termsChanged =
     d.captureMinutes !== before.captureMinutes ||
     d.idleMinutes !== before.idleMinutes ||
@@ -477,6 +495,13 @@ async function mayOpenRaw(actor: Actor, subjectId: string): Promise<boolean> {
     (actor.role === "ADMIN" && policy.rawAccessAdmins) ||
     (LEAD_ROLES.includes(actor.role) && policy.rawAccessLeads);
   if (!allowed) return false;
+  if (!isProtectedRole(actor.role)) {
+    const subject = await prisma.workspaceMember.findFirst({
+      where: { workspaceId: actor.workspaceId, userId: subjectId },
+      select: { role: true },
+    });
+    if (!subject || isProtectedRole(subject.role)) return false;
+  }
   const scope = await peopleInScope(actor, "attendance.manage");
   return scope === "all" || scope.has(subjectId);
 }
@@ -579,7 +604,7 @@ async function membersInScope(actor: Actor, teamId: string | null) {
     where: {
       workspaceId: actor.workspaceId,
       status: "ACTIVE",
-      role: { not: "GUEST" },
+      role: { notIn: isProtectedRole(actor.role) ? ["GUEST"] : ["GUEST", ...PROTECTED_ROLES] },
       ...(teamId ? { user: { teamMemberships: { some: { teamId } } } } : {}),
     },
     include: { user: { select: { name: true } } },

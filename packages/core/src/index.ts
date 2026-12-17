@@ -41,6 +41,7 @@ export * from "./csv";
 export * from "./retention";
 export * from "./zoned";
 export * from "./attendance";
+export * from "./shift-gate";
 export * from "./targets";
 export * from "./workflows";
 export * from "./outbound";

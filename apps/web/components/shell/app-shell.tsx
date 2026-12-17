@@ -1,6 +1,7 @@
 "use client";
 
 import { NotificationsPrompt } from "./notifications-prompt";
+import { CheckInBar } from "./shift-gate";
 import type { ConversationSummaryDTO } from "@teamhub/core/realtime-types";
 import type { Role } from "@teamhub/db";
 import {
@@ -75,6 +76,7 @@ export function AppShell({
   permissions,
   inviteRoles,
   conversations,
+  timeZone,
   children,
 }: {
   workspaces: ShellWorkspace[];
@@ -85,6 +87,8 @@ export function AppShell({
   permissions: ShellPermissions;
   inviteRoles: { value: Role; label: string }[];
   conversations: ConversationSummaryDTO[];
+  /** The workspace's time zone (shift times are shown in it). */
+  timeZone: string;
   children: ReactNode;
 }) {
   const t = useT();
@@ -282,6 +286,7 @@ export function AppShell({
           </div>
         </div>
         <MonitoringBar slug={current.slug} />
+        <CheckInBar slug={current.slug} timeZone={timeZone} />
         <NotificationsPrompt slug={current.slug} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}

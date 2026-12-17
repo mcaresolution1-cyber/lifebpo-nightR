@@ -9,6 +9,7 @@ import {
   CrownIcon,
   FilePenLineIcon,
   HandshakeIcon,
+  IdCardIcon,
   type LucideIcon,
   PhoneCallIcon,
   PhoneIncomingIcon,
@@ -29,6 +30,7 @@ import { StatusPill, type Tone } from "./status-pill";
 export const ROLE_STYLE: Record<Role, { tone: Tone; icon: LucideIcon }> = {
   OWNER: { tone: "warning", icon: CrownIcon },
   ADMIN: { tone: "highlight", icon: ShieldCheckIcon },
+  HR: { tone: "success", icon: IdCardIcon },
   HOD: { tone: "info", icon: Building2Icon },
   MANAGER: { tone: "primary", icon: UsersRoundIcon },
   TEAM_LEAD: { tone: "primary", icon: UserCogIcon },

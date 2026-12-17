@@ -116,6 +116,8 @@ model Verification {
 enum Role {
   OWNER
   ADMIN
+  /// People operations: shifts, roster, attendance and the monitoring policy for everyone below Admin.
+  HR
   HOD
   MANAGER
   TEAM_LEAD
@@ -827,8 +829,8 @@ model Shift {
   /// Minutes after local midnight.
   startMinute  Int
   endMinute    Int
-  /// Minutes after the start before a check-in counts as late.
-  graceMinutes Int           @default(10)
+  /// Minutes after the start before a check-in counts as late (and the late check-in reminder is sent).
+  graceMinutes Int           @default(15)
   /// Break time allowed per shift, in minutes.
   breakMinutes Int           @default(60)
   archivedAt   DateTime?
@@ -859,27 +861,47 @@ model RosterEntry {
 
 /// One check-in for one (local) working day. The shift's times are copied so later roster edits keep history.
 model Attendance {
-  id          String            @id @default(uuid(7)) @db.Uuid
-  workspaceId String            @db.Uuid
-  userId      String
-  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  date        DateTime          @db.Date
-  shiftId     String?           @db.Uuid
-  shiftName   String?
-  shiftStart  DateTime?
-  shiftEnd    DateTime?
-  checkInAt   DateTime
-  checkOutAt  DateTime?
-  lateMinutes Int               @default(0)
+  id                String            @id @default(uuid(7)) @db.Uuid
+  workspaceId       String            @db.Uuid
+  userId            String
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date              DateTime          @db.Date
+  shiftId           String?           @db.Uuid
+  shiftName         String?
+  shiftStart        DateTime?
+  shiftEnd          DateTime?
+  checkInAt         DateTime
+  checkOutAt        DateTime?
+  lateMinutes       Int               @default(0)
   /// Set by the person or a manager, e.g. why they were late.
-  note        String            @default("")
-  breaks      AttendanceBreak[]
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  note              String            @default("")
+  /// The post-shift lock (an hour after the shift ends) moved later by HR or an admin.
+  lockExtendedUntil DateTime?
+  /// The post-shift lock lifted for this shift by HR or an admin.
+  lockReleasedAt    DateTime?
+  lockReleasedById  String?
+  breaks            AttendanceBreak[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   @@unique([workspaceId, userId, date])
   @@index([workspaceId, date])
   @@map("attendance")
+}
+
+/// Shift notices already sent (shift start, late check-in), one of each per person per working day.
+model ShiftNotice {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  userId      String
+  date        DateTime @db.Date
+  /// "check_in" at shift start, "late" after the grace time.
+  kind        String
+  sentAt      DateTime @default(now())
+
+  @@unique([workspaceId, userId, date, kind])
+  @@index([sentAt])
+  @@map("shift_notices")
 }
 
 model AttendanceBreak {
