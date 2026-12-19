@@ -85,8 +85,11 @@ export interface LeadSummaryDTO {
   closer: PersonRef;
   writer: PersonRef | null;
   teamName: string | null;
+  /** Primary carrier (the product's dropdown label). */
   carrier: string | null;
   plan: string | null;
+  /** Backup carrier, recorded only; null when none. */
+  backupCarrier: string | null;
   monthlyPremiumCents: number | null;
   faceAmountCents: number | null;
   followUpAt: string | null;

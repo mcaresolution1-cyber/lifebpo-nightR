@@ -185,13 +185,19 @@ to key entry at once, and the key plus a new PIN open the CRM immediately.
 - **Data protection:** SSN, date of birth, medical notes, routing and account numbers and the DNC screenshots are
   encrypted at rest (AES-256-GCM) with `CRM_ENCRYPTION_KEY`, shown masked, and revealed field by field (logged). Chat
   cards, notifications and logs carry only the Lead ID, closer, carrier and premium, never client data.
+- **Primary and backup carrier:** section 6 of the application has a required **Primary carrier** list and an
+  optional **Backup carrier** list (default "No backup carrier"). The backup is recorded only: it opens no other
+  questions and cannot be the same product as the primary. Both show in the lead drawer, the lead list search, and
+  the CSV ("Primary carrier", "Backup carrier") and PDF exports; chat cards show the primary only. Every workspace
+  starts with the legacy CRM's ten products (Citizens/CICA Life, GTL, Transamerica, American-Amicable, Mutual of
+  Omaha) in the legacy order; admins add, rename or switch off products under CRM Settings → Carriers.
 - **Chat and leaderboard:** pick a private channel under CRM Settings to get a card for each new application and
   each closed deal. The CRM leaderboard ranks closers by deals closed, then premium (today, week, month or a range).
 
 **Set up:** `CRM_ENCRYPTION_KEY` must be in `.env` (`openssl rand -hex 32`; `setup-server.sh` adds one). **Back it up
 with your database backups**: without it, encrypted client data cannot be read. To rotate, move the old key to
 `CRM_ENCRYPTION_KEY_PREVIOUS` and set a new one. Then the workspace owner opens Admin console → Closer CRM →
-"Become the CRM Super Admin", uses the code shown there, and adds carriers, plans and people from inside the CRM.
+"Become the CRM Super Admin", uses the code shown there, and adds people (and any carriers beyond the standard ten) from inside the CRM.
 The development seed creates a CRM with fake data; every seeded CRM account uses PIN `582047`.
 
 ## Activity monitoring (transparent, opt-in per person)

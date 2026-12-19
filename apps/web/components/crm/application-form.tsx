@@ -263,7 +263,14 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   const today = new Date().toISOString().slice(0, 10);
   const age = typed.dob !== undefined ? ageOn(typed.dob, today) : serverAge;
 
-  const plans = carriers.data?.find((c) => c.id === form.plan.carrierId)?.plans ?? [];
+  // Every active product of every carrier, in the configured order: the Primary and Backup carrier lists.
+  const products = useMemo(
+    () =>
+      (carriers.data ?? [])
+        .flatMap((c) => c.plans.map((x) => ({ ...x, carrierId: c.id })))
+        .sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)),
+    [carriers.data],
+  );
 
   async function submit() {
     const m = missingForSubmit(form, secretsForCheck, !!dnc, known);
@@ -764,41 +771,54 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
         </Section>
 
         <Section n={6}>
-          <Field label="Carrier" path="plan.carrierId" required error={err("plan.carrierId", !form.plan.carrierId, "Required")}>
+          <p className="text-sm text-muted-foreground sm:col-span-2" data-testid="carrier-note">
+            The primary carrier opens its complete application packet. The backup carrier is recorded as an option only and does
+            not create another form.
+          </p>
+          <Field label="Primary carrier" path="plan.planId" required error={err("plan.planId", !form.plan.planId, "Required")}>
             {(p) => (
               <NativeSelect
                 {...p}
-                value={form.plan.carrierId}
-                onChange={(e) => update((f) => ((f.plan.carrierId = e.target.value), (f.plan.planId = ""), f))}
+                value={form.plan.planId}
+                onChange={(e) =>
+                  update((f) => {
+                    const x = products.find((y) => y.id === e.target.value);
+                    f.plan.planId = x?.id ?? "";
+                    f.plan.carrierId = x?.carrierId ?? "";
+                    f.plan.planType = x?.planType ?? "";
+                    if (f.plan.backupPlanId === f.plan.planId) f.plan.backupPlanId = "";
+                    return f;
+                  })
+                }
               >
-                <option value="">{carriers.isLoading ? "Loading…" : "Choose a carrier…"}</option>
-                {carriers.data?.map((x) => (
+                <option value="">{carriers.isLoading ? "Loading…" : "Choose a primary carrier…"}</option>
+                {products.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.name}
+                    {x.label}
                   </option>
                 ))}
               </NativeSelect>
             )}
           </Field>
-          <Field label="Plan / product" path="plan.planId" required error={err("plan.planId", !form.plan.planId, "Required")}>
+          <Field
+            label="Backup carrier"
+            path="plan.backupPlanId"
+            error={err(
+              "plan.backupPlanId",
+              !!form.plan.backupPlanId && form.plan.backupPlanId === form.plan.planId,
+              "Choose a different carrier from the primary",
+            )}
+          >
             {(p) => (
               <NativeSelect
                 {...p}
-                value={form.plan.planId}
-                disabled={!form.plan.carrierId}
-                onChange={(e) =>
-                  update((f) => {
-                    f.plan.planId = e.target.value;
-                    const pt = plans.find((x) => x.id === e.target.value)?.planType;
-                    if (pt && !f.plan.planType) f.plan.planType = pt;
-                    return f;
-                  })
-                }
+                value={form.plan.backupPlanId}
+                onChange={(e) => update((f) => ((f.plan.backupPlanId = e.target.value), f))}
               >
-                <option value="">{form.plan.carrierId ? "Choose a plan…" : "Choose a carrier first"}</option>
-                {plans.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
+                <option value="">No backup carrier</option>
+                {products.map((x) => (
+                  <option key={x.id} value={x.id} disabled={x.id === form.plan.planId}>
+                    {x.label}
                   </option>
                 ))}
               </NativeSelect>
@@ -812,7 +832,7 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
                 onChange={(e) => update((f) => ((f.plan.planType = e.target.value), f))}
               >
                 <option value="">Choose…</option>
-                {[...new Set([...PLAN_TYPES, ...plans.map((x) => x.planType).filter(Boolean)])].map((x) => (
+                {[...new Set([...PLAN_TYPES, ...products.map((x) => x.planType).filter(Boolean)])].map((x) => (
                   <option key={x}>{x}</option>
                 ))}
               </NativeSelect>

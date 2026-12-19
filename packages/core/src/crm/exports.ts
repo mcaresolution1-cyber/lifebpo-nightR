@@ -3,7 +3,7 @@ import { z } from "zod";
 import { appendAudit } from "../audit";
 import { csvRow } from "../csv";
 import { forbidden, invalid, notFound } from "../errors";
-import { type CrmActor, crmSettings } from "./access";
+import { type CrmActor, crmSettings, productLabel } from "./access";
 import { decryptJson } from "./crypto";
 import { emptySecrets, leadFormSchema, type LeadSecrets, SECTION_TITLES, secretsSchema } from "./form";
 import { leadRights } from "./leads";
@@ -14,8 +14,13 @@ const include = {
   writer: { select: { name: true } },
   team: { select: { name: true } },
   carrier: { select: { name: true } },
-  plan: { select: { name: true } },
+  plan: { select: { name: true, carrier: { select: { name: true } } } },
+  backupPlan: { select: { name: true, carrier: { select: { name: true } } } },
 } as const;
+
+type ProductRef = { name: string; carrier: { name: string } } | null;
+const label = (p: ProductRef, carrier?: { name: string } | null) =>
+  p ? productLabel(p.carrier.name, p.name) : (carrier?.name ?? "");
 
 const last4 = (v: string) => (v ? `****${v.slice(-4)}` : "");
 
@@ -67,8 +72,8 @@ export async function exportLeadsCsv(
     "State",
     "ZIP",
     "Smoker",
-    "Carrier",
-    "Plan",
+    "Primary carrier",
+    "Backup carrier",
     "Plan type",
     "Face amount",
     "Monthly premium",
@@ -102,8 +107,8 @@ export async function exportLeadsCsv(
         f.customer.state,
         f.customer.zip,
         f.customer.smoker,
-        l.carrier?.name ?? "",
-        l.plan?.name ?? "",
+        label(l.plan, l.carrier),
+        label(l.backupPlan),
         f.plan.planType,
         l.faceAmountCents != null ? (l.faceAmountCents / 100).toFixed(2) : "",
         l.monthlyPremiumCents != null ? (l.monthlyPremiumCents / 100).toFixed(2) : "",
@@ -195,8 +200,8 @@ export async function exportLeadPdf(actor: CrmActor, id: string, now = new Date(
     [
       `6. ${SECTION_TITLES[5]}`,
       [
-        ["Carrier", l.carrier?.name ?? ""],
-        ["Plan / product", l.plan?.name ?? ""],
+        ["Primary carrier", label(l.plan, l.carrier)],
+        ["Backup carrier", label(l.backupPlan) || "No backup carrier"],
         ["Plan type", f.plan.planType],
         ["Face amount", money(l.faceAmountCents)],
         ["Monthly premium", money(l.monthlyPremiumCents)],

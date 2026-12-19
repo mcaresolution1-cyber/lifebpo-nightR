@@ -655,22 +655,104 @@ export interface CarrierDTO {
   id: string;
   name: string;
   active: boolean;
-  plans: { id: string; name: string; planType: string; active: boolean }[];
+  /** The carrier's products. `label` is what the Primary and Backup carrier dropdowns show. */
+  plans: { id: string; name: string; label: string; planType: string; active: boolean; sort: number }[];
+}
+
+/**
+ * The legacy CRM's carrier list (step "03 Carriers"), in its order and with its exact labels. Each entry is one
+ * product of a carrier; its label is the product name. Added to a workspace once; admins can add, rename or switch
+ * off products afterwards in CRM Settings.
+ */
+export const STANDARD_CARRIERS: readonly { carrier: string; products: readonly [label: string, planType: string][] }[] = [
+  {
+    carrier: "Citizens/CICA Life",
+    products: [
+      ["Citizens/CICA Life Standard (Level)", "Level"],
+      ["Citizens/CICA Life Guaranteed Issue (Graded)", "Graded"],
+    ],
+  },
+  { carrier: "GTL", products: [["GTL Graded Benefit (Graded)", "Graded"]] },
+  {
+    carrier: "Transamerica",
+    products: [
+      ["Transamerica FE Express Solution (Level)", "Level"],
+      ["Transamerica Graded Express Solution (Graded)", "Graded"],
+    ],
+  },
+  {
+    carrier: "American-Amicable",
+    products: [
+      ["American-Amicable: Senior Choice Immediate Death Benefit Plan (Level)", "Level"],
+      ["American-Amicable: Senior Choice Graded Death Benefit Plan (Graded)", "Graded"],
+      ["American-Amicable: Senior Choice Return of Premium Benefit Plan (ROP)", "ROP"],
+    ],
+  },
+  {
+    carrier: "Mutual of Omaha",
+    products: [
+      ["Mutual of Omaha: Living Promise Level Benefit Plan (Level)", "Level"],
+      ["Mutual of Omaha: Living Promise Graded Benefit Plan (Graded)", "Graded"],
+    ],
+  },
+];
+
+/** A product's name in the carrier dropdowns: its own name when it already names the carrier, else "Carrier — Product". */
+export const productLabel = (carrier: string, plan: string) =>
+  plan.toLowerCase().startsWith(carrier.toLowerCase()) ? plan : `${carrier} — ${plan}`;
+
+/** Adds the standard carrier list to a workspace the first time its carriers are needed (never again after that). */
+export async function ensureStandardCarriers(workspaceId: string): Promise<void> {
+  const settings = await prisma.crmSettings.upsert({ where: { workspaceId }, create: { workspaceId }, update: {} });
+  if (settings.carriersSeeded) return;
+  await prisma.$transaction(async (tx) => {
+    const claimed = await tx.crmSettings.updateMany({
+      where: { workspaceId, carriersSeeded: false },
+      data: { carriersSeeded: true },
+    });
+    if (claimed.count !== 1) return; // another request got here first
+    const top = await tx.crmPlan.aggregate({ where: { carrier: { workspaceId } }, _max: { sort: true } });
+    let sort = (top._max.sort ?? 0) + 1;
+    for (const { carrier, products } of STANDARD_CARRIERS) {
+      const c = await tx.crmCarrier.upsert({
+        where: { workspaceId_name: { workspaceId, name: carrier } },
+        create: { workspaceId, name: carrier },
+        update: {},
+      });
+      for (const [name, planType] of products)
+        await tx.crmPlan.upsert({
+          where: { carrierId_name: { carrierId: c.id, name } },
+          create: { carrierId: c.id, name, planType, sort: sort++ },
+          update: {},
+        });
+    }
+  });
 }
 
 export async function listCarriers(actor: CrmActor, opts: { includeInactive?: boolean } = {}): Promise<CarrierDTO[]> {
+  await ensureStandardCarriers(actor.workspaceId);
   const all = opts.includeInactive && isAdminRole(actor.crm.role);
   const rows = await prisma.crmCarrier.findMany({
     where: { workspaceId: actor.workspaceId, ...(all ? {} : { active: true }) },
-    include: { plans: { where: all ? {} : { active: true }, orderBy: { name: "asc" } } },
+    include: { plans: { where: all ? {} : { active: true }, orderBy: [{ sort: "asc" }, { name: "asc" }] } },
     orderBy: { name: "asc" },
   });
-  return rows.map((c) => ({
-    id: c.id,
-    name: c.name,
-    active: c.active,
-    plans: c.plans.map((p) => ({ id: p.id, name: p.name, planType: p.planType, active: p.active })),
-  }));
+  const firstSort = (c: (typeof rows)[number]) => c.plans[0]?.sort ?? Number.MAX_SAFE_INTEGER;
+  return rows
+    .sort((a, b) => firstSort(a) - firstSort(b) || a.name.localeCompare(b.name))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      active: c.active,
+      plans: c.plans.map((p) => ({
+        id: p.id,
+        name: p.name,
+        label: productLabel(c.name, p.name),
+        planType: p.planType,
+        active: p.active,
+        sort: p.sort,
+      })),
+    }));
 }
 
 const nameField = z.string().trim().min(1, "Enter a name.").max(80);
@@ -714,7 +796,14 @@ export async function savePlan(actor: CrmActor, input: unknown, id?: string) {
       const c =
         d.carrierId && (await prisma.crmCarrier.findFirst({ where: { id: d.carrierId, workspaceId: actor.workspaceId } }));
       if (!c) throw invalid("Choose a carrier.");
-      await prisma.crmPlan.create({ data: { carrierId: c.id, name: d.name, planType: d.planType ?? "" } });
+      // New products go to the end of the dropdown.
+      const top = await prisma.crmPlan.aggregate({
+        where: { carrier: { workspaceId: actor.workspaceId } },
+        _max: { sort: true },
+      });
+      await prisma.crmPlan.create({
+        data: { carrierId: c.id, name: d.name, planType: d.planType ?? "", sort: (top._max.sort ?? 0) + 1 },
+      });
     }
   } catch (e) {
     if (e instanceof DomainError) throw e;
