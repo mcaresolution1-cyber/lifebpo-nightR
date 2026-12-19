@@ -1397,6 +1397,8 @@ model CrmSettings {
   /// Restricted channel that receives submission and closed-deal cards (no client details).
   channelId      String?   @db.Uuid
   celebrate      Boolean   @default(true)
+  /// The standard carrier list (the legacy CRM's ten products) was added once; later edits are the admins'.
+  carriersSeeded Boolean   @default(false)
   updatedAt      DateTime  @updatedAt
 
   @@map("crm_settings")
@@ -1417,14 +1419,18 @@ model CrmCarrier {
 }
 
 model CrmPlan {
-  id        String     @id @default(uuid(7)) @db.Uuid
-  carrierId String     @db.Uuid
-  carrier   CrmCarrier @relation(fields: [carrierId], references: [id], onDelete: Cascade)
-  name      String
-  planType  String     @default("")
-  active    Boolean    @default(true)
-  createdAt DateTime   @default(now())
-  leads     Lead[]
+  id          String     @id @default(uuid(7)) @db.Uuid
+  carrierId   String     @db.Uuid
+  carrier     CrmCarrier @relation(fields: [carrierId], references: [id], onDelete: Cascade)
+  name        String
+  planType    String     @default("")
+  active      Boolean    @default(true)
+  /// Order in the carrier dropdown.
+  sort        Int        @default(0)
+  createdAt   DateTime   @default(now())
+  leads       Lead[]
+  /// Leads that name this product as their backup carrier.
+  backupLeads Lead[]     @relation("LeadBackupPlan")
 
   @@unique([carrierId, name])
   @@map("crm_plans")
@@ -1472,6 +1478,9 @@ model Lead {
   carrier             CrmCarrier? @relation(fields: [carrierId], references: [id], onDelete: SetNull)
   planId              String?     @db.Uuid
   plan                CrmPlan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  /// Backup carrier (product): recorded only, as a fallback if the primary declines; it opens no form of its own.
+  backupPlanId        String?     @db.Uuid
+  backupPlan          CrmPlan?    @relation("LeadBackupPlan", fields: [backupPlanId], references: [id], onDelete: SetNull)
   faceAmountCents     Int?
   monthlyPremiumCents Int?
   /// DNC screenshot (encrypted at rest in private storage).

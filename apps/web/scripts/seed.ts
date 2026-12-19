@@ -35,9 +35,7 @@ import {
   listCarriers,
   recordOutcome,
   requireCrm,
-  saveCarrier,
   saveLead,
-  savePlan,
   submitLead,
   updateCrmSettings,
   uploadDnc,
@@ -289,23 +287,18 @@ async function seedCrm(
   });
   await updateCrmSettings(superAdmin, { channelId: channel.id });
 
-  for (const [name, plans] of [
-    ["Mutual Example Life", ["Final Expense Level", "Final Expense Graded"]],
-    ["Sample Senior Insurance", ["Guaranteed Issue", "Simplified Whole Life"]],
-    ["Demo Family Assurance", ["Level Benefit"]],
-  ] as const) {
-    await saveCarrier(superAdmin, { name });
-    const carrier = (await listCarriers(superAdmin)).find((c) => c.name === name)!;
-    for (const plan of plans)
-      await savePlan(superAdmin, { carrierId: carrier.id, name: plan, planType: plan.includes("Graded") ? "Graded" : "Level" });
-  }
+  // The standard carrier list (the legacy CRM's ten products) is added to the workspace on first use.
   const carriers = await listCarriers(superAdmin);
+  const products = carriers.flatMap((c) => c.plans.map((x) => ({ ...x, carrierId: c.id })));
 
   let ssnSerial = 0;
   const digits = (n: number) => faker.string.numeric({ length: n, allowLeadingZeros: true });
   function form() {
-    const carrier = faker.helpers.arrayElement(carriers);
-    const plan = faker.helpers.arrayElement(carrier.plans);
+    const plan = faker.helpers.arrayElement(products);
+    // About a third of applications record a backup carrier (a different product; no extra fields).
+    const backup = faker.helpers.maybe(() => faker.helpers.arrayElement(products.filter((x) => x.id !== plan.id)), {
+      probability: 0.35,
+    });
     const first = faker.person.firstName();
     const last = faker.person.lastName();
     const state = faker.location.state({ abbreviated: true });
@@ -330,8 +323,9 @@ async function seedCrm(
         doctor: { name: `Dr. ${faker.person.lastName()}`, phone: "", clinic: "", clinicAddress: "" },
         beneficiaries: [{ fullName: faker.person.fullName(), relationship: "Child", phone: "", address: "" }],
         plan: {
-          carrierId: carrier.id,
+          carrierId: plan.carrierId,
           planId: plan.id,
+          backupPlanId: backup?.id ?? "",
           planType: plan.planType ?? "Level",
           faceAmount: String(faker.helpers.arrayElement([5000, 10000, 15000, 20000, 25000])),
           monthlyPremium: `${faker.number.int({ min: 25, max: 140 })}.${digits(2)}`,

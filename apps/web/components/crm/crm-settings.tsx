@@ -58,7 +58,7 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
     <Page>
       <PageHeader
         title="CRM settings"
-        description="Business day, security timeouts, the CRM chat channel, and the carrier and plan lists."
+        description="Business day, security timeouts, the CRM chat channel and the carrier list."
       />
       {d ? (
         <section className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
@@ -132,9 +132,13 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
 
       <section className="grid gap-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Carriers and plans</h2>
+          <h2 className="text-base font-semibold">Carriers</h2>
           <AddInline label="Add carrier" onAdd={(name) => call("carriers", "POST", { name })} />
         </div>
+        <p className="text-sm text-muted-foreground">
+          Each product appears in the closer&apos;s Primary carrier and Backup carrier lists, in this order, under the label
+          shown. Switch a product off to hide it from both lists; leads already saved keep their carriers.
+        </p>
         {carriers.data?.map((c) => (
           <div key={c.id} className="rounded-lg border p-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -149,7 +153,7 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
               </label>
               <span className="ms-auto">
                 <AddInline
-                  label="Add plan"
+                  label="Add product"
                   withType
                   onAdd={(name, planType) => call("plans", "POST", { carrierId: c.id, name, planType })}
                 />
@@ -158,7 +162,7 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
             <ul className="mt-2 grid gap-1 text-sm">
               {c.plans.map((p) => (
                 <li key={p.id} className="flex items-center gap-3 rounded px-2 py-1 hover:bg-muted/50">
-                  <span className={p.active ? "" : "text-muted-foreground line-through"}>{p.name}</span>
+                  <span className={p.active ? "" : "text-muted-foreground line-through"}>{p.label}</span>
                   {p.planType ? <span className="text-xs text-muted-foreground">{p.planType}</span> : null}
                   <label className="ms-auto flex items-center gap-1.5 text-xs">
                     <input
@@ -170,7 +174,7 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
                   </label>
                 </li>
               ))}
-              {!c.plans.length ? <li className="text-xs text-muted-foreground">No plans yet.</li> : null}
+              {!c.plans.length ? <li className="text-xs text-muted-foreground">No products yet.</li> : null}
             </ul>
           </div>
         ))}

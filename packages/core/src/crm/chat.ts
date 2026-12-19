@@ -2,7 +2,7 @@ import { type Prisma, prisma } from "@teamhub/db";
 import { nextSeq } from "../conversations";
 import { realtime } from "../events";
 import { messageInclude, toMessageDTO } from "../message-dto";
-import { crmSettings } from "./access";
+import { crmSettings, productLabel } from "./access";
 import { money } from "./types";
 
 /** What a CRM card in chat may carry: the Lead ID, the closer, the carrier and the premium. Nothing else. */
@@ -25,7 +25,14 @@ export function crmCardBody(m: Omit<CrmCardMeta, "type" | "link">): string {
   return parts.join(" · ");
 }
 
-type CardLead = { id: string; closer: { name: string }; carrier: { name: string } | null; monthlyPremiumCents: number | null };
+type CardLead = {
+  id: string;
+  closer: { name: string };
+  carrier: { name: string } | null;
+  /** The primary carrier's product, when chosen (the card names it the way the dropdown does). */
+  plan?: { name: string; carrier: { name: string } } | null;
+  monthlyPremiumCents: number | null;
+};
 
 /** Posts a card in the workspace's restricted CRM channel, when one is set. */
 export async function postCrmCard(workspaceId: string, slug: string, event: CrmCardMeta["event"], lead: CardLead) {
@@ -40,7 +47,7 @@ export async function postCrmCard(workspaceId: string, slug: string, event: CrmC
     event,
     leadId: lead.id,
     closer: lead.closer.name,
-    carrier: lead.carrier?.name ?? null,
+    carrier: lead.plan ? productLabel(lead.plan.carrier.name, lead.plan.name) : (lead.carrier?.name ?? null),
     premiumCents: lead.monthlyPremiumCents,
     celebrate: event === "closed" && settings.celebrate,
     link: `/w/${slug}/crm?lead=${encodeURIComponent(lead.id)}`,

@@ -98,7 +98,12 @@ export function LeadDrawer({ slug, id, onClose }: { slug: string; id: string; on
               <Info label="Team">{d.teamName ?? "—"}</Info>
               <Info label="Submitted">{dateTime(d.submittedAt)}</Info>
               <Info label="Assigned">{dateTime(d.assignedAt)}</Info>
-              {d.carrier ? <Info label="Carrier / plan">{[d.carrier, d.plan].filter(Boolean).join(" · ")}</Info> : null}
+              {d.carrier ? <Info label="Primary carrier">{d.carrier}</Info> : null}
+              {d.carrier ? (
+                <Info label="Backup carrier">
+                  {d.backupCarrier ?? <span className="text-muted-foreground">No backup carrier</span>}
+                </Info>
+              ) : null}
               {d.monthlyPremiumCents != null ? (
                 <Info label="Premium / face">
                   {money(d.monthlyPremiumCents)}/mo · {money(d.faceAmountCents)}

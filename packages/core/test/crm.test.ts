@@ -48,6 +48,9 @@ import {
   verifyAuditChain,
   callbackLead,
   listCarriers,
+  missingForSubmit,
+  STANDARD_CARRIERS,
+  productLabel,
 } from "../src/index";
 import { addMember, makeWorkspace } from "./helpers";
 
@@ -90,9 +93,9 @@ async function setup() {
   const writer = await person("WRITER");
   const writer2 = await person("WRITER");
   await saveCarrier(superAdmin, { name: "Mutual Example" });
-  const carrier = (await listCarriers(superAdmin))[0]!;
+  const carrier = (await listCarriers(superAdmin)).find((c) => c.name === "Mutual Example")!;
   await savePlan(superAdmin, { carrierId: carrier.id, name: "Final Expense Level", planType: "Level" });
-  const plan = (await listCarriers(superAdmin))[0]!.plans[0]!;
+  const plan = (await listCarriers(superAdmin)).find((c) => c.name === "Mutual Example")!.plans[0]!;
   return {
     ws,
     owner,
@@ -606,6 +609,117 @@ describe("CRM leads: the permission table", () => {
   });
 });
 
+describe("CRM carriers: primary and backup", () => {
+  const LEGACY = [
+    "Citizens/CICA Life Standard (Level)",
+    "Citizens/CICA Life Guaranteed Issue (Graded)",
+    "GTL Graded Benefit (Graded)",
+    "Transamerica FE Express Solution (Level)",
+    "Transamerica Graded Express Solution (Graded)",
+    "American-Amicable: Senior Choice Immediate Death Benefit Plan (Level)",
+    "American-Amicable: Senior Choice Graded Death Benefit Plan (Graded)",
+    "American-Amicable: Senior Choice Return of Premium Benefit Plan (ROP)",
+    "Mutual of Omaha: Living Promise Level Benefit Plan (Level)",
+    "Mutual of Omaha: Living Promise Graded Benefit Plan (Graded)",
+  ];
+  const labels = (cs: Awaited<ReturnType<typeof listCarriers>>) =>
+    cs
+      .flatMap((c) => c.plans)
+      .sort((a, b) => a.sort - b.sort)
+      .map((x) => x.label);
+
+  it("every workspace gets the ten legacy carriers once, in order, with their exact labels", async () => {
+    expect(STANDARD_CARRIERS.flatMap((c) => c.products.map(([label]) => label))).toEqual(LEGACY);
+    const env = await setup();
+    const all = labels(await listCarriers(env.closer.crm));
+    expect(all.slice(0, 10)).toEqual(LEGACY);
+    expect(all).toContain("Mutual Example — Final Expense Level"); // the workspace's own products follow
+    // Added once: switching a product off sticks, and nothing is added again.
+    const cica = (await listCarriers(env.superAdmin)).find((c) => c.name === "Citizens/CICA Life")!;
+    await savePlan(env.superAdmin, { name: cica.plans[1]!.name, active: false }, cica.plans[1]!.id);
+    const after = labels(await listCarriers(env.closer.crm));
+    expect(after).not.toContain(LEGACY[1]);
+    expect(after).toHaveLength(all.length - 1);
+    expect(await prisma.crmPlan.count({ where: { carrier: { workspaceId: env.ws.id } } })).toBe(11);
+  });
+
+  it("labels name the carrier once", () => {
+    expect(productLabel("GTL", "GTL Graded Benefit (Graded)")).toBe("GTL Graded Benefit (Graded)");
+    expect(productLabel("Mutual Example", "Final Expense Level")).toBe("Mutual Example — Final Expense Level");
+  });
+
+  it("the backup carrier is optional, recorded only, never the primary, and shows in detail and export", async () => {
+    const env = await setup();
+    const products = (await listCarriers(env.superAdmin)).flatMap((c) => c.plans);
+    const primary = products.find((x) => x.label === LEGACY[3])!;
+    const backup = products.find((x) => x.label === LEGACY[8])!;
+
+    // No backup: submits fine and shows nothing for it.
+    const a = await submitted(env);
+    expect((await getLead(env.admin.crm, a)).backupCarrier).toBeNull();
+
+    // Primary sets the carrier (whatever carrierId the client sent); backup is stored as given.
+    const { id } = await createLead(env.closer.crm);
+    const form = fullForm(env);
+    form.plan = { ...form.plan, carrierId: env.carrier.id, planId: primary.id, backupPlanId: backup.id } as typeof form.plan;
+    const saved = await saveLead(env.closer.crm, id, { version: 1, form, secrets: { ...SECRETS, ssn: nextSsn() } });
+    const row = await prisma.lead.findUniqueOrThrow({ where: { id } });
+    expect(row.planId).toBe(primary.id);
+    expect(row.backupPlanId).toBe(backup.id);
+    expect(row.carrierId).not.toBe(env.carrier.id);
+    const draft = await getLead(env.closer.crm, id);
+    expect(draft.carrier).toBe(LEGACY[3]);
+    expect(draft.backupCarrier).toBe(LEGACY[8]);
+    expect(draft.form?.plan.backupPlanId).toBe(backup.id);
+
+    // The backup adds no required fields; choosing the primary as backup is refused at submit.
+    const base = { ...draft.form!, plan: { ...draft.form!.plan, backupPlanId: "" } };
+    const without = missingForSubmit(base, { ...SECRETS, beneficiaryDobs: ["01/02/1980"] }, true);
+    const withBackup = missingForSubmit(
+      { ...base, plan: { ...base.plan, backupPlanId: backup.id } },
+      { ...SECRETS, beneficiaryDobs: ["01/02/1980"] },
+      true,
+    );
+    expect(withBackup).toEqual(without);
+    expect(
+      missingForSubmit(
+        { ...base, plan: { ...base.plan, backupPlanId: primary.id } },
+        { ...SECRETS, beneficiaryDobs: ["01/02/1980"] },
+        true,
+      ).map((m) => m.field),
+    ).toContain("plan.backupPlanId");
+
+    // A product from another workspace is dropped.
+    const other = await makeWorkspace();
+    const foreign = await prisma.crmCarrier.create({
+      data: { workspaceId: other.ws.id, name: "Elsewhere", plans: { create: { name: "Other plan" } } },
+      include: { plans: true },
+    });
+    form.plan = { ...form.plan, backupPlanId: foreign.plans[0]!.id } as typeof form.plan;
+    await saveLead(env.closer.crm, id, { version: saved.version, form });
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id } })).backupPlanId).toBeNull();
+    form.plan = { ...form.plan, backupPlanId: backup.id } as typeof form.plan;
+    const again = await saveLead(env.closer.crm, id, { version: saved.version + 1, form });
+    ({ version: again.version } = await uploadDnc(env.closer.crm, id, Readable.from(PNG)));
+    await submitLead(env.closer.crm, id, { version: again.version });
+
+    // The closer's summary after submit hides both; admins see both in the list, CSV and PDF.
+    const mine = await getLead(env.closer.crm, id);
+    expect(mine.carrier).toBeNull();
+    expect(mine.backupCarrier).toBeNull();
+    const listed = (await listLeads(env.admin.crm, {})).leads.find((l) => l.id === id)!;
+    expect([listed.carrier, listed.backupCarrier]).toEqual([LEGACY[3], LEGACY[8]]);
+    expect((await listLeads(env.admin.crm, { q: "Living Promise" })).leads.map((l) => l.id)).toEqual([id]);
+    const { csv } = await exportLeadsCsv(env.admin.crm, { ids: [a, id] });
+    const rows = csv.trim().split("\n");
+    expect(rows.find((r) => r.includes("Lead ID"))).toContain('"Primary carrier","Backup carrier"');
+    expect(rows.find((r) => r.includes(id))).toContain(`"${LEGACY[3]}","${LEGACY[8]}"`);
+    expect(rows.find((r) => r.includes(a))).toContain('"Mutual Example — Final Expense Level",""');
+    const pdf = (await exportLeadPdf(env.admin.crm, id)).pdf.toString("latin1");
+    expect(pdf).toContain("Backup carrier");
+  });
+});
+
 describe("CRM realtime, notifications and chat", () => {
   it("lead events go only to people who may see the lead, with no client details", async () => {
     const env = await setup();
@@ -648,8 +762,8 @@ describe("CRM realtime, notifications and chat", () => {
     await recordOutcome(env.writer.crm, id, { status: "DEAL_CLOSED" });
     const msgs = await prisma.message.findMany({ where: { conversationId: channel.id }, orderBy: { seq: "asc" } });
     expect(msgs.map((m) => m.body)).toEqual([
-      `New application: ${id} · Closer: ${env.closer.user.name} · Mutual Example · $45.50/mo`,
-      `🎉 Deal closed: ${id} · Closer: ${env.closer.user.name} · Mutual Example · $45.50/mo`,
+      `New application: ${id} · Closer: ${env.closer.user.name} · Mutual Example — Final Expense Level · $45.50/mo`,
+      `🎉 Deal closed: ${id} · Closer: ${env.closer.user.name} · Mutual Example — Final Expense Level · $45.50/mo`,
     ]);
     expect(JSON.stringify(msgs)).not.toMatch(/Jane|6789|Austin|1950|Hypertension/);
   });

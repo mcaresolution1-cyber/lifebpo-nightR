@@ -5,7 +5,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { realtime } from "../events";
 import { notifyUser } from "../notifications";
 import { addDays, localDay, zonedInstant } from "../zoned";
-import { businessDay, type CrmActor, crmSettings, isAdminRole } from "./access";
+import { businessDay, type CrmActor, crmSettings, isAdminRole, productLabel } from "./access";
 import { postCrmCard } from "./chat";
 import { blindIndex, decryptJson, encryptJson, randomHex12 } from "./crypto";
 import {
@@ -47,8 +47,14 @@ const leadInclude = {
   writer: { select: { id: true, name: true } },
   team: { select: { name: true } },
   carrier: { select: { name: true } },
-  plan: { select: { name: true } },
+  plan: { select: { name: true, carrier: { select: { name: true } } } },
+  backupPlan: { select: { name: true, carrier: { select: { name: true } } } },
 } satisfies Prisma.LeadInclude;
+
+type ProductRef = { name: string; carrier: { name: string } } | null;
+/** The carrier dropdown label of a lead's product (older leads without a product show just the carrier). */
+const carrierLabel = (plan: ProductRef, carrier?: { name: string } | null) =>
+  plan ? productLabel(plan.carrier.name, plan.name) : (carrier?.name ?? null);
 
 type LeadRow = Prisma.LeadGetPayload<{ include: typeof leadInclude }>;
 
@@ -187,8 +193,9 @@ function toSummary(l: LeadRow, limited: boolean): LeadSummaryDTO {
     closer: { id: l.closer.id, name: l.closer.name },
     writer: l.writer ? { id: l.writer.id, name: l.writer.name } : null,
     teamName: l.team?.name ?? null,
-    carrier: limited ? null : (l.carrier?.name ?? null),
+    carrier: limited ? null : carrierLabel(l.plan, l.carrier),
     plan: limited ? null : (l.plan?.name ?? null),
+    backupCarrier: limited ? null : carrierLabel(l.backupPlan),
     monthlyPremiumCents: limited ? null : l.monthlyPremiumCents,
     faceAmountCents: limited ? null : l.faceAmountCents,
     followUpAt: limited ? null : (l.followUpAt?.toISOString() ?? null),
@@ -316,6 +323,8 @@ export async function listLeads(actor: CrmActor, input: unknown) {
         { id: { contains: q.toUpperCase() } },
         { clientName: { contains: q, mode: "insensitive" } },
         { carrier: { name: { contains: q, mode: "insensitive" } } },
+        { plan: { name: { contains: q, mode: "insensitive" } } },
+        { backupPlan: { name: { contains: q, mode: "insensitive" } } },
       ],
     });
   }
@@ -474,17 +483,15 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
 
   const f = form.data;
   const sec = applySecretPatch(readSecrets(lead), patch.data);
-  // Only the carrier's plans; ignore stale ids.
-  const plan = f.plan.planId
-    ? await prisma.crmPlan.findFirst({
-        where: { id: f.plan.planId, carrierId: f.plan.carrierId, carrier: { workspaceId: actor.workspaceId } },
-      })
-    : null;
-  const carrier = f.plan.carrierId
-    ? await prisma.crmCarrier.findFirst({ where: { id: f.plan.carrierId, workspaceId: actor.workspaceId } })
-    : null;
-  if (!carrier) f.plan.carrierId = "";
+  // Primary and backup carriers are products of this workspace's carriers; ignore stale ids. The primary sets the
+  // carrier; the backup is recorded only.
+  const product = (planId: string) =>
+    planId ? prisma.crmPlan.findFirst({ where: { id: planId, carrier: { workspaceId: actor.workspaceId } } }) : null;
+  const [plan, backup] = await Promise.all([product(f.plan.planId), product(f.plan.backupPlanId)]);
+  const carrier = plan ? { id: plan.carrierId } : null;
+  f.plan.carrierId = plan?.carrierId ?? "";
   if (!plan) f.plan.planId = "";
+  if (!backup) f.plan.backupPlanId = "";
   f.beneficiaries = f.beneficiaries.slice(0, 2);
   sec.beneficiaryDobs = sec.beneficiaryDobs.slice(0, f.beneficiaries.length);
 
@@ -528,6 +535,7 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
           ssnIndex,
           carrierId: carrier?.id ?? null,
           planId: plan?.id ?? null,
+          backupPlanId: backup?.id ?? null,
           faceAmountCents: toCents(f.plan.faceAmount),
           monthlyPremiumCents: toCents(f.plan.monthlyPremium),
           editingById: actor.userId,

@@ -26,8 +26,12 @@ export const doctorSchema = z.object({ name: s(120), phone: s(30), clinic: s(160
 export const beneficiarySchema = z.object({ fullName: s(120), relationship: s(60), phone: s(30), address: s(200) });
 
 export const planSchema = z.object({
+  /** Set from the primary carrier's product. */
   carrierId: s(64),
+  /** Primary carrier (a carrier's product): opens its complete application packet. */
   planId: s(64),
+  /** Backup carrier (a product), or "" for none: recorded only, opens no form. */
+  backupPlanId: s(64),
   planType: s(40),
   /** Dollars as typed ("25000" or "25,000.00"). */
   faceAmount: s(20),
@@ -205,8 +209,8 @@ export function missingForSubmit(
   const b = f.beneficiaries[0]!;
   need(!!b.fullName.trim(), 5, "beneficiaries.0.fullName", "Primary beneficiary name");
   need(!!b.relationship.trim(), 5, "beneficiaries.0.relationship", "Relationship to customer");
-  need(!!f.plan.carrierId, 6, "plan.carrierId", "Carrier");
-  need(!!f.plan.planId, 6, "plan.planId", "Plan / product");
+  need(!!f.plan.planId, 6, "plan.planId", "Primary carrier");
+  need(!f.plan.backupPlanId || f.plan.backupPlanId !== f.plan.planId, 6, "plan.backupPlanId", "Backup carrier (not the primary)");
   need(toCents(f.plan.faceAmount) !== null, 6, "plan.faceAmount", "Face amount");
   need(toCents(f.plan.monthlyPremium) !== null, 6, "plan.monthlyPremium", "Monthly premium");
   const k = f.banking;

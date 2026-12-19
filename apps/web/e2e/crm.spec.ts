@@ -355,3 +355,70 @@ test("forgotten or locked PIN: the person confirms with their account password a
   expect(reset).toMatchObject({ action: "crm.pin_reset", meta: { reauth: "password", wasLocked: true } });
   expect((await audit(owner, "crm.pin_reset_failed")).length).toBeGreaterThan(0);
 });
+
+test("closers pick a primary and an optional backup carrier; both save and appear in the detail and the export", async ({
+  browser,
+}) => {
+  const LEGACY = [
+    "Citizens/CICA Life Standard (Level)",
+    "Citizens/CICA Life Guaranteed Issue (Graded)",
+    "GTL Graded Benefit (Graded)",
+    "Transamerica FE Express Solution (Level)",
+    "Transamerica Graded Express Solution (Graded)",
+    "American-Amicable: Senior Choice Immediate Death Benefit Plan (Level)",
+    "American-Amicable: Senior Choice Graded Death Benefit Plan (Graded)",
+    "American-Amicable: Senior Choice Return of Premium Benefit Plan (ROP)",
+    "Mutual of Omaha: Living Promise Level Benefit Plan (Level)",
+    "Mutual of Omaha: Living Promise Graded Benefit Plan (Graded)",
+  ];
+  const closer = await userPage(browser, "agent3@acme.test");
+  await unlock(closer);
+  const { id } = (await (await closer.request.post("/api/w/demo/crm/leads", { data: {} })).json()) as { id: string };
+  await closer.goto(`/w/demo/crm/apply/${id}`);
+
+  const primary = closer.getByLabel("Primary carrier");
+  const backup = closer.getByLabel("Backup carrier");
+  await expect(primary.locator("option")).toHaveText(["Choose a primary carrier…", ...LEGACY]);
+  await expect(backup.locator("option")).toHaveText(["No backup carrier", ...LEGACY]);
+  await expect(backup).toHaveValue("");
+  await expect(closer.getByTestId("carrier-note")).toHaveText(
+    "The primary carrier opens its complete application packet. The backup carrier is recorded as an option only and does not create another form.",
+  );
+
+  await primary.selectOption({ label: LEGACY[3]! });
+  const fields = await closer.locator("[data-field]").count();
+  await backup.selectOption({ label: LEGACY[8]! });
+  // The backup is recorded only: no new fields open.
+  await expect(closer.locator("[data-field]")).toHaveCount(fields);
+  // The primary cannot also be the backup.
+  await expect(backup.locator("option", { hasText: LEGACY[3]! })).toBeDisabled();
+
+  // Autosaved; the admin sees both in the lead detail and the CSV export.
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  await expect
+    .poll(async () => {
+      const d = (await (await owner.request.get(`/api/w/demo/crm/leads/${id}`)).json()) as {
+        carrier: string | null;
+        backupCarrier: string | null;
+      };
+      return [d.carrier, d.backupCarrier];
+    })
+    .toEqual([LEGACY[3], LEGACY[8]]);
+  const csv = await (await owner.request.post("/api/w/demo/crm/export", { data: { ids: [id] } })).text();
+  expect(csv).toContain('"Primary carrier","Backup carrier"');
+  expect(csv).toContain(`"${LEGACY[3]}","${LEGACY[8]}"`);
+  await owner.goto(`/w/demo/crm/applications?lead=${id}`);
+  const drawer = owner.getByRole("dialog");
+  await expect(drawer.getByText("Backup carrier", { exact: true }).first()).toBeVisible();
+  await expect(drawer.getByText(LEGACY[8]!).first()).toBeVisible();
+
+  // Back to no backup: saves as none.
+  await backup.selectOption("");
+  await expect
+    .poll(
+      async () =>
+        ((await (await owner.request.get(`/api/w/demo/crm/leads/${id}`)).json()) as { backupCarrier: null }).backupCarrier,
+    )
+    .toBeNull();
+});
