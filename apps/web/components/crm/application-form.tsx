@@ -2,6 +2,9 @@
 
 import {
   ageOn,
+  answerMax,
+  answerProblem,
+  type CarrierQuestion,
   type LeadForm,
   missingForSubmit,
   parseDate,
@@ -82,6 +85,8 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   const router = useRouter();
   const id = initial.id;
   const [form, setForm] = useState<LeadForm>(initial.form!);
+  // Answers to the primary carrier's application questions, by question id.
+  const [answers, setAnswers] = useState<Record<string, string>>(initial.answers ?? {});
   const [typed, setTyped] = useState<Typed>({});
   const [revealed, setRevealed] = useState<Typed>({});
   const [masks, setMasks] = useState<Masks>(initial.masks!);
@@ -100,11 +105,12 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
 
   // Save machinery: one request at a time; whatever changed meanwhile goes in the next one.
   const version = useRef(initial.version);
-  const latest = useRef({ form, typed });
+  const latest = useRef({ form, typed, answers });
   useLayoutEffect(() => {
-    latest.current = { form, typed };
-  }, [form, typed]);
+    latest.current = { form, typed, answers };
+  }, [form, typed, answers]);
   const sentSecrets = useRef<Typed>({});
+  const sentAnswers = useRef<Record<string, string>>({ ...(initial.answers ?? {}) });
   const dirty = useRef(false);
   const inFlight = useRef<Promise<void> | null>(null);
   const timer = useRef<number | null>(null);
@@ -121,17 +127,25 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
     while (inFlight.current) await inFlight.current;
     if (stopped.current || !dirty.current) return;
     dirty.current = false;
-    const { form: f, typed: t } = latest.current;
+    const { form: f, typed: t, answers: a } = latest.current;
     const secrets: Typed = {};
     for (const [k, v] of Object.entries(t) as [SecretField, string][]) if (sentSecrets.current[k] !== v) secrets[k] = v;
+    const changedAnswers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(a)) if ((sentAnswers.current[k] ?? "") !== v) changedAnswers[k] = v;
     setStatus("saving");
     const run = (async () => {
       try {
         const res = await crmApi<SaveResult>(`/api/w/${slug}/crm/leads/${encodeURIComponent(id)}`, {
           method: "PUT",
-          body: { version: version.current, form: f, secrets },
+          body: {
+            version: version.current,
+            form: f,
+            secrets,
+            ...(Object.keys(changedAnswers).length ? { answers: changedAnswers } : {}),
+          },
         });
         version.current = res.version;
+        Object.assign(sentAnswers.current, changedAnswers);
         // A refused (duplicate) SSN is sent again with every save, so the warning stays until it is changed.
         if (res.duplicate.ssn) delete secrets.ssn;
         Object.assign(sentSecrets.current, secrets);
@@ -230,6 +244,10 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
     setForm((f) => fn(structuredClone(f)));
     schedule();
   }
+  function setAnswer(qid: string, value: string) {
+    setAnswers((a) => ({ ...a, [qid]: value }));
+    schedule();
+  }
   function setSecret(field: SecretField, value: string) {
     setTyped((t) => ({ ...t, [field]: value }));
     schedule();
@@ -247,18 +265,29 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
     routing: (typed.routing ?? "").replace(/\D/g, ""),
     account: (typed.account ?? "").replace(/\D/g, ""),
     beneficiaryDobs: [typed.beneficiaryDob0 ?? "", typed.beneficiaryDob1 ?? ""],
+    answers: {},
   };
-  const missingNow = missingForSubmit(form, secretsForCheck, !!dnc, known);
+  // The primary carrier's application packet.
+  const questionsQ = useQuery({
+    queryKey: keys.crm(slug, "questions", form.plan.planId),
+    queryFn: () => crmApi<CarrierQuestion[]>(`/api/w/${slug}/crm/plans/${form.plan.planId}/questions`),
+    enabled: !!form.plan.planId,
+    staleTime: 60_000,
+  });
+  const questions = useMemo(() => (form.plan.planId ? (questionsQ.data ?? []) : []), [form.plan.planId, questionsQ.data]);
+  const packet = { questions, answers };
+  const missingNow = missingForSubmit(form, secretsForCheck, !!dnc, known, packet);
   const perSection = (n: number) => missingNow.filter((m) => m.section === n).length;
   const totals = useMemo(() => {
     const all = missingForSubmit(
       initial.form!,
-      { ssn: "", dob: "", medical: "", routing: "", account: "", beneficiaryDobs: [] },
+      { ssn: "", dob: "", medical: "", routing: "", account: "", beneficiaryDobs: [], answers: {} },
       false,
       {},
+      { questions, answers: {} },
     );
     return (n: number) => all.filter((m) => m.section === n).length;
-  }, [initial.form]);
+  }, [initial.form, questions]);
 
   const today = new Date().toISOString().slice(0, 10);
   const age = typed.dob !== undefined ? ageOn(typed.dob, today) : serverAge;
@@ -273,7 +302,7 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   );
 
   async function submit() {
-    const m = missingForSubmit(form, secretsForCheck, !!dnc, known);
+    const m = missingForSubmit(form, secretsForCheck, !!dnc, known, packet);
     if (m.length) {
       setMissing(m);
       return;
@@ -824,6 +853,34 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
               </NativeSelect>
             )}
           </Field>
+          {form.plan.planId ? (
+            <div className="grid gap-3 rounded-md border bg-muted/20 p-3 sm:col-span-2" data-testid="carrier-questions">
+              <p className="text-sm font-medium">
+                Application questions: {products.find((x) => x.id === form.plan.planId)?.label ?? "primary carrier"}
+              </p>
+              {questionsQ.isLoading ? <p className="text-xs text-muted-foreground">Loading the questions…</p> : null}
+              {!questionsQ.isLoading && !questions.length ? (
+                <p className="text-xs text-muted-foreground">This carrier has no extra application questions.</p>
+              ) : null}
+              <div className="grid gap-4 sm:grid-cols-2">
+                {questions.map((q) => (
+                  <QuestionField
+                    key={q.id}
+                    q={q}
+                    value={answers[q.id] ?? ""}
+                    onChange={(v) => setAnswer(q.id, v)}
+                    error={
+                      err(
+                        `q.${q.id}`,
+                        true,
+                        answerProblem(q, answers[q.id] ?? "") ?? (q.required && !(answers[q.id] ?? "").trim() ? "Required" : ""),
+                      ) || undefined
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
           <Field label="Plan type" path="plan.planType">
             {(p) => (
               <NativeSelect
@@ -1165,6 +1222,65 @@ function Field({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** One carrier application question, with the input its answer type needs. */
+function QuestionField({
+  q,
+  value,
+  onChange,
+  error,
+}: {
+  q: CarrierQuestion;
+  value: string;
+  onChange: (v: string) => void;
+  error?: string;
+}) {
+  return (
+    <Field
+      label={q.label}
+      path={`q.${q.id}`}
+      required={q.required}
+      wide={q.kind === "LONG_TEXT"}
+      error={error}
+      hint={q.help || undefined}
+    >
+      {(p) =>
+        q.kind === "YES_NO" || q.kind === "CHOICE" ? (
+          <NativeSelect {...p} value={value} onChange={(e) => onChange(e.target.value)}>
+            <option value="">Choose…</option>
+            {q.kind === "YES_NO" ? (
+              <>
+                <option value="YES">Yes</option>
+                <option value="NO">No</option>
+              </>
+            ) : (
+              q.options.map((o) => <option key={o}>{o}</option>)
+            )}
+          </NativeSelect>
+        ) : q.kind === "LONG_TEXT" ? (
+          <textarea
+            {...p}
+            rows={3}
+            maxLength={answerMax(q.kind)}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm outline-hidden focus-visible:ring-3 focus-visible:ring-ring/20"
+          />
+        ) : (
+          <Input
+            {...p}
+            autoComplete="off"
+            maxLength={answerMax(q.kind)}
+            inputMode={q.kind === "NUMBER" ? "decimal" : undefined}
+            placeholder={q.kind === "DATE" ? "MM/DD/YYYY" : undefined}
+            value={value}
+            onChange={(e) => onChange(q.kind === "DATE" ? maskDate(e.target.value) : e.target.value)}
+          />
+        )
+      }
+    </Field>
   );
 }
 

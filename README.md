@@ -190,14 +190,26 @@ to key entry at once, and the key plus a new PIN open the CRM immediately.
   questions and cannot be the same product as the primary. Both show in the lead drawer, the lead list search, and
   the CSV ("Primary carrier", "Backup carrier") and PDF exports; chat cards show the primary only. Every workspace
   starts with the legacy CRM's ten products (Citizens/CICA Life, GTL, Transamerica, American-Amicable, Mutual of
-  Omaha) in the legacy order; admins add, rename or switch off products under CRM Settings → Carriers.
+  Omaha) in the legacy order.
+- **Managing carriers (CRM admins):** CRM Settings → Carriers adds, renames, reorders, switches off and removes
+  carriers and products. A carrier or product used on any application cannot be removed (switch it off instead:
+  it leaves both lists and those applications keep it).
+- **Carrier questions (CRM admins):** each product has its own application questions, under **Questions** next to
+  it in CRM Settings → Carriers. Admins add, edit, reorder and remove questions (Yes / No, short or long answer,
+  number, date, or one of a list), mark them required or optional, and can copy another product's questions. When a
+  closer picks that product as the **primary** carrier, its questions open in section 6; required ones must be
+  answered before submitting. The backup carrier never opens questions. Answers are health details: they are stored
+  encrypted with the other secure fields, appear in the lead drawer and the PDF for people who may see sensitive
+  details (not writers reading closed deals), and never go into the CSV, chat, notifications, search or logs. An
+  answer keeps its question's text, so it stays readable after the question is reworded or removed. Every change to
+  questions, and every removal of a carrier or product, is in the audit log.
 - **Chat and leaderboard:** pick a private channel under CRM Settings to get a card for each new application and
   each closed deal. The CRM leaderboard ranks closers by deals closed, then premium (today, week, month or a range).
 
 **Set up:** `CRM_ENCRYPTION_KEY` must be in `.env` (`openssl rand -hex 32`; `setup-server.sh` adds one). **Back it up
 with your database backups**: without it, encrypted client data cannot be read. To rotate, move the old key to
 `CRM_ENCRYPTION_KEY_PREVIOUS` and set a new one. Then the workspace owner opens Admin console → Closer CRM →
-"Become the CRM Super Admin", uses the code shown there, and adds people (and any carriers beyond the standard ten) from inside the CRM.
+"Become the CRM Super Admin", uses the code shown there, adds people, and sets up the carriers' application questions from inside the CRM.
 The development seed creates a CRM with fake data; every seeded CRM account uses PIN `582047`.
 
 ## Activity monitoring (transparent, opt-in per person)

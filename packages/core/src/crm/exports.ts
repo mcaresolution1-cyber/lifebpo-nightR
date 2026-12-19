@@ -6,7 +6,7 @@ import { forbidden, invalid, notFound } from "../errors";
 import { type CrmActor, crmSettings, productLabel } from "./access";
 import { decryptJson } from "./crypto";
 import { emptySecrets, leadFormSchema, type LeadSecrets, SECTION_TITLES, secretsSchema } from "./form";
-import { leadRights } from "./leads";
+import { leadRights, packetOf } from "./leads";
 import { LEAD_STATUS_LABEL, money } from "./types";
 
 const include = {
@@ -148,6 +148,7 @@ export async function exportLeadPdf(actor: CrmActor, id: string, now = new Date(
   const s = await crmSettings(actor.workspaceId);
   const f = leadFormSchema.parse(l.details ?? {});
   const sec: LeadSecrets = l.secrets ? secretsSchema.parse(decryptJson(l.secrets)) : emptySecrets();
+  const packet = await packetOf(l.planId, sec, true);
 
   const doc: [string, [string, string][]][] = [
     [
@@ -207,6 +208,14 @@ export async function exportLeadPdf(actor: CrmActor, id: string, now = new Date(
         ["Monthly premium", money(l.monthlyPremiumCents)],
       ],
     ],
+    ...(packet.length
+      ? [
+          [
+            "Carrier application questions",
+            packet.map((q): [string, string] => [q.removed ? `${q.label} (question since removed)` : q.label, q.answer ?? ""]),
+          ] as [string, [string, string][]],
+        ]
+      : []),
     [
       `7. ${SECTION_TITLES[6]}`,
       [

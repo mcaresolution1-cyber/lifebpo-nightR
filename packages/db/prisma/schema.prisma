@@ -1419,21 +1419,52 @@ model CrmCarrier {
 }
 
 model CrmPlan {
-  id          String     @id @default(uuid(7)) @db.Uuid
-  carrierId   String     @db.Uuid
-  carrier     CrmCarrier @relation(fields: [carrierId], references: [id], onDelete: Cascade)
+  id          String        @id @default(uuid(7)) @db.Uuid
+  carrierId   String        @db.Uuid
+  carrier     CrmCarrier    @relation(fields: [carrierId], references: [id], onDelete: Cascade)
   name        String
-  planType    String     @default("")
-  active      Boolean    @default(true)
+  planType    String        @default("")
+  active      Boolean       @default(true)
   /// Order in the carrier dropdown.
-  sort        Int        @default(0)
-  createdAt   DateTime   @default(now())
+  sort        Int           @default(0)
+  createdAt   DateTime      @default(now())
   leads       Lead[]
   /// Leads that name this product as their backup carrier.
-  backupLeads Lead[]     @relation("LeadBackupPlan")
+  backupLeads Lead[]        @relation("LeadBackupPlan")
+  /// The product's application packet: questions the closer answers when it is the primary carrier.
+  questions   CrmQuestion[]
 
   @@unique([carrierId, name])
   @@map("crm_plans")
+}
+
+enum CrmQuestionKind {
+  YES_NO
+  TEXT
+  LONG_TEXT
+  NUMBER
+  DATE
+  CHOICE
+}
+
+/// One question of a carrier product's application packet, managed by CRM admins. Answers are stored encrypted
+/// with the lead's other secure fields, with a copy of the question text so removed questions stay readable.
+model CrmQuestion {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  planId    String          @db.Uuid
+  plan      CrmPlan         @relation(fields: [planId], references: [id], onDelete: Cascade)
+  sort      Int             @default(0)
+  label     String
+  help      String          @default("")
+  kind      CrmQuestionKind @default(YES_NO)
+  /// Choices, for CHOICE questions.
+  options   String[]        @default([])
+  required  Boolean         @default(true)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([planId, sort])
+  @@map("crm_questions")
 }
 
 enum LeadStatus {

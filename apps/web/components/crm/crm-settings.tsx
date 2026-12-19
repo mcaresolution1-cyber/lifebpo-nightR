@@ -1,17 +1,15 @@
 "use client";
 
-import type { CarrierDTO, CrmSettingsDTO } from "@teamhub/core";
+import type { CrmSettingsDTO } from "@teamhub/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlusIcon } from "lucide-react";
-import { useState } from "react";
 import { toast } from "sonner";
 import { clockToMinutes, minutesToClock } from "@/components/ops/common";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Page, PageHeader } from "@/components/ui/page";
 import { NativeSelect } from "@/components/ui/select";
 import { keys } from "@/lib/chat/keys";
+import { CarrierAdmin } from "./carrier-admin";
 import { crmApi } from "./crm-api";
 
 const ZONES = [
@@ -30,10 +28,6 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
     queryKey: keys.crm(slug, "settings"),
     queryFn: () => crmApi<CrmSettingsDTO>(`/api/w/${slug}/crm/settings`),
   });
-  const carriers = useQuery({
-    queryKey: keys.crm(slug, "carriers", "all"),
-    queryFn: () => crmApi<CarrierDTO[]>(`/api/w/${slug}/crm/carriers?all=1`),
-  });
   const save = useMutation({
     mutationFn: (body: Partial<CrmSettingsDTO>) =>
       crmApi<CrmSettingsDTO>(`/api/w/${slug}/crm/settings`, { method: "PATCH", body }),
@@ -43,15 +37,6 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
     },
     onError: (e: Error) => toast.error(e.message),
   });
-  const refreshCarriers = () => qc.invalidateQueries({ queryKey: keys.crm(slug, "carriers") });
-  const call = async (path: string, method: string, body: unknown) => {
-    try {
-      await crmApi(`/api/w/${slug}/crm/${path}`, { method, body });
-      void refreshCarriers();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save.");
-    }
-  };
   const d = s.data;
 
   return (
@@ -130,112 +115,7 @@ export function CrmSettingsPage({ slug, channels }: { slug: string; channels: { 
         </section>
       ) : null}
 
-      <section className="grid gap-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Carriers</h2>
-          <AddInline label="Add carrier" onAdd={(name) => call("carriers", "POST", { name })} />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Each product appears in the closer&apos;s Primary carrier and Backup carrier lists, in this order, under the label
-          shown. Switch a product off to hide it from both lists; leads already saved keep their carriers.
-        </p>
-        {carriers.data?.map((c) => (
-          <div key={c.id} className="rounded-lg border p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-medium">{c.name}</span>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={c.active}
-                  onChange={(e) => call(`carriers/${c.id}`, "PATCH", { name: c.name, active: e.target.checked })}
-                />
-                Active
-              </label>
-              <span className="ms-auto">
-                <AddInline
-                  label="Add product"
-                  withType
-                  onAdd={(name, planType) => call("plans", "POST", { carrierId: c.id, name, planType })}
-                />
-              </span>
-            </div>
-            <ul className="mt-2 grid gap-1 text-sm">
-              {c.plans.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 rounded px-2 py-1 hover:bg-muted/50">
-                  <span className={p.active ? "" : "text-muted-foreground line-through"}>{p.label}</span>
-                  {p.planType ? <span className="text-xs text-muted-foreground">{p.planType}</span> : null}
-                  <label className="ms-auto flex items-center gap-1.5 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={p.active}
-                      onChange={(e) => call(`plans/${p.id}`, "PATCH", { name: p.name, active: e.target.checked })}
-                    />
-                    Active
-                  </label>
-                </li>
-              ))}
-              {!c.plans.length ? <li className="text-xs text-muted-foreground">No products yet.</li> : null}
-            </ul>
-          </div>
-        ))}
-      </section>
+      <CarrierAdmin slug={slug} />
     </Page>
-  );
-}
-
-function AddInline({
-  label,
-  withType,
-  onAdd,
-}: {
-  label: string;
-  withType?: boolean;
-  onAdd: (name: string, planType: string) => Promise<void>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [type, setType] = useState("");
-  if (!open)
-    return (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <PlusIcon /> {label}
-      </Button>
-    );
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!name.trim()) return;
-        await onAdd(name.trim(), type);
-        setName("");
-        setType("");
-        setOpen(false);
-      }}
-    >
-      <Input
-        aria-label="Name"
-        autoFocus
-        placeholder="Name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        className="h-8 w-44"
-      />
-      {withType ? (
-        <Input
-          aria-label="Plan type"
-          placeholder="Plan type"
-          value={type}
-          onChange={(e) => setType(e.target.value)}
-          className="h-8 w-32"
-        />
-      ) : null}
-      <Button size="sm" type="submit">
-        Add
-      </Button>
-      <Button size="sm" type="button" variant="ghost" onClick={() => setOpen(false)}>
-        Cancel
-      </Button>
-    </form>
   );
 }

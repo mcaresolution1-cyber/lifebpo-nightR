@@ -422,3 +422,94 @@ test("closers pick a primary and an optional backup carrier; both save and appea
     )
     .toBeNull();
 });
+
+test("a CRM admin builds a carrier's questions in Settings; the closer answers them when it is the primary carrier", async ({
+  browser,
+}) => {
+  const GTL = "GTL Graded Benefit (Graded)";
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  await owner.goto("/w/demo/crm/settings");
+  const row = owner.getByTestId("carrier-GTL").locator("li").filter({ hasText: GTL });
+  await row.getByRole("button", { name: /Questions \(0\)/ }).click();
+  const editor = owner.getByTestId("question-editor");
+  await editor.getByRole("button", { name: "Add question" }).click();
+  await editor.getByLabel("Question", { exact: true }).fill("Have you been hospitalized in the past 2 years?");
+  await editor.getByRole("button", { name: "Add question" }).click();
+  await expect(editor.getByTestId("question-row")).toHaveCount(1);
+  await editor.getByRole("button", { name: "Add question" }).click();
+  await editor.getByLabel("Question", { exact: true }).fill("Which tobacco products?");
+  await editor.getByLabel("Answer type").selectOption("CHOICE");
+  await editor.getByLabel("Options (one per line)").fill("None\nCigarettes\nCigars");
+  await editor.getByLabel("Required before submitting").uncheck();
+  await editor.getByRole("button", { name: "Add question" }).click();
+  await expect(editor.getByTestId("question-row")).toHaveCount(2);
+  await expect(row.getByRole("button", { name: /Questions \(2\)/ })).toBeVisible();
+  // Reorder: the tobacco question first.
+  await editor.getByRole("button", { name: "Move question 2 up" }).click();
+  await expect(editor.getByTestId("question-row").first()).toContainText("Which tobacco products?");
+
+  // A closer picks GTL as the primary: its questions open. As the backup it opens nothing.
+  const closer = await userPage(browser, "agent5@acme.test");
+  await unlock(closer);
+  const { id } = (await (await closer.request.post("/api/w/demo/crm/leads", { data: {} })).json()) as { id: string };
+  await closer.goto(`/w/demo/crm/apply/${id}`);
+  await closer.getByLabel("Backup carrier").selectOption({ label: GTL });
+  await expect(closer.getByTestId("carrier-questions")).toHaveCount(0);
+  await closer.getByLabel("Backup carrier").selectOption("");
+  await closer.getByLabel("Primary carrier").selectOption({ label: GTL });
+  const packet = closer.getByTestId("carrier-questions");
+  await expect(packet.locator("label").first()).toHaveText("Which tobacco products?");
+  await packet.getByLabel("Which tobacco products?").selectOption("Cigars");
+  await packet.getByLabel("Have you been hospitalized in the past 2 years?").selectOption("NO");
+
+  // Saved (encrypted) and shown to the admin reviewing the lead.
+  await expect
+    .poll(async () => {
+      const d = (await (await owner.request.get(`/api/w/demo/crm/leads/${id}`)).json()) as {
+        packet: { label: string; answer: string | null }[] | null;
+      };
+      return d.packet?.map((q) => `${q.label}=${q.answer}`);
+    })
+    .toEqual(["Which tobacco products?=Cigars", "Have you been hospitalized in the past 2 years?=No"]);
+  await owner.goto(`/w/demo/crm/applications?lead=${id}`);
+  await expect(owner.getByRole("dialog").getByText("Have you been hospitalized in the past 2 years?")).toBeVisible();
+
+  // Removing a question in Settings.
+  await owner.goto("/w/demo/crm/settings");
+  await row.getByRole("button", { name: /Questions \(2\)/ }).click();
+  await editor.getByRole("button", { name: "Remove question 1" }).click();
+  await owner.getByRole("button", { name: "Remove question", exact: true }).click();
+  await expect(editor.getByTestId("question-row")).toHaveCount(1);
+  await editor.getByRole("button", { name: "Remove question 1" }).click();
+  await owner.getByRole("button", { name: "Remove question", exact: true }).click();
+  await expect(editor.getByText("No questions yet.")).toBeVisible();
+});
+
+test("CRM admins rename carriers; a carrier used on applications cannot be removed", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  await unlock(owner);
+  await owner.goto("/w/demo/crm/settings");
+  const name = "Transamerica FE Express Solution (Level)";
+  // Seeded applications use these products: removing one is refused with a clear reason.
+  const used = (await (await owner.request.get("/api/w/demo/crm/leads?view=all")).json()) as {
+    leads: { carrier: string | null }[];
+  };
+  const inUse = used.leads.find((l) => l.carrier)!.carrier!;
+  const card = owner.locator("li").filter({ hasText: inUse }).first();
+  await card.getByRole("button", { name: `Remove ${inUse}` }).click();
+  await owner.getByRole("button", { name: "Remove product" }).click();
+  await expect(owner.getByText(/cannot be removed\. Switch it off instead/).first()).toBeVisible();
+
+  const row = owner.locator("li").filter({ hasText: name }).first();
+  await row.getByRole("button", { name: `Rename ${name}` }).click();
+  await owner.getByLabel("New name").fill("Transamerica FE Express Solution (Level) 2027");
+  await owner.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(owner.getByText("Transamerica FE Express Solution (Level) 2027")).toBeVisible();
+  // Put it back for the other tests.
+  const renamed = owner.locator("li").filter({ hasText: "Transamerica FE Express Solution (Level) 2027" }).first();
+  await renamed.getByRole("button", { name: "Rename Transamerica FE Express Solution (Level) 2027" }).click();
+  await owner.getByLabel("New name").fill(name);
+  await owner.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(owner.getByText(name, { exact: true })).toBeVisible();
+});
