@@ -70,6 +70,11 @@ export const secretsSchema = z.object({
   routing: s(9),
   account: s(17),
   beneficiaryDobs: z.array(s(10)).max(2).default([]),
+  /**
+   * Answers to the primary carrier's application questions, by question id. The question text is copied with each
+   * answer so an answer stays readable after an admin rewords or removes the question.
+   */
+  answers: z.record(z.string().max(64), z.object({ label: s(300), answer: s(2000) })).default({}),
 });
 
 export type LeadSecrets = z.infer<typeof secretsSchema>;
@@ -91,6 +96,54 @@ export const secretPatchSchema = z
   .strict();
 
 export type SecretPatch = z.infer<typeof secretPatchSchema>;
+
+// ── Carrier application questions (set up per product by CRM admins) ──
+
+export const QUESTION_KINDS = ["YES_NO", "TEXT", "LONG_TEXT", "NUMBER", "DATE", "CHOICE"] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = {
+  YES_NO: "Yes / No",
+  TEXT: "Short answer",
+  LONG_TEXT: "Long answer",
+  NUMBER: "Number",
+  DATE: "Date (MM/DD/YYYY)",
+  CHOICE: "One of a list",
+};
+
+export interface CarrierQuestion {
+  id: string;
+  label: string;
+  help: string;
+  kind: QuestionKind;
+  options: string[];
+  required: boolean;
+}
+
+/** The longest answer each kind takes. */
+export const answerMax = (kind: QuestionKind) => (kind === "LONG_TEXT" ? 2000 : 500);
+
+/** Why an answer is not acceptable for its question, or null when it is (empty answers are checked separately). */
+export function answerProblem(q: Pick<CarrierQuestion, "kind" | "options">, value: string): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  if (v.length > answerMax(q.kind)) return "Too long";
+  switch (q.kind) {
+    case "YES_NO":
+      return v === "YES" || v === "NO" ? null : "Choose Yes or No";
+    case "NUMBER":
+      return /^-?\d{1,12}(\.\d{1,4})?$/.test(v.replace(/,/g, "")) ? null : "Enter a number";
+    case "DATE":
+      return parseDate(v) ? null : "Use MM/DD/YYYY";
+    case "CHOICE":
+      return q.options.includes(v) ? null : "Choose one of the options";
+    default:
+      return null;
+  }
+}
+
+/** How an answer reads in the drawer and the PDF. */
+export const answerText = (q: Pick<CarrierQuestion, "kind">, value: string) =>
+  q.kind === "YES_NO" ? (value === "YES" ? "Yes" : value === "NO" ? "No" : value) : value;
 
 export function emptyForm(): LeadForm {
   return leadFormSchema.parse({});
@@ -186,6 +239,8 @@ export function missingForSubmit(
   hasDnc: boolean,
   /** Secure fields already saved on the server (the browser only has their masks). */
   known: Partial<Record<SecretField, boolean>> = {},
+  /** The primary carrier's application questions and the answers so far (by question id). */
+  packet: { questions: CarrierQuestion[]; answers: Record<string, string> } = { questions: [], answers: {} },
 ): MissingField[] {
   const out: MissingField[] = [];
   const need = (ok: boolean, section: number, field: string, label: string) => {
@@ -211,6 +266,12 @@ export function missingForSubmit(
   need(!!b.relationship.trim(), 5, "beneficiaries.0.relationship", "Relationship to customer");
   need(!!f.plan.planId, 6, "plan.planId", "Primary carrier");
   need(!f.plan.backupPlanId || f.plan.backupPlanId !== f.plan.planId, 6, "plan.backupPlanId", "Backup carrier (not the primary)");
+  for (const q of packet.questions) {
+    const a = packet.answers[q.id] ?? "";
+    if (q.required) need(!!a.trim(), 6, `q.${q.id}`, q.label);
+    const problem = answerProblem(q, a);
+    need(!problem, 6, `q.${q.id}`, `${q.label} (${problem})`);
+  }
   need(toCents(f.plan.faceAmount) !== null, 6, "plan.faceAmount", "Face amount");
   need(toCents(f.plan.monthlyPremium) !== null, 6, "plan.monthlyPremium", "Monthly premium");
   const k = f.banking;

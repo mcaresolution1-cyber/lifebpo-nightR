@@ -409,6 +409,18 @@ function Details({ slug, d }: { slug: string; d: LeadDetailDTO }) {
       ["Beneficiary DOB", sec(i ? "beneficiaryDob1" : "beneficiaryDob0")],
       ["Beneficiary contact", [b.phone, b.address].filter(Boolean).join(" · ")],
     ]),
+    ...(d.packet?.length
+      ? [
+          d.packet.map((q): [string, ReactNode] => [
+            q.removed ? `${q.label} (question since removed)` : q.label,
+            q.answer === null ? (
+              <span className="text-muted-foreground">Hidden</span>
+            ) : (
+              q.answer || <span className={q.required ? "text-destructive" : "text-muted-foreground"}>Not answered</span>
+            ),
+          ]),
+        ]
+      : []),
     [
       ["Plan type", f.plan.planType],
       ["Bank", [f.banking.bankName, f.banking.bankAddress].filter(Boolean).join(" · ")],
@@ -452,8 +464,8 @@ function Details({ slug, d }: { slug: string; d: LeadDetailDTO }) {
       </div>
       {rows.map((group, i) => (
         <dl key={i} className="grid grid-cols-[10rem_1fr] gap-x-3 gap-y-1.5 rounded-md border p-3 text-sm">
-          {group.map(([k, v]) => (
-            <div key={k} className="contents">
+          {group.map(([k, v], j) => (
+            <div key={`${j}-${k}`} className="contents">
               <dt className="text-muted-foreground">{k}</dt>
               <dd className="break-words whitespace-pre-wrap">{v || "—"}</dd>
             </div>

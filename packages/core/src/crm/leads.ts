@@ -19,6 +19,8 @@ import {
   missingForSubmit,
   parseDate,
   type SecretField,
+  answerText,
+  type CarrierQuestion,
   secretPatchSchema,
   secretsSchema,
   secretValue,
@@ -26,6 +28,7 @@ import {
   validRouting,
   validSsn,
 } from "./form";
+import { questionsOf } from "./carriers";
 import {
   FINAL_STATUSES,
   LEAD_STATUS_LABEL,
@@ -34,6 +37,7 @@ import {
   type LeadEventDTO,
   type LeadRights,
   type LeadSummaryDTO,
+  type PacketItem,
   type Masks,
   OUTCOME_STATUSES,
   type SaveResult,
@@ -180,6 +184,45 @@ function readSecrets(lead: Pick<Lead, "secrets">): LeadSecrets {
   return lead.secrets ? secretsSchema.parse(decryptJson(lead.secrets)) : emptySecrets();
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const answerMap = (sec: LeadSecrets) => Object.fromEntries(Object.entries(sec.answers).map(([k, v]) => [k, v.answer]));
+
+/**
+ * The primary carrier's questions with this lead's answers, in order, followed by answered questions that an admin
+ * has since removed (so nothing answered disappears). `reveal` false hides the answers themselves.
+ */
+export async function packetOf(planId: string | null, sec: LeadSecrets, reveal: boolean): Promise<PacketItem[]> {
+  const questions: CarrierQuestion[] = planId ? await questionsOf(planId) : [];
+  const answered = Object.keys(sec.answers).filter((k) => UUID.test(k));
+  const stillThere = new Set(
+    answered.length
+      ? (await prisma.crmQuestion.findMany({ where: { id: { in: answered } }, select: { id: true } })).map((q) => q.id)
+      : [],
+  );
+  const show = (v: string | undefined, q: Pick<CarrierQuestion, "kind">) => (reveal ? answerText(q, v ?? "") : null);
+  return [
+    ...questions.map((q) => ({
+      id: q.id,
+      label: q.label,
+      kind: q.kind,
+      required: q.required,
+      answer: show(sec.answers[q.id]?.answer, q),
+      removed: false,
+    })),
+    ...answered
+      .filter((id) => !stillThere.has(id) && sec.answers[id]!.answer.trim())
+      .map((id) => ({
+        id,
+        label: sec.answers[id]!.label,
+        kind: "TEXT" as const,
+        required: false,
+        answer: show(sec.answers[id]!.answer, { kind: "TEXT" }),
+        removed: true,
+      })),
+  ];
+}
+
 function readForm(lead: Pick<Lead, "details">): LeadForm {
   const parsed = leadFormSchema.safeParse(lead.details);
   return parsed.success ? parsed.data : emptyForm();
@@ -227,13 +270,15 @@ export async function getLead(actor: CrmActor, id: string, now = new Date()): Pr
       age: null,
       dnc: null,
       editing: null,
+      answers: null,
+      packet: null,
       events: [],
       comments: [],
     };
   }
   const settings = await crmSettings(actor.workspaceId);
   const sec = readSecrets(lead);
-  const [events, comments, editor] = await Promise.all([
+  const [events, comments, editor, packet] = await Promise.all([
     prisma.leadEvent.findMany({
       where: { leadId: id },
       include: { actor: { select: { id: true, name: true } } },
@@ -252,6 +297,7 @@ export async function getLead(actor: CrmActor, id: string, now = new Date()): Pr
     now.getTime() - lead.editingAt.getTime() < EDITING_TTL_MS
       ? prisma.user.findUnique({ where: { id: lead.editingById }, select: { id: true, name: true } })
       : null,
+    packetOf(lead.planId, sec, rights.reveal),
   ]);
   return {
     ...base,
@@ -264,6 +310,8 @@ export async function getLead(actor: CrmActor, id: string, now = new Date()): Pr
     age: ageOn(sec.dob, businessDay(settings, now)),
     dnc: lead.dncKey ? { type: lead.dncType ?? "", size: lead.dncSize ?? 0 } : null,
     editing: editor,
+    answers: rights.reveal ? answerMap(sec) : null,
+    packet,
     events: events.map((e): LeadEventDTO => ({
       id: e.id,
       kind: e.kind,
@@ -430,6 +478,11 @@ const saveInput = z.object({
   version: z.number().int().min(1),
   form: z.unknown(),
   secrets: z.unknown().optional(),
+  /** Changed answers to carrier questions, by question id ("" clears one). */
+  answers: z
+    .record(z.string().max(64), z.string().max(2000))
+    .refine((a) => Object.keys(a).length <= 200, "Too many answers.")
+    .optional(),
 });
 
 function changedFields(a: LeadForm, b: LeadForm, patch: Record<string, unknown>): string[] {
@@ -516,6 +569,25 @@ export async function saveLead(actor: CrmActor, id: string, input: unknown, now 
     }
   }
   const fields = changedFields(readForm(lead), f, patch.data).filter((k) => !(ssnTaken && k === "ssn"));
+  // Carrier question answers: only questions of this workspace's carriers; stored encrypted with the other secure
+  // fields, with the question text. Only the fact that answers changed is logged, never the answers.
+  const answerPatch = parsed.data.answers ?? {};
+  const answerIds = Object.keys(answerPatch).filter((k) => UUID.test(k));
+  if (answerIds.length) {
+    const qs = await prisma.crmQuestion.findMany({
+      where: { id: { in: answerIds }, plan: { carrier: { workspaceId: actor.workspaceId } } },
+      select: { id: true, label: true },
+    });
+    let changed = false;
+    for (const q of qs) {
+      const v = answerPatch[q.id]!.trim();
+      if ((sec.answers[q.id]?.answer ?? "") === v) continue;
+      changed = true;
+      if (v) sec.answers[q.id] = { label: q.label, answer: v };
+      else delete sec.answers[q.id];
+    }
+    if (changed) fields.push("carrierQuestions");
+  }
   const settings = await crmSettings(actor.workspaceId);
 
   const updated = await prisma
@@ -647,7 +719,9 @@ export async function submitLead(actor: CrmActor, id: string, input: unknown, no
   if (!v.success) throw invalid("Invalid request.");
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.submit) throw forbidden("This application cannot be submitted now.");
-  const missing = missingForSubmit(readForm(lead), readSecrets(lead), !!lead.dncKey);
+  const sec = readSecrets(lead);
+  const questions = lead.planId ? await questionsOf(lead.planId) : [];
+  const missing = missingForSubmit(readForm(lead), sec, !!lead.dncKey, {}, { questions, answers: answerMap(sec) });
   if (lead.ssnIndex && (await leadWith(actor.workspaceId, { ssnIndex: lead.ssnIndex }, id))) throw invalid(SSN_TAKEN);
   if (lead.phoneIndex && (await leadWith(actor.workspaceId, { phoneIndex: lead.phoneIndex }, id))) throw invalid(PHONE_TAKEN);
   if (missing.length) {

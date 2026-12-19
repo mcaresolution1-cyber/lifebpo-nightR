@@ -49,6 +49,14 @@ import {
   callbackLead,
   listCarriers,
   missingForSubmit,
+  listQuestions,
+  saveQuestion,
+  deleteQuestion,
+  moveQuestion,
+  copyQuestions,
+  deletePlan,
+  deleteCarrier,
+  movePlan,
   STANDARD_CARRIERS,
   productLabel,
 } from "../src/index";
@@ -674,17 +682,17 @@ describe("CRM carriers: primary and backup", () => {
 
     // The backup adds no required fields; choosing the primary as backup is refused at submit.
     const base = { ...draft.form!, plan: { ...draft.form!.plan, backupPlanId: "" } };
-    const without = missingForSubmit(base, { ...SECRETS, beneficiaryDobs: ["01/02/1980"] }, true);
+    const without = missingForSubmit(base, { ...SECRETS, beneficiaryDobs: ["01/02/1980"], answers: {} }, true);
     const withBackup = missingForSubmit(
       { ...base, plan: { ...base.plan, backupPlanId: backup.id } },
-      { ...SECRETS, beneficiaryDobs: ["01/02/1980"] },
+      { ...SECRETS, beneficiaryDobs: ["01/02/1980"], answers: {} },
       true,
     );
     expect(withBackup).toEqual(without);
     expect(
       missingForSubmit(
         { ...base, plan: { ...base.plan, backupPlanId: primary.id } },
-        { ...SECRETS, beneficiaryDobs: ["01/02/1980"] },
+        { ...SECRETS, beneficiaryDobs: ["01/02/1980"], answers: {} },
         true,
       ).map((m) => m.field),
     ).toContain("plan.backupPlanId");
@@ -717,6 +725,137 @@ describe("CRM carriers: primary and backup", () => {
     expect(rows.find((r) => r.includes(a))).toContain('"Mutual Example — Final Expense Level",""');
     const pdf = (await exportLeadPdf(env.admin.crm, id)).pdf.toString("latin1");
     expect(pdf).toContain("Backup carrier");
+  });
+});
+
+describe("CRM carrier questions and carrier list management", () => {
+  async function withQuestions(env: Env) {
+    const q1 = await saveQuestion(
+      env.admin.crm,
+      { label: "Hospitalized in the past 2 years?", kind: "YES_NO", required: true },
+      { planId: env.plan.id },
+    );
+    const q2 = await saveQuestion(
+      env.admin.crm,
+      { label: "Tobacco type", kind: "CHOICE", options: ["Cigarettes", "Cigars", "Cigarettes"], required: false },
+      { planId: env.plan.id },
+    );
+    return { q1, q2 };
+  }
+
+  it("admins add, edit, reorder, copy and remove questions; everyone in the CRM can read them", async () => {
+    const env = await setup();
+    const { q1, q2 } = await withQuestions(env);
+    expect(q2.options).toEqual(["Cigarettes", "Cigars"]); // duplicates dropped
+    await expect(
+      saveQuestion(env.admin.crm, { label: "Pick", kind: "CHOICE", options: ["Only one"] }, { planId: env.plan.id }),
+    ).rejects.toThrow(/two options/);
+    await expect(saveQuestion(env.closer.crm, { label: "X", kind: "TEXT" }, { planId: env.plan.id })).rejects.toThrow(
+      /permission/,
+    );
+    await expect(deleteQuestion(env.writer.crm, q1.id)).rejects.toThrow(/permission/);
+    expect((await listQuestions(env.closer.crm, env.plan.id)).map((q) => q.label)).toEqual([q1.label, q2.label]);
+
+    await moveQuestion(env.admin.crm, q2.id, "up");
+    expect((await listQuestions(env.admin.crm, env.plan.id)).map((q) => q.id)).toEqual([q2.id, q1.id]);
+    await saveQuestion(env.admin.crm, { label: "Hospitalized in the past 5 years?", kind: "YES_NO" }, { id: q1.id });
+    expect((await listQuestions(env.admin.crm, env.plan.id))[1]!.label).toBe("Hospitalized in the past 5 years?");
+
+    const other = (await listCarriers(env.superAdmin)).flatMap((c) => c.plans).find((p) => p.id !== env.plan.id)!;
+    expect(await copyQuestions(env.admin.crm, { fromPlanId: env.plan.id, toPlanId: other.id })).toEqual({ copied: 2 });
+    expect(await listQuestions(env.admin.crm, other.id)).toHaveLength(2);
+    expect((await listCarriers(env.superAdmin)).flatMap((c) => c.plans).find((p) => p.id === other.id)!.questionCount).toBe(2);
+
+    await deleteQuestion(env.admin.crm, q2.id);
+    expect((await listQuestions(env.admin.crm, env.plan.id)).map((q) => q.id)).toEqual([q1.id]);
+    const audit = await prisma.auditLog.findMany({ where: { workspaceId: env.ws.id, action: { startsWith: "crm.question" } } });
+    expect(audit.map((a) => a.action).sort()).toEqual(
+      ["crm.question.added", "crm.question.added", "crm.question.copied", "crm.question.removed", "crm.question.updated"].sort(),
+    );
+
+    // Another workspace's admin cannot touch them.
+    const otherWs = await setup();
+    await expect(listQuestions(otherWs.admin.crm, env.plan.id)).rejects.toThrow(/not found/i);
+    await expect(deleteQuestion(otherWs.admin.crm, q1.id)).rejects.toThrow(/not found/i);
+  });
+
+  it("the primary carrier's questions are answered, stored encrypted, required at submit and shown to reviewers", async () => {
+    const env = await setup();
+    const { q1, q2 } = await withQuestions(env);
+    const { id } = await createLead(env.closer.crm);
+    let { version } = await saveLead(env.closer.crm, id, {
+      version: 1,
+      form: fullForm(env),
+      secrets: { ...SECRETS, ssn: nextSsn() },
+      answers: { [q2.id]: "Cigars", "not-a-question": "x" },
+    });
+    ({ version } = await uploadDnc(env.closer.crm, id, Readable.from(PNG)));
+    // q1 is required: submit refuses until it is answered, and checks the answer's type.
+    await expect(submitLead(env.closer.crm, id, { version })).rejects.toThrow(/Hospitalized in the past 2 years\?/);
+    ({ version } = await saveLead(env.closer.crm, id, { version, form: fullForm(env), answers: { [q1.id]: "maybe" } }));
+    await expect(submitLead(env.closer.crm, id, { version })).rejects.toThrow(/Choose Yes or No/);
+    ({ version } = await saveLead(env.closer.crm, id, { version, form: fullForm(env), answers: { [q1.id]: "YES" } }));
+
+    const row = await prisma.lead.findUniqueOrThrow({ where: { id } });
+    expect(JSON.stringify(row.details)).not.toContain("Cigars");
+    expect(row.secrets).not.toContain("Cigars");
+    const edits = await prisma.leadEvent.findMany({ where: { leadId: id, kind: "edited" } });
+    expect(JSON.stringify(edits)).toContain("carrierQuestions");
+    expect(JSON.stringify(edits)).not.toContain("Cigars");
+
+    const draft = await getLead(env.closer.crm, id);
+    expect(draft.answers).toEqual({ [q1.id]: "YES", [q2.id]: "Cigars" });
+    await submitLead(env.closer.crm, id, { version });
+    expect((await getLead(env.closer.crm, id)).packet).toBeNull(); // the closer's summary
+
+    // The admin rewords one question and removes the other: the answer stays readable under its old text.
+    await deleteQuestion(env.admin.crm, q2.id);
+    const admin = await getLead(env.admin.crm, id);
+    expect(admin.packet).toEqual([
+      expect.objectContaining({ label: q1.label, answer: "Yes", removed: false }),
+      expect.objectContaining({ label: "Tobacco type", answer: "Cigars", removed: true }),
+    ]);
+    const pdf = (await exportLeadPdf(env.admin.crm, id)).pdf.toString("latin1");
+    expect(pdf).toContain("Carrier application questions");
+    const { csv } = await exportLeadsCsv(env.admin.crm, { ids: [id] });
+    expect(csv).not.toContain("Cigars"); // answers are health details: never in the CSV
+
+    // Writers reading closed deals see the questions but not the answers.
+    await assignWriter(env.admin.crm, id, { writerId: env.writer.user.id });
+    await recordOutcome(env.writer.crm, id, { status: "DEAL_CLOSED" });
+    const other = await getLead(env.writer2.crm, id);
+    expect(other.answers).toBeNull();
+    expect(other.packet?.every((q) => q.answer === null)).toBe(true);
+  });
+
+  it("carriers in use cannot be removed (switch them off instead); unused ones can; products reorder within their carrier", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await expect(deletePlan(env.admin.crm, env.plan.id)).rejects.toThrow(/on 1 application.*Switch it off/);
+    await expect(deleteCarrier(env.admin.crm, env.carrier.id)).rejects.toThrow(/Switch it off/);
+    await expect(deletePlan(env.closer.crm, env.plan.id)).rejects.toThrow(/permission/);
+    expect(id).toBeTruthy();
+
+    const gtl = (await listCarriers(env.superAdmin)).find((c) => c.name === "GTL")!;
+    await saveQuestion(env.admin.crm, { label: "Q", kind: "TEXT" }, { planId: gtl.plans[0]!.id });
+    await deleteCarrier(env.admin.crm, gtl.id);
+    expect((await listCarriers(env.superAdmin)).find((c) => c.name === "GTL")).toBeUndefined();
+    expect(await prisma.crmQuestion.count({ where: { planId: gtl.plans[0]!.id } })).toBe(0);
+
+    const amam = (await listCarriers(env.superAdmin)).find((c) => c.name === "American-Amicable")!;
+    const before = amam.plans.map((p) => p.id);
+    await movePlan(env.admin.crm, before[2]!, "up");
+    const after = (await listCarriers(env.superAdmin)).find((c) => c.name === "American-Amicable")!;
+    expect(after.plans.map((p) => p.id)).toEqual([before[0], before[2], before[1]]);
+    // Its place among the other carriers is unchanged.
+    const order = (await listCarriers(env.superAdmin)).map((c) => c.name);
+    expect(order.indexOf("American-Amicable")).toBe(order.indexOf("Transamerica") + 1);
+
+    await deletePlan(env.admin.crm, before[0]!);
+    const audit = await prisma.auditLog.findMany({
+      where: { workspaceId: env.ws.id, action: { in: ["crm.product.removed", "crm.carrier.removed"] } },
+    });
+    expect(audit).toHaveLength(2);
   });
 });
 
