@@ -656,7 +656,16 @@ export interface CarrierDTO {
   name: string;
   active: boolean;
   /** The carrier's products. `label` is what the Primary and Backup carrier dropdowns show. */
-  plans: { id: string; name: string; label: string; planType: string; active: boolean; sort: number }[];
+  plans: {
+    id: string;
+    name: string;
+    label: string;
+    planType: string;
+    active: boolean;
+    sort: number;
+    /** How many application questions the product's packet has. */
+    questionCount: number;
+  }[];
 }
 
 /**
@@ -734,7 +743,13 @@ export async function listCarriers(actor: CrmActor, opts: { includeInactive?: bo
   const all = opts.includeInactive && isAdminRole(actor.crm.role);
   const rows = await prisma.crmCarrier.findMany({
     where: { workspaceId: actor.workspaceId, ...(all ? {} : { active: true }) },
-    include: { plans: { where: all ? {} : { active: true }, orderBy: [{ sort: "asc" }, { name: "asc" }] } },
+    include: {
+      plans: {
+        where: all ? {} : { active: true },
+        orderBy: [{ sort: "asc" }, { name: "asc" }],
+        include: { _count: { select: { questions: true } } },
+      },
+    },
     orderBy: { name: "asc" },
   });
   const firstSort = (c: (typeof rows)[number]) => c.plans[0]?.sort ?? Number.MAX_SAFE_INTEGER;
@@ -751,6 +766,7 @@ export async function listCarriers(actor: CrmActor, opts: { includeInactive?: bo
         planType: p.planType,
         active: p.active,
         sort: p.sort,
+        questionCount: p._count.questions,
       })),
     }));
 }

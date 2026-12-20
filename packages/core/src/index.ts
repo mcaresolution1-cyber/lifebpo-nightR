@@ -49,6 +49,7 @@ export * from "./integrations";
 export * from "./assistant";
 export * from "./crm/access";
 export * from "./crm/board";
+export * from "./crm/carriers";
 export * from "./crm/chat";
 export * from "./crm/crypto";
 export * from "./crm/exports";

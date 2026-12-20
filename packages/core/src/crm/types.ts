@@ -136,8 +136,22 @@ export interface LeadDetailDTO extends LeadSummaryDTO {
   dnc: { type: string; size: number } | null;
   /** Someone else who has the form open right now. */
   editing: PersonRef | null;
+  /** Answers to the primary carrier's questions by question id; only for people who may see sensitive details. */
+  answers: Record<string, string> | null;
+  /** The primary carrier's questions with their answers (answer null: hidden from this person). */
+  packet: PacketItem[] | null;
   events: LeadEventDTO[];
   comments: LeadCommentDTO[];
+}
+
+export interface PacketItem {
+  id: string;
+  label: string;
+  kind: import("./form").QuestionKind;
+  required: boolean;
+  answer: string | null;
+  /** The question was removed from the carrier after it was answered. */
+  removed: boolean;
 }
 
 /** Which saved secure fields hold a complete, valid value (the browser cannot check what it only sees masked). */
