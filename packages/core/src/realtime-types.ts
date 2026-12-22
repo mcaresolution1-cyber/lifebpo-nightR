@@ -241,6 +241,8 @@ export interface CallJoinDTO {
   url: string;
   /** Short-lived access token for this person and this call only. */
   token: string;
+  /** Whether I may manage this call (lower hands, mute people): the person who started it, or a workspace admin. */
+  host: boolean;
 }
 
 export interface ReceiptDTO {
@@ -298,6 +300,8 @@ export interface ServerToClientEvents {
   "call:updated": (p: { conversationId: string; call: CallDTO | null }) => void;
   /** Someone is calling me (direct and group chats). */
   "call:ring": (p: { call: CallDTO; fromName: string; title: string }) => void;
+  /** The call's host muted my microphone. */
+  "call:muted": (p: { callId: string; byUserId: string }) => void;
   /** Someone declined my call. */
   "call:declined": (p: { callId: string; userId: string }) => void;
   /** Attendance, targets or results changed in this workspace: refetch (the API applies each person's access). */

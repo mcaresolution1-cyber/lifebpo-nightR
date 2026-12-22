@@ -1,9 +1,9 @@
 import { type Call, type CallParticipant, type Prisma, prisma } from "@teamhub/db";
-import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { z } from "zod";
 import type { Actor } from "./context";
 import { loadMembership, nextSeq } from "./conversations";
-import { DomainError, invalid, notFound } from "./errors";
+import { DomainError, forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
 import { messageInclude, toMessageDTO } from "./message-dto";
 import { notifyUser } from "./notifications";
@@ -82,7 +82,9 @@ async function refreshCallMessage(c: CallRow) {
 async function token(actor: Actor, callId: string, cfg: LiveKitConfig): Promise<string> {
   const me = await prisma.user.findUniqueOrThrow({ where: { id: actor.userId }, select: { name: true } });
   const at = new AccessToken(cfg.apiKey, cfg.apiSecret, { identity: actor.userId, name: me.name, ttl: TOKEN_TTL });
-  at.addGrant({ room: callRoom(callId), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false });
+  at.addGrant({ room: callRoom(callId), roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true });
+  // Reactions travel as data messages; the media server stamps each with the sender's identity. Raised hands are
+  // set through this server (setHand), so people cannot change their own name or attributes in the room.
   return at.toJwt();
 }
 
@@ -160,8 +162,12 @@ export async function startOrJoinCall(actor: Actor, conversationId: string, kind
     const title = conv.kind === "DM" ? from : `${from} (group call)`;
     realtime().toUsers(others, "call:ring", { call: toCallDTO(fresh), fromName: from, title });
   }
-  return { call: toCallDTO(fresh), url: cfg.url, token: await token(actor, call.id, cfg) };
+  return { call: toCallDTO(fresh), url: cfg.url, token: await token(actor, call.id, cfg), host: isHost(actor, fresh) };
 }
+
+/** Who manages a call: whoever started it, and workspace Owners and Admins. */
+const isHost = (actor: Actor, call: Pick<Call, "startedById">) =>
+  call.startedById === actor.userId || actor.role === "OWNER" || actor.role === "ADMIN";
 
 async function loadActiveCall(actor: Actor, callId: string) {
   if (!z.string().uuid().safeParse(callId).success) throw notFound("Call not found.");
@@ -229,6 +235,131 @@ export async function declineCall(actor: Actor, callId: string) {
   const conv = await prisma.conversation.findUniqueOrThrow({ where: { id: call.conversationId }, select: { kind: true } });
   const othersJoined = call.participants.some((p) => p.userId !== call.startedById);
   if (conv.kind === "DM" && !othersJoined) await endCall(callId);
+}
+
+// ───────────────────────── meeting tools: hands, host controls, inviting ─────────────────────────
+
+/** The room attribute that carries a raised hand: when it went up (ISO time), or "" when down. */
+export const HAND_ATTRIBUTE = "hand";
+
+/** What these tools need from the media server (replaced in tests). */
+export interface CallMedia {
+  participants(room: string): Promise<{ identity: string; attributes: Record<string, string>; micSids: string[] }[]>;
+  setAttributes(room: string, identity: string, attributes: Record<string, string>): Promise<void>;
+  muteTrack(room: string, identity: string, trackSid: string): Promise<void>;
+}
+
+let mediaOverride: CallMedia | null = null;
+/** Tests only: use a fake media server. */
+export function setCallMedia(m: CallMedia | null) {
+  mediaOverride = m;
+}
+
+function callMedia(): CallMedia {
+  if (mediaOverride) return mediaOverride;
+  const svc = roomService();
+  if (!svc) throw invalid("Calls are not set up on this server.");
+  return {
+    async participants(room) {
+      return (await svc.listParticipants(room)).map((p) => ({
+        identity: p.identity,
+        attributes: p.attributes ?? {},
+        micSids: p.tracks.filter((t) => t.source === TrackSource.MICROPHONE && !t.muted).map((t) => t.sid),
+      }));
+    },
+    async setAttributes(room, identity, attributes) {
+      await svc.updateParticipant(room, identity, { attributes });
+    },
+    async muteTrack(room, identity, trackSid) {
+      await svc.mutePublishedTrack(room, identity, trackSid, true);
+    },
+  };
+}
+
+/** The call, if it is still going on and I am in it. */
+async function callImIn(actor: Actor, callId: string) {
+  const call = await loadActiveCall(actor, callId);
+  if (call.endedAt) throw invalid("This call has ended.");
+  if (!call.participants.some((p) => p.userId === actor.userId && p.leftAt === null)) throw invalid("Join the call first.");
+  return call;
+}
+
+const handInput = z.object({ raised: z.boolean(), userId: z.string().max(64).optional() });
+
+/**
+ * Raises or lowers my hand; the call's host can also lower someone else's. Everyone in the room sees the change
+ * at once (LiveKit participant attributes), in the order hands went up.
+ */
+export async function setHand(actor: Actor, callId: string, input: unknown) {
+  const parsed = handInput.safeParse(input);
+  if (!parsed.success) throw invalid("Invalid request.");
+  const call = await callImIn(actor, callId);
+  const target = parsed.data.userId ?? actor.userId;
+  if (target !== actor.userId) {
+    if (!isHost(actor, call)) throw forbidden("Only the host can lower other people's hands.");
+    if (parsed.data.raised) throw invalid("Only the person themselves can raise their hand.");
+  }
+  if (!call.participants.some((p) => p.userId === target && p.leftAt === null)) throw notFound("They are not in the call.");
+  await callMedia().setAttributes(callRoom(call.id), target, {
+    [HAND_ATTRIBUTE]: parsed.data.raised ? new Date().toISOString() : "",
+  });
+  return { ok: true };
+}
+
+/** Host: lowers every raised hand. */
+export async function lowerAllHands(actor: Actor, callId: string) {
+  const call = await callImIn(actor, callId);
+  if (!isHost(actor, call)) throw forbidden("Only the host can lower everyone's hands.");
+  const media = callMedia();
+  const room = callRoom(call.id);
+  const raised = (await media.participants(room)).filter((p) => p.attributes[HAND_ATTRIBUTE]);
+  for (const p of raised) await media.setAttributes(room, p.identity, { [HAND_ATTRIBUTE]: "" });
+  return { lowered: raised.length };
+}
+
+/** Host: mutes someone's microphone (they can unmute themselves), or everyone's but the host's ("all"). */
+export async function muteInCall(actor: Actor, callId: string, input: unknown) {
+  const parsed = z.object({ userId: z.string().max(64) }).safeParse(input);
+  if (!parsed.success) throw invalid("Invalid request.");
+  const call = await callImIn(actor, callId);
+  if (!isHost(actor, call)) throw forbidden("Only the host can mute other people.");
+  const media = callMedia();
+  const room = callRoom(call.id);
+  const everyone = parsed.data.userId === "all";
+  const targets = (await media.participants(room)).filter((p) =>
+    everyone ? p.identity !== actor.userId : p.identity === parsed.data.userId,
+  );
+  if (!everyone && !targets.length) throw notFound("They are not in the call.");
+  let muted = 0;
+  for (const p of targets)
+    for (const sid of p.micSids) {
+      await media.muteTrack(room, p.identity, sid);
+      muted++;
+    }
+  if (targets.length)
+    realtime().toUsers(
+      targets.map((p) => p.identity),
+      "call:muted",
+      { callId: call.id, byUserId: actor.userId },
+    );
+  return { muted };
+}
+
+/** Rings members of the call's conversation who are not in it yet (anyone in the call can invite). */
+export async function inviteToCall(actor: Actor, callId: string, input: unknown) {
+  const parsed = z.object({ userIds: z.array(z.string().max(64)).min(1).max(50) }).safeParse(input);
+  if (!parsed.success) throw invalid("Choose who to invite.");
+  const call = await callImIn(actor, callId);
+  const inCall = new Set(call.participants.filter((p) => p.leftAt === null).map((p) => p.userId));
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId: call.conversationId, userId: { in: parsed.data.userIds } },
+    select: { userId: true },
+  });
+  const targets = members.map((m) => m.userId).filter((id) => !inCall.has(id) && id !== actor.userId);
+  if (!targets.length) throw invalid("Everyone you chose is already in the call or not in this conversation.");
+  const from = (await prisma.user.findUnique({ where: { id: actor.userId }, select: { name: true } }))?.name ?? "Someone";
+  realtime().toUsers(targets, "call:ring", { call: toCallDTO(call), fromName: from, title: `${from} invited you to a call` });
+  return { invited: targets.length };
 }
 
 // ───────────────────────── LiveKit room API ─────────────────────────

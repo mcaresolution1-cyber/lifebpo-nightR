@@ -400,6 +400,10 @@ function ChatProviderInner({
       if (calls.joined?.call.id === call.id) return;
       calls.setRinging({ call, fromName });
     });
+    s.on("call:muted", ({ callId, byUserId }) => {
+      if (useCalls.getState().joined?.call.id !== callId) return;
+      toast(tRef.current("{name} muted your microphone.", { name: namesRef.current[byUserId] ?? tRef.current("The host") }));
+    });
     s.on("call:declined", ({ callId, userId }) => {
       if (useCalls.getState().joined?.call.id !== callId) return;
       toast(tRef.current("{name} declined the call.", { name: namesRef.current[userId] ?? tRef.current("Someone") }));
