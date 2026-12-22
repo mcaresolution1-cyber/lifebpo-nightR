@@ -1,4 +1,4 @@
-import { getNotificationPrefs, listMembers, listMySessions, mailConfigured, vapidPublicKey } from "@teamhub/core";
+import { getNotificationPrefs, listMembers, listMySessions, mailReady, vapidPublicKey } from "@teamhub/core";
 import { prisma } from "@teamhub/db";
 import type { Metadata } from "next";
 import { NotificationSettings } from "@/components/settings/notification-settings";
@@ -61,7 +61,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
             initial={prefs}
             people={people}
             pushConfigured={vapidPublicKey() !== null}
-            emailConfigured={mailConfigured()}
+            emailConfigured={await mailReady(actor.workspaceId)}
             timezone={me.timezone}
           />
         </CardContent>

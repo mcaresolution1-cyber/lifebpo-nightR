@@ -68,6 +68,7 @@ export const PERMISSIONS = {
   "analytics.view": "View analytics",
   "audit.view": "View the audit log and retention settings",
   "integrations.manage": "Manage integrations and bots",
+  "email.send": "Send emails to people from the app (HR email)",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -111,6 +112,7 @@ export const DEFAULT_MATRIX: Record<Permission, Row> = {
   "analytics.view": row("all", "all", "none", "dept", "teams", "none", "none", "none"),
   "audit.view": row("all", "all", "none", "none", "none", "none", "none", "none"),
   "integrations.manage": row("all", "all", "none", "none", "none", "none", "none", "none"),
+  "email.send": row("all", "all", "all", "none", "none", "none", "none", "none"),
 };
 
 /** Permissions the Owner always keeps, so a workspace can never lock itself out. */

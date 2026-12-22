@@ -6,6 +6,8 @@ import {
   ClipboardCheckIcon,
   HashIcon,
   KeyRoundIcon,
+  MailIcon,
+  SendIcon,
   type LucideIcon,
   NetworkIcon,
   PlugIcon,
@@ -31,6 +33,8 @@ const ICON: Record<string, LucideIcon> = {
   integrations: PlugIcon,
   security: ShieldCheckIcon,
   crm: BriefcaseIcon,
+  email: MailIcon,
+  "send-email": SendIcon,
 };
 
 export function AdminNav({ slug, sections }: { slug: string; sections: AdminSection[] }) {

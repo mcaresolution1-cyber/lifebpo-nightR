@@ -18,6 +18,8 @@ export function adminSections(actor: Actor): AdminSection[] {
   if (can(actor, "workspace.manage")) s.push({ slug: "workflows", label: "Workflows" });
   if (can(actor, "workspace.manage")) s.push({ slug: "integrations", label: "Integrations" });
   if (can(actor, "workspace.manage")) s.push({ slug: "security", label: "Security" });
+  if (can(actor, "workspace.manage")) s.push({ slug: "email", label: "Email" });
+  if (can(actor, "email.send")) s.push({ slug: "send-email", label: "Send email" });
   if (actor.role === "OWNER") s.push({ slug: "crm", label: "Closer CRM" });
   return s;
 }

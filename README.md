@@ -20,6 +20,7 @@ calls with screen sharing, and the admin console with security controls and back
 | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | Sign in with a company email + password (Google sign-in optional)                                     | GIF search (needs a GIF provider API key) |
 | Invite-only sign-up from emailed links, 7-day expiry, revoke                                          | Call recording                            |
+| Company mail server set in the app (test send, sent-email log); violation emails; HR email to staff   |                                           |
 | Password reset and change (signs out other devices)                                                   | Live cursors in notes                     |
 | Workspaces, workspace switcher with unread badges                                                     |                                           |
 | Roles (Owner → Guest) with a default permission matrix                                                |                                           |
@@ -261,11 +262,34 @@ permission matrix (Admin console → Permissions has an HR column like every oth
 
 **Check-in reminder.** At the start of each rostered shift, everyone below Admin (HR included) who has not checked in
 gets "Your shift starts now — check in to access TeamHub." in the app (a bar with a Check in button), by Web Push when
-the app is closed, and by email when `SMTP_URL` is set. Once the shift's grace time has passed (15 minutes by default,
+the app is closed, and by email when a mail server is set up (Admin console → Email). Once the shift's grace time has passed (15 minutes by default,
 set per shift under Attendance → Shifts) they are reminded again and the Team board shows them as **Late** and **Not
 checked in**; after the shift ends without a check-in they show as **Absent**. The worker checks every minute and sends
 each reminder once; checking in clears the bar and the reminders. The Team board has a "Not checked in" count and a
 filter for exactly those people. Do Not Disturb does not hold these back.
+
+**Email.** An Owner or Admin sets the company mail server in **Admin console → Email**: SMTP host, port, encryption
+(STARTTLS, SSL/TLS or none for an internal relay), username, password, sender name and address, and an optional
+reply-to. Presets fill in Google Workspace, Microsoft 365, Zoho, SendGrid and Amazon SES. The password is stored
+encrypted with the server key (`CRM_ENCRYPTION_KEY`) and never shown again. "Send test email" reports the mail server's
+answer. Without a workspace mail server, the server's own `SMTP_URL` is used (Mailpit in Docker Compose). Through it
+go invites, password resets, attendance violation notices, HR emails, shift check-in reminders and message digests.
+The page lists the last 100 emails (90 days): who, subject, sent or failed and why. Bodies are never kept after
+sending, so reset links are not stored. Changes are audited (`mail.settings.updated`, `mail.settings.removed`).
+
+**Violation emails.** The worker checks every minute and emails each violation once to the person, everyone with the
+HR role, and the leads of the person's teams. Owners, Admins and guests are not checked. Each kind can be turned off
+under Admin console → Email:
+
+- **Late check-in**: checked in after the shift's grace time.
+- **No-show**: rostered, and the shift ended without a check-in.
+- **Break overrun**: one break went past its type's limit, or all breaks went past the shift's break allowance.
+  Only violations from the last 12 hours are emailed, so turning email on does not send a backlog.
+
+**HR email.** HR (and Owners and Admins: permission `email.send`) write emails in **Admin console → Send email** to
+chosen people, teams or everyone active. Each person gets their own copy starting with their name, signed with the
+sender's name, role and address for replies. The worker sends them with retries (after 1, 5, 15 and 60 minutes). The
+page shows each email with how many arrived. Every send is kept with its text and audited (`email.hr.sent`).
 
 **Post-shift lock.** One hour after a rostered shift ends, anyone below Admin who is still checked in sees a full-screen
 lock ("Your shift ended at … Access is locked. Contact HR/your admin if you need more time.") with Check out and Sign
@@ -322,8 +346,8 @@ For push notifications, generate VAPID keys once and put them in `.env` as `VAPI
 `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`); keep them, since new keys sign every device out of push.
 For calls and screen sharing, set `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `COMPOSE_PROFILES=calls` (see
 `.env.example`); the call server is reached through Caddy at `/livekit`, with media on TCP 7881 and UDP 7882.
-Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until
-`SMTP_URL` points at your real mail relay. Mailpit listens on the server itself only.
+Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until you
+set your company mail server in Admin console → Email (or point `SMTP_URL` at your relay). Mailpit listens on the server itself only.
 
 **On a fresh server** (Ubuntu, x86-64 or ARM64, e.g. a free Oracle Cloud VM or a VPS), `infra/deploy/setup-server.sh`
 does all of the above: it installs Docker, writes `.env` with generated secrets and push keys, starts the stack and

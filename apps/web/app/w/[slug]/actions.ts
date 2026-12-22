@@ -16,27 +16,30 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { type ActionResult, runAction } from "@/lib/action-result";
 import { env } from "@/lib/env";
-import { mailConfigured, sendMail, simpleHtml } from "@/lib/mailer";
+import { mailReady, sendMail, simpleHtml } from "@/lib/mailer";
 import { clientIp, requireActor, requireUser } from "@/lib/session";
 
 /** Emails an invite link if mail is set up. Returns whether it was delivered. */
 async function emailInvite(actor: { workspaceId: string; userId: string }, to: string, link: string): Promise<boolean> {
-  if (!mailConfigured()) return false;
+  if (!(await mailReady(actor.workspaceId))) return false;
   const [workspace, inviter] = await Promise.all([
     prisma.workspace.findUniqueOrThrow({ where: { id: actor.workspaceId }, select: { name: true } }),
     prisma.user.findUniqueOrThrow({ where: { id: actor.userId }, select: { name: true } }),
   ]);
   try {
-    const { delivered } = await sendMail({
-      to,
-      subject: `${inviter.name} invited you to ${workspace.name} on ${env.appName}`,
-      text: `${inviter.name} invited you to join ${workspace.name} on ${env.appName}.\n\nCreate your account: ${link}\n\nThis link expires in 7 days.`,
-      html: simpleHtml(
-        `Join ${workspace.name}`,
-        `${inviter.name} invited you to join ${workspace.name}. The link expires in 7 days.`,
-        { label: "Accept invite", url: link },
-      ),
-    });
+    const { delivered } = await sendMail(
+      {
+        to,
+        subject: `${inviter.name} invited you to ${workspace.name} on ${env.appName}`,
+        text: `${inviter.name} invited you to join ${workspace.name} on ${env.appName}.\n\nCreate your account: ${link}\n\nThis link expires in 7 days.`,
+        html: simpleHtml(
+          `Join ${workspace.name}`,
+          `${inviter.name} invited you to join ${workspace.name}. The link expires in 7 days.`,
+          { label: "Accept invite", url: link },
+        ),
+      },
+      { workspaceId: actor.workspaceId, kind: "invite", createdById: actor.userId },
+    );
     return delivered;
   } catch (e) {
     console.error("Invite email failed", e);

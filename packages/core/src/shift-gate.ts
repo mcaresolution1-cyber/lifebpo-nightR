@@ -7,7 +7,7 @@ import { appendAudit } from "./audit";
 import { type Actor, can } from "./context";
 import { conflict, DomainError, forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
-import { type Mail, simpleHtml } from "./mail";
+import { type Mail, type SendContext, simpleHtml } from "./mail";
 import { type DeliveryDeps, deliverNotifications } from "./notifications";
 import { isProtectedRole } from "./permissions";
 import type { NotificationDTO } from "./realtime-types";
@@ -188,7 +188,7 @@ function noticeFor(d: DueCheckIn): NotificationDTO {
  * at shift start, and again once the grace time has passed. A reminder never goes out once they checked in.
  */
 export async function runShiftNotices(
-  deps: DeliveryDeps & { sendMail?: (m: Mail) => Promise<unknown>; appUrl?: string } = {},
+  deps: DeliveryDeps & { sendMail?: (m: Mail, ctx?: SendContext) => Promise<unknown>; appUrl?: string } = {},
   now = new Date(),
 ): Promise<number> {
   let sent = 0;
@@ -207,12 +207,15 @@ export async function runShiftNotices(
     if (deps.sendMail) {
       const link = `${(deps.appUrl ?? process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}${n.url}`;
       await deps
-        .sendMail({
-          to: d.email,
-          subject: n.title,
-          text: `${n.body}\n\nCheck in: ${link}`,
-          html: simpleHtml(n.title, n.body, { label: "Check in", url: link }),
-        })
+        .sendMail(
+          {
+            to: d.email,
+            subject: n.title,
+            text: `${n.body}\n\nCheck in: ${link}`,
+            html: simpleHtml(n.title, n.body, { label: "Check in", url: link }),
+          },
+          { workspaceId: d.workspaceId, kind: "shift", toUserId: d.userId },
+        )
         .catch((e) => console.error("[shift] email failed:", e instanceof Error ? e.message : e));
     }
     sent++;

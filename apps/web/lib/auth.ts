@@ -44,15 +44,22 @@ export const auth = betterAuth({
     minPasswordLength: 10,
     revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
-      await sendMail({
-        to: user.email,
-        subject: `Reset your ${env.appName} password`,
-        text: `Someone asked to reset the password for ${user.email}. If it was you, open this link within an hour:\n\n${url}\n\nIf not, ignore this email.`,
-        html: simpleHtml("Reset your password", "Open the link below within an hour to choose a new password.", {
-          label: "Reset password",
-          url,
-        }),
-      });
+      const { delivered } = await sendMail(
+        {
+          to: user.email,
+          subject: `Reset your ${env.appName} password`,
+          text: `Someone asked to reset the password for ${user.email}. If it was you, open this link within an hour:\n\n${url}\n\nIf not, ignore this email.`,
+          html: simpleHtml("Reset your password", "Open the link below within an hour to choose a new password.", {
+            label: "Reset password",
+            url,
+          }),
+        },
+        { kind: "reset", toUserId: user.id },
+      );
+      // In development the link is printed to the server log instead.
+      if (!delivered && process.env.NODE_ENV === "production") {
+        throw new APIError("SERVICE_UNAVAILABLE", { message: "Email is not set up. Ask your admin to reset your password." });
+      }
     },
   },
   socialProviders: env.googleEnabled

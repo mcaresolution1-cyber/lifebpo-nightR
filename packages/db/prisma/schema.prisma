@@ -178,6 +178,9 @@ model Workspace {
   crmSettings        CrmSettings?
   crmCarriers        CrmCarrier[]
   leads              Lead[]
+  mailSettings       MailSettings?
+  emails             EmailMessage[]
+  hrEmails           HrEmail[]
 
   @@map("workspaces")
 }
@@ -1578,4 +1581,112 @@ model LeadComment {
 
   @@index([leadId, createdAt])
   @@map("lead_comments")
+}
+
+// ───────────────────────── Email ─────────────────────────
+
+/**
+ * The workspace's own mail server. Without it (or while it is off) the server's SMTP_URL is used.
+ */
+model MailSettings {
+  workspaceId     String    @id @db.Uuid
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  enabled         Boolean   @default(true)
+  host            String
+  port            Int       @default(587)
+  /// "starttls" (port 587), "ssl" (port 465) or "none" (an internal relay only).
+  security        String    @default("starttls")
+  username        String    @default("")
+  /// Encrypted with the server's key; never sent back to the browser.
+  passwordEnc     String?
+  fromName        String
+  fromEmail       String
+  replyTo         String    @default("")
+  /// Attendance violation emails (to the person, HR and their team leads).
+  violationLate   Boolean   @default(true)
+  violationNoShow Boolean   @default(true)
+  violationBreak  Boolean   @default(true)
+  updatedById     String?
+  updatedAt       DateTime  @updatedAt
+
+  @@map("mail_settings")
+}
+
+enum EmailStatus {
+  QUEUED
+  SENT
+  FAILED
+  SKIPPED
+}
+
+/**
+ * Every email the app sends: the outbox for emails the worker sends (HR emails, violation notices) and the log
+ * for all of them. Bodies are kept only until the email is sent.
+ */
+model EmailMessage {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  workspaceId String?     @db.Uuid
+  workspace   Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// invite, reset, test, hr, violation, shift, digest
+  kind        String
+  toEmail     String
+  toUserId    String?
+  subject     String
+  text        String      @default("")
+  html        String      @default("")
+  status      EmailStatus @default(QUEUED)
+  attempts    Int         @default(0)
+  error       String?
+  /// The HR email this belongs to, if any.
+  hrEmailId   String?     @db.Uuid
+  hrEmail     HrEmail?    @relation(fields: [hrEmailId], references: [id], onDelete: SetNull)
+  createdById String?
+  createdAt   DateTime    @default(now())
+  sentAt      DateTime?
+  nextTryAt   DateTime    @default(now())
+
+  @@index([status, nextTryAt])
+  @@index([workspaceId, createdAt])
+  @@index([hrEmailId])
+  @@map("email_messages")
+}
+
+/**
+ * An email HR wrote in the app, and who it went to.
+ */
+model HrEmail {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  workspaceId String         @db.Uuid
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sentById    String
+  subject     String
+  body        String
+  /// What HR picked: { everyone } or { userIds, teamIds }.
+  audience    Json
+  recipients  Int
+  createdAt   DateTime       @default(now())
+  messages    EmailMessage[]
+
+  @@index([workspaceId, createdAt])
+  @@map("hr_emails")
+}
+
+/**
+ * An attendance violation that was emailed, so it is emailed once.
+ */
+model ViolationNotice {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  userId      String
+  /// late, no_show, break_over (one break past its limit), breaks_total (all breaks past the shift's allowance)
+  kind        String
+  /// What it is about: the attendance, break or roster entry id.
+  ref         String
+  date        DateTime @db.Date
+  minutes     Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@unique([workspaceId, kind, ref])
+  @@index([workspaceId, date])
+  @@map("violation_notices")
 }
