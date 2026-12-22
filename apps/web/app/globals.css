@@ -407,3 +407,25 @@ html[dir="rtl"] kbd {
     animation: none;
   }
 }
+
+/* Call reactions float up and fade out. */
+@keyframes call-float {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.9);
+  }
+  12% {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-60px);
+  }
+}
+.call-float {
+  animation: call-float 3.5s ease-out forwards;
+}

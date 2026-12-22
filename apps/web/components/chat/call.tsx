@@ -1,32 +1,9 @@
 "use client";
 
-import "@livekit/components-styles";
 import type { CallDTO, ConversationSummaryDTO, MessageDTO } from "@teamhub/core/realtime-types";
-import {
-  CarouselLayout,
-  ControlBar,
-  FocusLayout,
-  FocusLayoutContainer,
-  GridLayout,
-  isTrackReference,
-  LiveKitRoom,
-  ParticipantTile,
-  RoomAudioRenderer,
-  useTracks,
-} from "@livekit/components-react";
 import { useQuery } from "@tanstack/react-query";
-import { Track } from "livekit-client";
-import {
-  Maximize2Icon,
-  Minimize2Icon,
-  PhoneIcon,
-  PhoneIncomingIcon,
-  PhoneMissedIcon,
-  PhoneOffIcon,
-  VideoIcon,
-} from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { PhoneIcon, PhoneIncomingIcon, PhoneMissedIcon, PhoneOffIcon, VideoIcon } from "lucide-react";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/chat/api-client";
@@ -37,7 +14,7 @@ import { useChat } from "@/lib/chat/realtime-provider";
 import { useT } from "@/lib/i18n/client";
 import { playSound } from "@/lib/notify/sounds";
 import { cn } from "@/lib/utils";
-import { clockTime } from "./format";
+import { clockTime, formatDuration } from "./format";
 
 /** The call going on in a conversation, kept current by "call:updated". */
 export function useActiveCall(conversationId: string) {
@@ -60,13 +37,7 @@ function useJoin() {
       .catch((e: Error) => toast.error(e.message || t("Could not join the call.")));
 }
 
-export function formatDuration(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  const mm = h ? String(m).padStart(2, "0") : String(m);
-  return `${h ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
+export { formatDuration };
 
 // ───────────────────────── header buttons and banner ─────────────────────────
 
@@ -258,116 +229,5 @@ export function IncomingCall() {
   );
 }
 
-// ───────────────────────── the call itself ─────────────────────────
-
-/** Camera tiles in a grid; while someone shares their screen, the screen large and cameras in a strip. */
-function Stage() {
-  const tracks = useTracks(
-    [
-      { source: Track.Source.Camera, withPlaceholder: true },
-      { source: Track.Source.ScreenShare, withPlaceholder: false },
-    ],
-    { onlySubscribed: false },
-  );
-  const screen = tracks.find((tr) => isTrackReference(tr) && tr.publication.source === Track.Source.ScreenShare);
-  if (screen && isTrackReference(screen)) {
-    const others = tracks.filter((tr) => tr !== screen);
-    return (
-      <FocusLayoutContainer className="min-h-0 flex-1">
-        <CarouselLayout tracks={others}>
-          <ParticipantTile />
-        </CarouselLayout>
-        <FocusLayout trackRef={screen} />
-      </FocusLayoutContainer>
-    );
-  }
-  return (
-    <GridLayout tracks={tracks} className="min-h-0 flex-1">
-      <ParticipantTile />
-    </GridLayout>
-  );
-}
-
-function Elapsed({ since }: { since: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(i);
-  }, []);
-  return <span className="tabular-nums">{formatDuration(Math.max(0, Math.round((now - Date.parse(since)) / 1000)))}</span>;
-}
-
-/** The call I am in. Stays connected while I move between chats; can shrink to a small bar. */
-export function CallWindow() {
-  const t = useT();
-  const router = useRouter();
-  const joined = useCalls((s) => s.joined);
-  const minimized = useCalls((s) => s.minimized);
-  const { data: list } = useConversations();
-
-  // Closing the tab hangs up as well; the worker also notices within seconds if this never arrives.
-  useEffect(() => {
-    if (!joined) return;
-    const url = `/api/w/${joined.slug}/calls/${joined.call.id}/leave`;
-    const bye = () =>
-      void fetch(url, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: "{}" });
-    window.addEventListener("pagehide", bye);
-    return () => window.removeEventListener("pagehide", bye);
-  }, [joined]);
-
-  if (!joined) return null;
-  const conv = list?.find((c) => c.id === joined.call.conversationId);
-  const title = conv?.name ?? t("Call");
-  const leave = () => void useCalls.getState().leave();
-  return (
-    <LiveKitRoom
-      key={joined.call.id}
-      serverUrl={joined.url}
-      token={joined.token}
-      connect
-      audio
-      video={joined.call.kind === "VIDEO"}
-      data-lk-theme="default"
-      onDisconnected={leave}
-      onError={(e) => toast.error(e.message)}
-      onMediaDeviceFailure={() => toast.error(t("Could not use your microphone or camera. Check the browser's permissions."))}
-      className={cn(
-        "fixed z-40 flex flex-col overflow-hidden rounded-lg border shadow-2xl",
-        minimized ? "end-4 bottom-4 h-auto w-72" : "inset-2 md:inset-6",
-      )}
-      data-testid="call-window"
-      aria-label={t("Call: {name}", { name: title })}
-    >
-      <RoomAudioRenderer />
-      <div className="flex items-center gap-2 px-3 py-2 text-sm">
-        <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-        <button
-          type="button"
-          className="min-w-0 flex-1 truncate text-start font-medium hover:underline"
-          onClick={() => router.push(`/w/${joined.slug}/c/${joined.call.conversationId}`)}
-        >
-          {title}
-        </button>
-        <Elapsed since={joined.call.startedAt} />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-inherit"
-          aria-label={minimized ? t("Expand call") : t("Minimize call")}
-          onClick={() => useCalls.getState().setMinimized(!minimized)}
-        >
-          {minimized ? <Maximize2Icon /> : <Minimize2Icon />}
-        </Button>
-        {minimized ? (
-          <Button variant="destructive" size="icon-sm" aria-label={t("Leave call")} onClick={leave}>
-            <PhoneOffIcon />
-          </Button>
-        ) : null}
-      </div>
-      <div className={cn("flex min-h-0 flex-1 flex-col", minimized && "hidden")}>
-        <Stage />
-        <ControlBar controls={{ chat: false, settings: false }} />
-      </div>
-    </LiveKitRoom>
-  );
-}
+// The call itself (full window and minimized player) lives in call-window.tsx.
+export { CallWindow } from "./call-window";

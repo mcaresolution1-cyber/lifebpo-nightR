@@ -14,6 +14,12 @@ import {
   removeChannelMember,
   setRealtimePublisher,
   startOrJoinCall,
+  setHand,
+  lowerAllHands,
+  muteInCall,
+  inviteToCall,
+  setCallMedia,
+  type CallMedia,
 } from "../src/index";
 import { addMember, makeWorkspace } from "./helpers";
 
@@ -130,5 +136,101 @@ describe("calls", () => {
     const ring = await startOrJoinCall(owner, dm2.id, "AUDIO");
     await reconcileCalls(fakeRoom({ [callRoom(ring.call.id)]: [owner.userId] }), new Date(Date.now() + 65_000));
     expect(await getActiveCall(owner, dm2.id)).toBeNull();
+  });
+
+  describe("meeting tools", () => {
+    /** A fake media server: who is in each room, their attributes and live microphone tracks. */
+    function fakeMedia() {
+      const rooms = new Map<string, Map<string, { attributes: Record<string, string>; micSids: string[] }>>();
+      const muted: string[] = [];
+      const media: CallMedia = {
+        async participants(room) {
+          return [...(rooms.get(room) ?? new Map()).entries()].map(([identity, p]) => ({ identity, ...p }));
+        },
+        async setAttributes(room, identity, attributes) {
+          const p = rooms.get(room)?.get(identity);
+          if (p) Object.assign(p.attributes, attributes);
+        },
+        async muteTrack(room, identity, sid) {
+          muted.push(`${identity}:${sid}`);
+          const p = rooms.get(room)?.get(identity);
+          if (p) p.micSids = p.micSids.filter((x) => x !== sid);
+        },
+      };
+      const enter = (callId: string, userId: string) => {
+        const r = rooms.get(callRoom(callId)) ?? new Map();
+        r.set(userId, { attributes: {}, micSids: [`mic-${userId.slice(0, 4)}`] });
+        rooms.set(callRoom(callId), r);
+      };
+      const attr = (callId: string, userId: string) => rooms.get(callRoom(callId))?.get(userId)?.attributes.hand ?? "";
+      return { media, enter, attr, muted };
+    }
+    afterAll(() => setCallMedia(null));
+
+    async function meeting() {
+      const env = await setup();
+      const c = (await addMember(env.ws.id, env.ws.slug, "AGENT")).actor;
+      const group = await openDirectConversation(env.owner, [env.a.userId, env.b.userId, c.userId]);
+      const fm = fakeMedia();
+      setCallMedia(fm.media);
+      const start = await startOrJoinCall(env.a, group.id, "VIDEO");
+      const bJoin = await startOrJoinCall(env.b, group.id, "VIDEO");
+      fm.enter(start.call.id, env.a.userId);
+      fm.enter(start.call.id, env.b.userId);
+      return { ...env, c, group, fm, callId: start.call.id, start, bJoin };
+    }
+
+    it("people in the call raise and lower their own hands; only the host lowers others'", async () => {
+      const m = await meeting();
+      expect(m.start.host).toBe(true); // started it
+      expect(m.bJoin.host).toBe(false);
+      await setHand(m.b, m.callId, { raised: true });
+      expect(m.fm.attr(m.callId, m.b.userId)).toMatch(/^\d{4}-\d\d-\d\dT/);
+      // B cannot lower someone else's hand or raise it for them.
+      await setHand(m.a, m.callId, { raised: true });
+      await expect(setHand(m.b, m.callId, { raised: false, userId: m.a.userId })).rejects.toThrow(/Only the host/);
+      await expect(setHand(m.a, m.callId, { raised: true, userId: m.b.userId })).rejects.toThrow(/themselves/);
+      // The host lowers B's hand; then everyone's.
+      await setHand(m.a, m.callId, { raised: false, userId: m.b.userId });
+      expect(m.fm.attr(m.callId, m.b.userId)).toBe("");
+      await setHand(m.b, m.callId, { raised: true });
+      expect(await lowerAllHands(m.a, m.callId)).toEqual({ lowered: 2 });
+      expect(m.fm.attr(m.callId, m.a.userId)).toBe("");
+      await expect(lowerAllHands(m.b, m.callId)).rejects.toThrow(/Only the host/);
+      // Not in the call (C is a member but has not joined), or not a member at all: refused.
+      await expect(setHand(m.c, m.callId, { raised: true })).rejects.toThrow(/Join the call first/);
+      await expect(setHand(m.outsider, m.callId, { raised: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("workspace admins are hosts too; the host mutes one person or everyone else and they are told", async () => {
+      const m = await meeting();
+      await expect(muteInCall(m.b, m.callId, { userId: m.a.userId })).rejects.toThrow(/Only the host/);
+      rec.events.length = 0;
+      expect(await muteInCall(m.a, m.callId, { userId: m.b.userId })).toEqual({ muted: 1 });
+      expect(rec.events.some((e) => e.target === `user:${m.b.userId}` && e.event === "call:muted")).toBe(true);
+      m.fm.enter(m.callId, m.b.userId); // B unmuted
+      expect(await muteInCall(m.a, m.callId, { userId: "all" })).toEqual({ muted: 1 }); // not the host's own mic
+      expect(m.fm.muted.every((x) => !x.startsWith(m.a.userId))).toBe(true);
+
+      // The workspace owner joins someone else's call and is a host there too.
+      const ownerJoin = await startOrJoinCall(m.owner, m.group.id, "AUDIO");
+      expect(ownerJoin.host).toBe(true);
+      m.fm.enter(m.callId, m.owner.userId);
+      await setHand(m.b, m.callId, { raised: true });
+      await setHand(m.owner, m.callId, { raised: false, userId: m.b.userId });
+      expect(m.fm.attr(m.callId, m.b.userId)).toBe("");
+    });
+
+    it("anyone in the call can ring members who are not in it; outsiders cannot be invited", async () => {
+      const m = await meeting();
+      rec.events.length = 0;
+      expect(await inviteToCall(m.b, m.callId, { userIds: [m.c.userId, m.a.userId, m.outsider.userId] })).toEqual({
+        invited: 1,
+      });
+      const rings = rec.events.filter((e) => e.event === "call:ring");
+      expect(rings.map((e) => e.target)).toEqual([`user:${m.c.userId}`]);
+      await expect(inviteToCall(m.b, m.callId, { userIds: [m.outsider.userId] })).rejects.toThrow(/already in the call or not/);
+      await expect(inviteToCall(m.c, m.callId, { userIds: [m.a.userId] })).rejects.toThrow(/Join the call first/);
+    });
   });
 });
