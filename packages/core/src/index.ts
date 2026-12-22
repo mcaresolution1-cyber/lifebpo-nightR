@@ -19,6 +19,8 @@ export * from "./files/storage";
 export * from "./files/jobs";
 export * from "./files/attachments";
 export * from "./mail";
+export * from "./hr-email";
+export * from "./violations";
 export * from "./notify-queue";
 export * from "./notifications";
 export * from "./polls";

@@ -10,8 +10,9 @@ import {
   WEBHOOK_QUEUE,
   runDueReminders,
   runShiftNotices,
-  mailConfigured,
   runEmailDigests,
+  runOutbox,
+  runViolationEmails,
   runRetention,
   deleteExpiredScreenshots,
   scanningEnabled,
@@ -66,12 +67,15 @@ const notifyWorker = new Worker<NotifyJobData>(
   NOTIFY_QUEUE,
   async (job) => {
     const deps = { push, isOnline: (ids: string[]) => onlineUserIds(presenceRedis, ids) };
-    if (job.name === "digest") return runEmailDigests(sendMail);
+    if (job.name === "digest") return runEmailDigests((m) => sendMail(m, { kind: "digest" }));
     if (job.name === "reminders") return runDueReminders(deps);
     if (job.name === "calls") return calls ? reconcileCalls(calls) : 0;
     if (job.name === "retention") return runRetention();
     if (job.name === "screenshots") return deleteExpiredScreenshots();
-    if (job.name === "shifts") return runShiftNotices({ ...deps, sendMail: mailConfigured() ? sendMail : undefined });
+    // Shift reminders are emailed when the workspace (or the server) has a mail server; sendMail skips otherwise.
+    if (job.name === "shifts") return runShiftNotices({ ...deps, sendMail });
+    if (job.name === "violations") return runViolationEmails();
+    if (job.name === "outbox") return runOutbox();
     const sent = await deliverMessageNotifications(job.data.messageId, deps);
     // Bots that asked for new messages in this chat get a signed POST, retried with backoff.
     for (const id of await planMessageDeliveries(job.data.messageId))
@@ -101,6 +105,10 @@ await scheduler.upsertJobScheduler(
 await scheduler.upsertJobScheduler("screenshots", { every: 60 * 60_000 }, { name: "screenshots", data: { messageId: "" } });
 // Shifts: "your shift starts now, check in" at shift start, and again once the grace time has passed.
 await scheduler.upsertJobScheduler("shifts", { every: 60_000 }, { name: "shifts", data: { messageId: "" } });
+// Attendance violations (late, no-show, breaks over the limit) are emailed once each.
+await scheduler.upsertJobScheduler("violations", { every: 60_000 }, { name: "violations", data: { messageId: "" } });
+// Email outbox: HR emails and violation notices, with retries.
+await scheduler.upsertJobScheduler("outbox", { every: 15_000 }, { name: "outbox", data: { messageId: "" } });
 closers.push(() => scheduler.close());
 console.log(`[worker] calls ${calls ? "on" : "off (set LIVEKIT_*)"}`);
 console.log(`[worker] notifications and reminders on (web push ${push ? "on" : "off: set VAPID keys"})`);
