@@ -4,6 +4,7 @@ import { type CrmRoleName, LEAD_STATUS_LABEL, LEAD_STATUSES, type LeadSummaryDTO
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { DownloadIcon, FileTextIcon, HandshakeIcon, InboxIcon, PhoneCallIcon, SearchIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -17,15 +18,24 @@ import { crmApi, crmDownload } from "./crm-api";
 import { LeadDrawer } from "./lead-drawer";
 import { dateTime, shortDate, StatusBadge } from "./lead-ui";
 
-export type ListView = "all" | "closed" | "queue" | "mine";
+export type ListView = "all" | "closed" | "queue" | "mine" | "pool" | "agency";
 
 type Page_ = { leads: LeadSummaryDTO[]; nextCursor: string | null };
-type People = { writers: { userId: string; name: string }[]; closers: { userId: string; name: string }[] };
+type People = {
+  writers: { userId: string; name: string }[];
+  closers: { userId: string; name: string }[];
+  agencies?: { id: string; name: string }[];
+};
 
 const TITLES: Record<ListView, { title: string; description: string }> = {
   all: { title: "Applications", description: "Every application you can see, except closed deals." },
   closed: { title: "Closed Deals", description: "Deals that closed. Credit goes to the original closer." },
   queue: { title: "My Queue", description: "Leads assigned to you: due follow-ups first, then the oldest." },
+  pool: {
+    title: "Waiting to be shared out",
+    description: "Leads sent to your agency that no writing agent has yet. Open one to assign it.",
+  },
+  agency: { title: "All agency leads", description: "Every open lead with your agency and who is working it." },
   mine: {
     title: "My Leads",
     description: "Applications you opened. After you submit, you see their status until review returns one to you.",
@@ -56,6 +66,7 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
   const [status, setStatus] = useState("");
   const [closerId, setCloserId] = useState("");
   const [writerId, setWriterId] = useState("");
+  const [agencyId, setAgencyId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -66,7 +77,8 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
     return () => window.clearTimeout(t);
   }, [q]);
 
-  const filters = { view, q: debounced, status, closerId, writerId, from, to };
+  // The agency manager's "all agency leads" is the general list, which the server limits to the agency.
+  const filters = { view: view === "agency" ? "all" : view, q: debounced, status, closerId, writerId, agencyId, from, to };
   const list = useInfiniteQuery({
     queryKey: keys.crm(slug, "leads", filters),
     initialPageParam: null as string | null,
@@ -108,6 +120,16 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
   return (
     <Page size="wide">
       <PageHeader title={title} description={description}>
+        {view === "pool" || view === "agency" ? (
+          <div className="flex gap-1" role="group" aria-label="Agency leads">
+            <Button asChild size="sm" variant={view === "pool" ? "default" : "outline"}>
+              <Link href={`/w/${slug}/crm/agency`}>To share out</Link>
+            </Button>
+            <Button asChild size="sm" variant={view === "agency" ? "default" : "outline"}>
+              <Link href={`/w/${slug}/crm/agency?all=1`}>All open</Link>
+            </Button>
+          </div>
+        ) : null}
         {canDownload && selected.size ? (
           <>
             {role === "SUPER_ADMIN" ? (
@@ -155,9 +177,20 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
                 </option>
               ))}
             </NativeSelect>
+            {people.data?.agencies?.length && view !== "queue" ? (
+              <NativeSelect aria-label="Agency" value={agencyId} onChange={(e) => setAgencyId(e.target.value)} className="w-auto">
+                <option value="">Our team and agencies</option>
+                <option value="none">Our team only</option>
+                {people.data.agencies.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            ) : null}
             {view !== "queue" ? (
               <NativeSelect
-                aria-label="Writing agent"
+                aria-label="Filter by writing agent"
                 value={writerId}
                 onChange={(e) => setWriterId(e.target.value)}
                 className="w-auto"
@@ -232,7 +265,8 @@ export function LeadList({ slug, view, role }: { slug: string; view: ListView; r
                   <StatusBadge lead={l} />
                 </td>
                 <td className="hidden px-3 py-2 md:table-cell">
-                  {l.closer.name} → {l.writer?.name ?? <span className="text-muted-foreground">—</span>}
+                  {l.closer.name} → {l.writer?.name ?? <span className="text-muted-foreground">{l.agency ? "Queue" : "—"}</span>}
+                  {l.agency ? <span className="ms-1 text-xs text-muted-foreground">({l.agency.name})</span> : null}
                 </td>
                 <td className="hidden px-3 py-2 lg:table-cell">{l.carrier ?? "—"}</td>
                 <td className="hidden px-3 py-2 text-end tabular-nums lg:table-cell">

@@ -18,6 +18,8 @@ export interface Mail {
   subject: string;
   text: string;
   html?: string;
+  /** Sender name shown instead of the configured one (a partner agency's name); the address stays the same. */
+  fromName?: string;
 }
 
 /** What an email is, for the log. */
@@ -50,6 +52,9 @@ export function setMailTransportForTests(fn: ((mail: Outgoing) => Promise<void>)
 }
 
 const quoteName = (name: string) => `"${name.replace(/["\\\r\n]/g, "")}"`;
+/** The configured sender with another display name: "Name" <address>. */
+const renamed = (from: string, name?: string) =>
+  name ? `${quoteName(name)} <${/<([^>]+)>/.exec(from)?.[1] ?? from.trim()}>` : from;
 const SERVER_FROM = () => process.env.MAIL_FROM ?? "TeamHub <no-reply@localhost>";
 const via = (t: Transporter) => async (m: Outgoing) => {
   await t.sendMail(m);
@@ -155,7 +160,8 @@ export async function sendMail(mail: Mail, ctx: SendContext = {}): Promise<{ del
     return { delivered: false };
   }
   try {
-    await t.send({ from: t.from, replyTo: t.replyTo, ...mail });
+    const { fromName, ...rest } = mail;
+    await t.send({ ...rest, from: renamed(t.from, fromName), replyTo: t.replyTo });
   } catch (e) {
     await record({ ...ctx, workspaceId }, mail, "FAILED", short(e));
     throw e;

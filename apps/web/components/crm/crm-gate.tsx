@@ -35,6 +35,7 @@ export function CrmGate({
   email,
   hasPassword,
   recentSignIn,
+  brand,
 }: {
   slug: string;
   state: State;
@@ -42,6 +43,8 @@ export function CrmGate({
   email: string;
   hasPassword: boolean;
   recentSignIn: boolean;
+  /** A partner agency's portal: its name replaces the company's CRM name. */
+  brand?: { name: string; color: string } | null;
 }) {
   const path = usePathname();
   const search = useSearchParams();
@@ -64,7 +67,9 @@ export function CrmGate({
             )}
           </span>
           <div>
-            <h1 className="text-base font-semibold">{resetting ? "Reset your CRM PIN" : "Closer CRM"}</h1>
+            <h1 className="text-base font-semibold">
+              {resetting ? "Reset your CRM PIN" : brand ? `${brand.name} CRM` : "Closer CRM"}
+            </h1>
             <p className="text-sm text-muted-foreground">{name}</p>
           </div>
         </div>
@@ -92,7 +97,10 @@ export function CrmGate({
           </div>
         ) : state === "none" ? (
           <div className="grid gap-4" data-testid="crm-no-key">
-            <p className="text-sm">The Closer CRM opens with your own private access key. Ask a CRM admin to assign you one.</p>
+            <p className="text-sm">
+              {brand ? `The ${brand.name} CRM` : "The Closer CRM"} opens with your own private access key. Ask a CRM admin to
+              assign you one.
+            </p>
             <p className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
               <span className="relative flex size-2">
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />

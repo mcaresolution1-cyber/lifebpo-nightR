@@ -18,7 +18,13 @@ import { cn } from "@/lib/utils";
 import { crmApi } from "./crm-api";
 import { dateTime, StatusBadge } from "./lead-ui";
 
-type People = { writers: { userId: string; name: string }[]; closers: { userId: string; name: string }[] };
+type People = {
+  writers: { userId: string; name: string; agencyId?: string | null }[];
+  closers: { userId: string; name: string }[];
+  agencies?: { id: string; name: string }[];
+  /** Set for a partner agency's manager: the picker lists only the agency's queue and writers. */
+  agencyManager?: boolean;
+};
 
 const EVENT_LABEL: Record<string, string> = {
   created: "Opened the application",
@@ -93,7 +99,14 @@ export function LeadDrawer({ slug, id, onClose }: { slug: string; id: string; on
               </Info>
               <Info label="Follow-up">{dateTime(d.followUpAt)}</Info>
               <Info label="Closer → Writing agent">
-                {d.closer.name} → {d.writer?.name ?? <span className="text-muted-foreground">Unassigned</span>}
+                {d.closer.name} →{" "}
+                {d.writer?.name ??
+                  (d.agency ? (
+                    <span className="text-muted-foreground">{d.agency.name} queue</span>
+                  ) : (
+                    <span className="text-muted-foreground">Unassigned</span>
+                  ))}
+                {d.writer && d.agency ? <span className="text-muted-foreground"> · {d.agency.name}</span> : null}
               </Info>
               <Info label="Team">{d.teamName ?? "—"}</Info>
               <Info label="Submitted">{dateTime(d.submittedAt)}</Info>
@@ -229,29 +242,7 @@ function Actions({
         ) : null}
       </div>
 
-      {r.assign ? (
-        <div className="grid gap-1.5">
-          <Label htmlFor="assign-writer">Writing agent</Label>
-          <NativeSelect
-            id="assign-writer"
-            value={d.writer?.id ?? ""}
-            disabled={busy}
-            onChange={(e) =>
-              void act({ action: "assign", writerId: e.target.value || null }).then(() => toast.success("Assignment saved"))
-            }
-          >
-            <option value="">Unassigned</option>
-            {d.writer && !people?.writers.some((w) => w.userId === d.writer!.id) ? (
-              <option value={d.writer.id}>{d.writer.name}</option>
-            ) : null}
-            {people?.writers.map((w) => (
-              <option key={w.userId} value={w.userId}>
-                {w.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-      ) : null}
+      {r.assign ? <AssignPicker d={d} people={people} busy={busy} act={act} /> : null}
 
       {r.outcome ? (
         <div className="grid gap-2">
@@ -523,5 +514,79 @@ function Comments({ d, add }: { d: LeadDetailDTO; add: (body: string) => Promise
         </form>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Who works the lead: one of the company's writing agents, a partner agency's queue (its manager shares it out), or
+ * one of the agency's writers. An agency manager sees only the agency's queue and writers.
+ */
+function AssignPicker({
+  d,
+  people,
+  busy,
+  act,
+}: {
+  d: LeadDetailDTO;
+  people: People | undefined;
+  busy: boolean;
+  act: (body: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const agencies = people?.agencies ?? [];
+  const value = d.writer ? `w:${d.writer.id}` : d.agency ? `a:${d.agency.id}` : "";
+  const known = people?.writers.some((w) => w.userId === d.writer?.id);
+  const own = (people?.writers ?? []).filter((w) => !w.agencyId);
+  const managerView = !!people?.agencyManager && !!d.agency;
+  function choose(v: string) {
+    const body = v.startsWith("w:")
+      ? { writerId: v.slice(2) }
+      : v.startsWith("a:")
+        ? { writerId: null, agencyId: v.slice(2) }
+        : { writerId: null, agencyId: null };
+    void act({ action: "assign", ...body }).then(() => toast.success("Assignment saved"));
+  }
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="assign-writer">Writing agent</Label>
+      <NativeSelect id="assign-writer" value={value} disabled={busy} onChange={(e) => choose(e.target.value)}>
+        {managerView ? (
+          <option value={`a:${d.agency!.id}`}>{d.agency!.name} queue (not shared out yet)</option>
+        ) : (
+          <option value="">Unassigned</option>
+        )}
+        {d.writer && !known ? <option value={`w:${d.writer.id}`}>{d.writer.name}</option> : null}
+        {managerView ? (
+          people?.writers.map((w) => (
+            <option key={w.userId} value={`w:${w.userId}`}>
+              {w.name}
+            </option>
+          ))
+        ) : (
+          <>
+            {own.length ? (
+              <optgroup label="Our writing agents">
+                {own.map((w) => (
+                  <option key={w.userId} value={`w:${w.userId}`}>
+                    {w.name}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            {agencies.map((a) => (
+              <optgroup key={a.id} label={a.name}>
+                <option value={`a:${a.id}`}>{a.name} queue: their manager shares it out</option>
+                {(people?.writers ?? [])
+                  .filter((w) => w.agencyId === a.id)
+                  .map((w) => (
+                    <option key={w.userId} value={`w:${w.userId}`}>
+                      {w.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </>
+        )}
+      </NativeSelect>
+    </div>
   );
 }

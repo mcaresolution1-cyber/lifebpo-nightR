@@ -7,6 +7,7 @@ import {
   HashIcon,
   KeyRoundIcon,
   MailIcon,
+  HandshakeIcon,
   SendIcon,
   type LucideIcon,
   NetworkIcon,
@@ -34,6 +35,7 @@ const ICON: Record<string, LucideIcon> = {
   security: ShieldCheckIcon,
   crm: BriefcaseIcon,
   email: MailIcon,
+  agencies: HandshakeIcon,
   "send-email": SendIcon,
 };
 

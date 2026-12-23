@@ -2,6 +2,7 @@ import { can, listMembers, ROLE_LABEL } from "@teamhub/core";
 import { prisma } from "@teamhub/db";
 import { ArrowRightIcon, type LucideIcon, MailIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Card } from "@/components/ui/card";
 import { IconTile, type Tone } from "@/components/ui/status-pill";
@@ -13,6 +14,8 @@ export default async function WorkspaceHome({ params }: { params: Promise<{ slug
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
+  // A partner agency's portal opens on its CRM.
+  if (actor.agencyId) redirect(`/w/${slug}/crm`);
   const t = await getT();
   const [workspace, members, pendingInvites] = await Promise.all([
     prisma.workspace.findUniqueOrThrow({ where: { id: actor.workspaceId } }),

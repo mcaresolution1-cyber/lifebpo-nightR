@@ -14,8 +14,14 @@ export async function listMembers(actor: Actor, opts: { includeDeactivated?: boo
   const showDeactivated = opts.includeDeactivated === true;
   if (showDeactivated) assertCan(actor, "member.manage");
   const rows = await prisma.workspaceMember.findMany({
-    where: { workspaceId: actor.workspaceId, ...(showDeactivated ? {} : { status: "ACTIVE" }) },
+    where: {
+      workspaceId: actor.workspaceId,
+      ...(showDeactivated ? {} : { status: "ACTIVE" }),
+      // A partner agency's people see only their own agency, not the company's staff list.
+      ...(actor.agencyId ? { agencyId: actor.agencyId } : {}),
+    },
     include: {
+      agency: { select: { name: true } },
       user: {
         select: { id: true, name: true, email: true, image: true, statusEmoji: true, statusText: true, statusExpiresAt: true },
       },
@@ -32,6 +38,7 @@ export async function listMembers(actor: Actor, opts: { includeDeactivated?: boo
     role: m.role,
     jobTags: m.jobTags,
     status: m.status,
+    agencyName: m.agency?.name ?? null,
   }));
 }
 
@@ -50,6 +57,9 @@ export async function changeMemberRole(actor: Actor, userId: string, role: Role)
   if (!z.enum(ROLES).safeParse(role).success) throw invalid("Unknown role.");
   const member = await loadManagedMember(actor, userId);
   if (!canAssignRole(actor.role, role)) throw forbidden("You can only assign roles below your own.");
+  // Partner agency people stay guests: a role would open the company's workspace to them.
+  if (member.agencyId)
+    throw forbidden("People of a partner agency keep the Guest role. Manage them under Admin console → Agencies.");
   await prisma.$transaction(async (tx) => {
     await tx.workspaceMember.update({ where: { id: member.id }, data: { role } });
     await appendAudit(tx, {

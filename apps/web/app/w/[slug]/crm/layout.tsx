@@ -1,4 +1,4 @@
-import { can, crmGate, crmSettings, listMembers, scopeOf } from "@teamhub/core";
+import { agencyBrandOf, can, crmGate, crmSettings, listMembers, scopeOf } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
@@ -7,7 +7,14 @@ import { CrmShell } from "@/components/crm/crm-shell";
 import { hasAccountPassword, isRecentSignIn } from "@/lib/crm";
 import { getSession, requireActor, requireUser } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Closer CRM", robots: { index: false } };
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const partner = await requireActor(slug)
+    .then((a) => !!a.agencyId)
+    .catch(() => false);
+  // In a partner agency's portal the tab reads "CRM · <Agency>".
+  return { title: partner ? "CRM" : "Closer CRM", robots: { index: false } };
+}
 
 /**
  * Everyone on the team (not guests) sees the CRM's key screen; it opens only for people an admin gave a private access
@@ -18,7 +25,9 @@ export default async function CrmLayout({ children, params }: { children: ReactN
   const { slug } = await params;
   const [user, actor, session] = await Promise.all([requireUser(), requireActor(slug), getSession()]);
   const gate = await crmGate(actor, session!.session.id);
-  if (gate.state === "none" && actor.role === "GUEST") notFound();
+  const brand = await agencyBrandOf(actor);
+  // Guests have no CRM; a partner agency's people see the key screen until a CRM admin gives them their key.
+  if (gate.state === "none" && actor.role === "GUEST" && !brand) notFound();
   if (gate.state !== "open")
     return (
       <CrmGate
@@ -28,6 +37,7 @@ export default async function CrmLayout({ children, params }: { children: ReactN
         email={user.email}
         hasPassword={await hasAccountPassword(user.id)}
         recentSignIn={isRecentSignIn(session!.session.createdAt)}
+        brand={brand ? { name: brand.name, color: brand.color } : null}
       />
     );
   if (!gate.role) notFound();
@@ -37,6 +47,7 @@ export default async function CrmLayout({ children, params }: { children: ReactN
       slug={slug}
       role={gate.role}
       idleMinutes={settings.idleMinutes}
+      portal={brand ? { name: brand.name, color: brand.color, manager: !!actor.agencyManager } : null}
       chat={{
         members: members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
           userId,

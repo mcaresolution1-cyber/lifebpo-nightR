@@ -11,6 +11,10 @@ export interface Actor {
   role: Role;
   grants: { role: Role; permission: string; allowed: boolean }[];
   ip?: string | null;
+  /** Set for a partner agency's people: they use only the agency's branded CRM portal. */
+  agencyId?: string | null;
+  /** An agency manager shares the agency's leads out to its writing agents. */
+  agencyManager?: boolean;
 }
 
 /**
@@ -26,9 +30,10 @@ function checkNetwork(role: Role, ip: string | null | undefined, allowlist: read
 export async function loadActor(userId: string, workspaceSlug: string, ip?: string | null): Promise<Actor> {
   const membership = await prisma.workspaceMember.findFirst({
     where: { userId, status: "ACTIVE", user: { isActive: true }, workspace: { slug: workspaceSlug } },
-    include: { workspace: { include: { grants: true } } },
+    include: { workspace: { include: { grants: true } }, agency: { select: { active: true } } },
   });
-  if (!membership) throw notFound("Workspace not found.");
+  // A deactivated partner agency closes its people's access at once.
+  if (!membership || (membership.agency && !membership.agency.active)) throw notFound("Workspace not found.");
   checkNetwork(membership.role, ip, membership.workspace.ipAllowlist);
   return {
     userId,
@@ -37,6 +42,8 @@ export async function loadActor(userId: string, workspaceSlug: string, ip?: stri
     role: membership.role,
     grants: membership.workspace.grants,
     ip: ip ?? null,
+    agencyId: membership.agencyId,
+    agencyManager: membership.agencyManager,
   };
 }
 
@@ -56,9 +63,10 @@ export function assertCan(actor: Actor, permission: Permission): void {
 export async function loadActorById(userId: string, workspaceId: string, ip?: string | null): Promise<Actor> {
   const membership = await prisma.workspaceMember.findFirst({
     where: { userId, workspaceId, status: "ACTIVE", user: { isActive: true } },
-    include: { workspace: { include: { grants: true } } },
+    include: { workspace: { include: { grants: true } }, agency: { select: { active: true } } },
   });
-  if (!membership) throw notFound("Workspace not found.");
+  // A deactivated partner agency closes its people's access at once.
+  if (!membership || (membership.agency && !membership.agency.active)) throw notFound("Workspace not found.");
   checkNetwork(membership.role, ip, membership.workspace.ipAllowlist);
   return {
     userId,
@@ -67,5 +75,7 @@ export async function loadActorById(userId: string, workspaceId: string, ip?: st
     role: membership.role,
     grants: membership.workspace.grants,
     ip: ip ?? null,
+    agencyId: membership.agencyId,
+    agencyManager: membership.agencyManager,
   };
 }

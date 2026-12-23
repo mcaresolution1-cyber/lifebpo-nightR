@@ -390,6 +390,8 @@ export async function grantCrmAccess(actor: CrmActor, input: unknown, now = new 
     where: { workspaceId: actor.workspaceId, userId: d.userId, status: "ACTIVE", user: { isActive: true, isBot: false } },
   });
   if (!member) throw invalid("That person is not an active member of this workspace.");
+  if (member.agencyId && d.role !== "WRITER") throw invalid("People of a partner agency can only be Writing Agents.");
+  if (!member.agencyId && member.role === "GUEST") throw invalid("Guests cannot use the CRM.");
   await checkTeamAndLeader(actor.workspaceId, d.teamId, d.leaderId);
   const existing = await prisma.crmMember.findUnique({
     where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId: d.userId } },
@@ -455,6 +457,10 @@ export async function updateCrmMember(actor: CrmActor, id: string, input: unknow
   if (!parsed.success) throw invalid("Invalid change.");
   const d = parsed.data;
   if (d.role && !canManageCrmRole(actor.crm.role, d.role)) throw forbidden("Only a Super Admin can grant that role.");
+  if (d.role && d.role !== "WRITER") {
+    const ws = await prisma.workspaceMember.findFirst({ where: { workspaceId: actor.workspaceId, userId: m.userId } });
+    if (ws?.agencyId) throw invalid("People of a partner agency can only be Writing Agents.");
+  }
   await checkTeamAndLeader(actor.workspaceId, d.teamId, d.leaderId);
   await prisma.$transaction(async (tx) => {
     await tx.crmMember.update({ where: { id }, data: d });

@@ -1,4 +1,4 @@
-import { isCompanyEmail } from "@teamhub/core";
+import { isAllowedEmail } from "@teamhub/core";
 import { prisma } from "@teamhub/db";
 
 const COOKIE_NAMES = ["__Secure-better-auth.session_token", "better-auth.session_token"];
@@ -40,7 +40,7 @@ export async function authenticate(token: string | null): Promise<SocketIdentity
     select: { id: true, userId: true, expiresAt: true, user: { select: { isActive: true, email: true } } },
   });
   if (!session || session.expiresAt <= new Date() || !session.user.isActive) return null;
-  if (!isCompanyEmail(session.user.email)) return null;
+  if (!(await isAllowedEmail(session.user.email))) return null;
   return { userId: session.userId, sessionId: session.id, expiresAt: session.expiresAt };
 }
 

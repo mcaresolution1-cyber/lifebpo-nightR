@@ -49,6 +49,7 @@ type Tx = Prisma.TransactionClient;
 const leadInclude = {
   closer: { select: { id: true, name: true } },
   writer: { select: { id: true, name: true } },
+  agency: { select: { id: true, name: true } },
   team: { select: { name: true } },
   carrier: { select: { name: true } },
   plan: { select: { name: true, carrier: { select: { name: true } } } },
@@ -81,6 +82,11 @@ export function leadScope(actor: CrmActor, opts: { ownWork?: boolean } = {}): Pr
         ? { ...base, OR: [{ teamId: actor.crm.teamId }, { closerId: actor.userId }] }
         : { ...base, closerId: actor.userId };
     case "WRITER":
+      // A partner agency's writers see only their own leads; its manager sees all of the agency's.
+      if (actor.agencyId)
+        return actor.agencyManager
+          ? { ...base, agencyId: actor.agencyId }
+          : { ...base, agencyId: actor.agencyId, writerId: actor.userId };
       return opts.ownWork
         ? { ...base, writerId: actor.userId }
         : { ...base, OR: [{ writerId: actor.userId }, { status: "DEAL_CLOSED" }] };
@@ -89,7 +95,9 @@ export function leadScope(actor: CrmActor, opts: { ownWork?: boolean } = {}): Pr
   }
 }
 
-type RightsLead = Pick<Lead, "closerId" | "writerId" | "teamId" | "status" | "submittedAt" | "returnedAt">;
+type RightsLead = Pick<Lead, "closerId" | "writerId" | "teamId" | "status" | "submittedAt" | "returnedAt"> & {
+  agencyId?: string | null;
+};
 
 /** What this person may do with one lead; null when they may not see it. */
 export function leadRights(actor: CrmActor, lead: RightsLead): LeadRights | null {
@@ -126,6 +134,15 @@ export function leadRights(actor: CrmActor, lead: RightsLead): LeadRights | null
   if (role === "SUPER_ADMIN" || role === "ADMIN") return manager(true);
   if (role === "LEADER") {
     if ((actor.crm.teamId && lead.teamId === actor.crm.teamId) || mineAsCloser) return manager(true);
+    return null;
+  }
+  if (role === "WRITER" && actor.agencyId) {
+    if (lead.agencyId !== actor.agencyId) return null;
+    const share = !!actor.agencyManager && submitted && !final;
+    if (lead.writerId === actor.userId)
+      return { ...none, edit: !final, outcome: reviewable, returnToCloser: reviewable, assign: share };
+    // The agency manager sees every lead of the agency and shares them out; the work stays with the writer.
+    if (actor.agencyManager) return { ...none, assign: share };
     return null;
   }
   if (role === "WRITER") {
@@ -235,6 +252,7 @@ function toSummary(l: LeadRow, limited: boolean): LeadSummaryDTO {
     clientName: l.clientName,
     closer: { id: l.closer.id, name: l.closer.name },
     writer: l.writer ? { id: l.writer.id, name: l.writer.name } : null,
+    agency: l.agency ? { id: l.agency.id, name: l.agency.name } : null,
     teamName: l.team?.name ?? null,
     carrier: limited ? null : carrierLabel(l.plan, l.carrier),
     plan: limited ? null : (l.plan?.name ?? null),
@@ -339,7 +357,9 @@ const listInput = z.object({
   writerId: z.string().max(64).optional(),
   from: z.string().max(10).optional(),
   to: z.string().max(10).optional(),
-  view: z.enum(["all", "closed", "queue", "mine"]).default("all"),
+  view: z.enum(["all", "closed", "queue", "mine", "pool"]).default("all"),
+  /** A partner agency's leads ("none": the company's own writers). */
+  agencyId: z.string().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   cursor: z.string().max(64).optional(),
 });
@@ -354,11 +374,15 @@ export async function listLeads(actor: CrmActor, input: unknown) {
   else if (f.view === "queue")
     and.push({ writerId: actor.userId, status: { notIn: ["NOT_INTERESTED", "DEAL_CLOSED"] }, returnedAt: null });
   else if (f.view === "mine") and.push({ closerId: actor.userId });
+  // An agency's queue: its open leads no writer has yet.
+  else if (f.view === "pool")
+    and.push({ agencyId: actor.agencyId ?? "-", writerId: null, status: { notIn: ["NOT_INTERESTED", "DEAL_CLOSED"] } });
   else and.push({ status: { not: "DEAL_CLOSED" } }); // closed deals appear only in the Closed Deals tab
   if (f.status && (Object.keys(LEAD_STATUS_LABEL) as string[]).includes(f.status)) and.push({ status: f.status as LeadStatus });
   if (f.status === "RETURNED") and.push({ returnedAt: { not: null } });
   if (f.closerId) and.push({ closerId: f.closerId });
   if (f.writerId) and.push({ writerId: f.writerId === "none" ? null : f.writerId });
+  if (f.agencyId) and.push({ agencyId: f.agencyId === "none" ? null : f.agencyId });
   const fromDay = f.from && parseDate(f.from);
   const toDay = f.to && parseDate(f.to);
   const tzStart = (day: string) => zonedInstant(settings.timeZone, day, settings.dayStartMinute);
@@ -674,7 +698,7 @@ async function transition(
   actor: CrmActor,
   lead: LeadRow,
   version: number | undefined,
-  data: Prisma.LeadUpdateManyMutationInput & { writerId?: string | null },
+  data: Prisma.LeadUpdateManyMutationInput & { writerId?: string | null; agencyId?: string | null },
   event: { kind: string; toStatus?: LeadStatus; note?: string | null; meta?: Prisma.InputJsonValue },
 ) {
   await prisma.$transaction(async (tx) => {
@@ -698,6 +722,7 @@ async function transition(
   publishLeadChange(actor.workspaceId, {
     ...lead,
     writerId: data.writerId !== undefined ? data.writerId : lead.writerId,
+    agencyId: data.agencyId !== undefined ? data.agencyId : lead.agencyId,
     // Closing or reopening a deal changes what every writing agent sees.
     status: data.status === "DEAL_CLOSED" || lead.status === "DEAL_CLOSED" ? "DEAL_CLOSED" : lead.status,
   });
@@ -782,34 +807,76 @@ export async function callbackLead(actor: CrmActor, id: string, input: unknown, 
   await setFollowUpReminder(actor.workspaceId, lead.closerId, lead.id, "Callback", at);
 }
 
+/**
+ * Gives a submitted lead to a writing agent, to a partner agency's queue (no writer yet), or takes it back.
+ * The company's reviewers assign to anyone; an agency manager only within the agency (or back to its queue).
+ */
 export async function assignWriter(actor: CrmActor, id: string, input: unknown) {
-  const p = z.object({ writerId: z.string().min(1).max(64).nullable() }).safeParse(input);
+  const p = z
+    .object({ writerId: z.string().min(1).max(64).nullable().optional(), agencyId: z.string().uuid().nullable().optional() })
+    .safeParse(input);
   if (!p.success) throw invalid("Choose a writing agent.");
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.assign) throw forbidden();
-  const writerId = p.data.writerId;
+  const writerId = p.data.writerId ?? null;
+  let agencyId: string | null = actor.agencyId ? actor.agencyId : (p.data.agencyId ?? null);
   if (writerId) {
     const w = await prisma.crmMember.findFirst({
       where: { workspaceId: actor.workspaceId, userId: writerId, role: "WRITER", status: "ACTIVE" },
+      include: { user: { select: { memberships: { where: { workspaceId: actor.workspaceId }, select: { agencyId: true } } } } },
     });
     if (!w) throw invalid("Choose an active writing agent.");
+    const writerAgency = w.user.memberships[0]?.agencyId ?? null;
+    if (actor.agencyId && writerAgency !== actor.agencyId) throw forbidden("Choose a writing agent of your agency.");
+    if (!actor.agencyId && p.data.agencyId !== undefined && p.data.agencyId !== writerAgency)
+      throw invalid("That writing agent is not with that agency.");
+    agencyId = writerAgency;
   }
-  if (writerId === lead.writerId) return;
+  const agency = agencyId
+    ? await prisma.agency.findFirst({ where: { id: agencyId, workspaceId: actor.workspaceId, active: true } })
+    : null;
+  if (agencyId && !agency) throw invalid("Choose an active agency.");
+  if (writerId === lead.writerId && agencyId === lead.agencyId) return;
   const writerName = writerId ? (await prisma.user.findUnique({ where: { id: writerId }, select: { name: true } }))?.name : null;
+  const note = writerName
+    ? `Assigned to ${writerName}${agency ? ` (${agency.name})` : ""}`
+    : agency
+      ? `Sent to ${agency.name}`
+      : "Unassigned";
   await transition(
     actor,
     lead,
     undefined,
-    { writerId, assignedAt: writerId ? new Date() : null },
-    {
-      kind: lead.writerId ? "reassigned" : "assigned",
-      note: writerName ? `Assigned to ${writerName}` : "Unassigned",
-      meta: { writerId },
-    },
+    { writerId, agencyId, assignedAt: writerId || agencyId ? new Date() : null },
+    { kind: lead.writerId || lead.agencyId ? "reassigned" : "assigned", note, meta: { writerId, agencyId } },
   );
   if (writerId && writerId !== actor.userId) {
     await notifyCrm(writerId, actor.workspaceSlug, lead.id, "New lead assigned to you", `${lead.id} is in your queue.`);
+  } else if (!writerId && agency) {
+    const managers = await agencyManagerIds(actor.workspaceId, agency.id);
+    for (const m of managers.filter((x) => x !== actor.userId))
+      await notifyCrm(m, actor.workspaceSlug, lead.id, `New lead for ${agency.name}`, `${lead.id} is waiting to be shared out.`);
   }
+}
+
+/** Active managers of a partner agency who can use the CRM. */
+async function agencyManagerIds(workspaceId: string, agencyId: string): Promise<string[]> {
+  const rows = await prisma.workspaceMember.findMany({
+    where: { workspaceId, agencyId, agencyManager: true, status: "ACTIVE" },
+    select: { userId: true },
+  });
+  return rows.map((r) => r.userId);
+}
+
+/** The company's side of a lead worked by a partner agency: its closer and the leaders of its team. */
+async function companySide(workspaceId: string, lead: Pick<Lead, "closerId" | "teamId">): Promise<string[]> {
+  const leaders = lead.teamId
+    ? await prisma.crmMember.findMany({
+        where: { workspaceId, role: "LEADER", status: "ACTIVE", teamId: lead.teamId },
+        select: { userId: true },
+      })
+    : [];
+  return [...new Set([lead.closerId, ...leaders.map((l) => l.userId)])];
 }
 
 export async function recordOutcome(actor: CrmActor, id: string, input: unknown, now = new Date()) {
@@ -845,6 +912,21 @@ export async function recordOutcome(actor: CrmActor, id: string, input: unknown,
   );
   await clearFollowUpReminders(lead);
   if (at) await setFollowUpReminder(actor.workspaceId, lead.writerId ?? actor.userId, lead.id, LEAD_STATUS_LABEL[status], at);
+  // Work done by a partner agency is reported back to the company's closer and team leaders as it happens.
+  if (actor.agencyId && lead.agency) {
+    const who = closing
+      ? (await companySide(actor.workspaceId, lead)).filter((u) => u !== lead.closerId)
+      : await companySide(actor.workspaceId, lead);
+    const when = at ? ` (follow-up ${at.toISOString().slice(0, 16).replace("T", " ")} UTC)` : "";
+    for (const u of who)
+      await notifyCrm(
+        u,
+        actor.workspaceSlug,
+        lead.id,
+        `${lead.agency.name}: ${LEAD_STATUS_LABEL[status]}`,
+        `${lead.id}${when}${p.data.note ? ` — ${p.data.note.slice(0, 140)}` : ""}`,
+      );
+  }
   if (closing) {
     if (lead.closerId !== actor.userId) {
       await notifyCrm(lead.closerId, actor.workspaceSlug, lead.id, "Deal closed 🎉", `${lead.id} closed. Nice work!`);
@@ -875,7 +957,7 @@ export async function returnToCloser(actor: CrmActor, id: string, input: unknown
     lead.closerId,
     actor.workspaceSlug,
     lead.id,
-    "Application returned to you",
+    lead.agency ? `${lead.agency.name} returned an application` : "Application returned to you",
     `${lead.id} needs changes before review.`,
   );
 }
@@ -921,6 +1003,20 @@ export async function addComment(actor: CrmActor, id: string, input: unknown): P
     include: { author: { select: { id: true, name: true } } },
   });
   publishLeadChange(actor.workspaceId, lead);
+  // On an agency's lead, a comment from one side tells the other.
+  if (lead.agency) {
+    const fromAgency = !!actor.agencyId;
+    const to = fromAgency
+      ? await companySide(actor.workspaceId, lead)
+      : lead.writerId
+        ? [lead.writerId]
+        : await agencyManagerIds(actor.workspaceId, lead.agency.id);
+    const title = fromAgency
+      ? `${lead.agency.name} commented`
+      : `New comment from ${(await prisma.workspace.findUnique({ where: { id: actor.workspaceId }, select: { name: true } }))?.name ?? "the team"}`;
+    for (const u of to.filter((x) => x !== actor.userId))
+      await notifyCrm(u, actor.workspaceSlug, lead.id, title, `${lead.id}: ${p.data.body.slice(0, 140)}`);
+  }
   return { id: c.id, author: c.author, body: c.body, createdAt: c.createdAt.toISOString() };
 }
 
@@ -979,7 +1075,7 @@ async function clearFollowUpReminders(lead: Pick<Lead, "id" | "workspaceId">) {
 /** Everyone who may see this lead: its closer and writer, its team's leaders, and admins. */
 export async function leadAudience(
   workspaceId: string,
-  lead: Pick<Lead, "closerId" | "writerId" | "teamId"> & { status?: Lead["status"] },
+  lead: Pick<Lead, "closerId" | "writerId" | "teamId"> & { status?: Lead["status"]; agencyId?: string | null },
 ): Promise<string[]> {
   const members = await prisma.crmMember.findMany({
     where: {
@@ -989,8 +1085,19 @@ export async function leadAudience(
         { role: { in: ["ADMIN", "SUPER_ADMIN"] } },
         ...(lead.teamId ? [{ role: "LEADER" as const, teamId: lead.teamId }] : []),
         { userId: { in: [lead.closerId, ...(lead.writerId ? [lead.writerId] : [])] } },
-        // Every writing agent can see closed deals.
-        ...(lead.status === "DEAL_CLOSED" ? [{ role: "WRITER" as const }] : []),
+        // Every one of the company's writing agents can see closed deals (not a partner agency's).
+        ...(lead.status === "DEAL_CLOSED"
+          ? [{ role: "WRITER" as const, user: { memberships: { some: { workspaceId, agencyId: null } } } }]
+          : []),
+        // A partner agency's managers see all of its leads.
+        ...(lead.agencyId
+          ? [
+              {
+                role: "WRITER" as const,
+                user: { memberships: { some: { workspaceId, agencyId: lead.agencyId, agencyManager: true } } },
+              },
+            ]
+          : []),
       ],
     },
     select: { userId: true, role: true },
@@ -998,7 +1105,10 @@ export async function leadAudience(
   return [...new Set(members.map((m) => m.userId))];
 }
 
-function publishLeadChange(workspaceId: string, lead: Pick<Lead, "id" | "closerId" | "writerId" | "teamId" | "status">) {
+function publishLeadChange(
+  workspaceId: string,
+  lead: Pick<Lead, "id" | "closerId" | "writerId" | "teamId" | "status"> & { agencyId?: string | null },
+) {
   void leadAudience(workspaceId, lead)
     .then((ids) => realtime().toUsers(ids, "crm:lead", { leadId: lead.id }))
     .catch(() => {});
