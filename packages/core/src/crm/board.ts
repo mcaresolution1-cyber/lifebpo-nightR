@@ -1,3 +1,4 @@
+import { forbidden } from "../errors";
 import { type Prisma, prisma } from "@teamhub/db";
 import { z } from "zod";
 import { invalid } from "../errors";
@@ -50,6 +51,8 @@ const input = z.object({
 
 /** Leaderboard: closers ranked by sales (deals closed, then premium); writing agents by deals closed. No client data. */
 export async function crmLeaderboard(actor: CrmActor, raw: unknown, now = new Date()): Promise<CrmBoardDTO> {
+  // The company's sales board is not part of a partner agency's portal.
+  if (actor.agencyId) throw forbidden();
   const p = input.safeParse(raw);
   if (!p.success) throw invalid("Invalid filters.");
   const s = await crmSettings(actor.workspaceId);

@@ -1,5 +1,5 @@
 import "server-only";
-import { acceptPendingInvites, hasPendingInviteFor, isCompanyEmail, normalizeEmail } from "@teamhub/core";
+import { acceptPendingInvites, hasPendingInviteFor, isAllowedEmail, normalizeEmail } from "@teamhub/core";
 import { prisma } from "@teamhub/db";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
@@ -76,7 +76,7 @@ export const auth = betterAuth({
       create: {
         before: async (user, ctx) => {
           const email = normalizeEmail(user.email);
-          if (!isCompanyEmail(email)) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
+          if (!(await isAllowedEmail(email))) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
 
           const invite = inviteSignupContext.getStore();
           if (invite) {
@@ -101,7 +101,7 @@ export const auth = betterAuth({
         before: async (session) => {
           const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true, isActive: true } });
           if (!user || !user.isActive) throw new APIError("FORBIDDEN", { message: "This account is disabled." });
-          if (!isCompanyEmail(user.email)) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
+          if (!(await isAllowedEmail(user.email))) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
         },
         after: async (session) => {
           const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } });

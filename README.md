@@ -220,6 +220,40 @@ with your database backups**: without it, encrypted client data cannot be read. 
 "Become the CRM Super Admin", uses the code shown there, adds people, and sets up the carriers' application questions from inside the CRM.
 The development seed creates a CRM with fake data; every seeded CRM account uses PIN `582047`.
 
+## Partner agencies (branded CRM portal)
+
+A partner writing agency (for example TruePromise&Legacy) works your CRM leads from a portal with **its own name
+and colour**. Leads stay in your CRM: nothing is copied, and every lead, comment and outcome is the same record your
+closers and leaders see.
+
+**Set up** (Owner or Admin): Admin console → Agencies → Add agency: name, the agency's email domain(s), the address
+of its sign-in page (`/a/{name}`), its colour and a tagline. Then invite its people from the same page; tick
+**Agency manager** for whoever shares out the agency's leads. Once someone has joined, a CRM admin gives them the
+Writing Agent role and their private key under Closer CRM → Team and Access, as for anyone else.
+
+**Sign-in.** Agency people sign in only with an address on the agency's domain, at the agency's own sign-in page.
+That browser keeps using the agency's page until someone picks "Company sign-in". There is no second factor.
+Turning an agency off signs its people out and closes its sign-in page; turning one person off does the same for them.
+
+**What they see.** The portal shows only the agency's CRM, under the agency's name and colour; the company's other
+pages, its leaderboard and its people are closed to them, on the server. They are Guests tagged with the agency and
+cannot be given any other role or any CRM role but Writing Agent.
+
+- A writer sees only the leads assigned to them, plus closed deals of their own.
+- The agency manager sees all the agency's leads, and an **Agency leads** page with the leads waiting to be shared out.
+  They can pass a lead to any of the agency's writers (or take it), and to no one else.
+
+**Sending leads.** In a lead, a leader or admin picks either one of the agency's writers or the agency's
+**queue** (its manager is told: "New lead for {agency}"). Leads lists can be filtered by agency, and show the agency
+next to the writer.
+
+**What comes back.** When an agency writer records an outcome, returns a lead, or comments, the lead's closer and
+the leaders of the closer's team are notified, with the agency's name ("TruePromise&Legacy: Call again"). Comments
+from your side notify the agency writer. Notifications never carry client details.
+
+In the demo seed: agency TruePromise&Legacy at `/a/truepromise-legacy`, `manager1@truepromise.test` (manager) and
+`writer1@` / `writer2@truepromise.test`, password and PIN as for the other demo accounts.
+
 ## Activity monitoring (transparent, opt-in per person)
 
 Off until the Owner, an Admin or HR turns it on (Attendance → Breaks and monitoring; who may is the

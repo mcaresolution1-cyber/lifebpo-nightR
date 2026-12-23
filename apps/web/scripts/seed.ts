@@ -8,6 +8,9 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { faker } from "@faker-js/faker";
 import {
+  acceptPendingInvites,
+  inviteAgencyMember,
+  saveAgency,
   createChannel,
   createNote,
   createPoll,
@@ -52,6 +55,8 @@ const PNG = Buffer.from(
   "hex",
 );
 const SLUG = "demo";
+/** Fake domain for the demo partner agency (never a real company's). */
+const AGENCY_DOMAIN = "truepromise.test";
 
 async function createUser(name: string, email: string, passwordHash: string) {
   const id = randomUUID();
@@ -227,7 +232,7 @@ async function main() {
     }
   }
 
-  const crmLines = await seedCrm(ws.id, accounts, nightTeam.id);
+  const crmLines = await seedCrm(ws.id, accounts, nightTeam.id, passwordHash);
 
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
   for (const role of ROLES) {
@@ -247,6 +252,7 @@ async function seedCrm(
   workspaceId: string,
   accounts: { email: string; role: Role; userId: string }[],
   teamId: string,
+  passwordHash: string,
 ): Promise<string[]> {
   if (!crmConfigured()) return ["\nCloser CRM not seeded: set CRM_ENCRYPTION_KEY and seed again."];
   const owner = accounts.find((a) => a.role === "OWNER")!;
@@ -391,9 +397,48 @@ async function seedCrm(
     }
   }
 
+  // A partner agency: its writing agents sign in at /a/truepromise-legacy and see only their own branded portal.
+  const agency = await saveAgency(ownerActor, null, {
+    name: "TruePromise&Legacy",
+    slug: "truepromise-legacy",
+    color: "#7c3aed",
+    tagline: "Final expense writing agency",
+    emailDomains: [AGENCY_DOMAIN],
+  });
+  const agencyCrm: CrmActor[] = [];
+  for (const [i, name] of ["Maya Okafor", "Daniel Reyes", "Priya Nair"].entries()) {
+    const email = `${i === 0 ? "manager1" : `writer${i}`}@${AGENCY_DOMAIN}`;
+    const userId = await createUser(name, email, passwordHash);
+    await inviteAgencyMember(ownerActor, agency.id, { email, manager: i === 0 });
+    await acceptPendingInvites(userId, email);
+    const actor = await loadActorById(userId, workspaceId);
+    const { code: c } = await grantCrmAccess(superAdmin, { userId, role: "WRITER" });
+    await activateCrm(actor, "seed", { code: c, pin: CRM_PIN });
+    agencyCrm.push(await requireCrm(actor, "seed"));
+  }
+  for (let i = 0; i < 6; i++) {
+    const closer = crm.get(faker.helpers.arrayElement(closers).email)!;
+    const at = new Date(Date.now() - faker.number.int({ min: 0, max: 5 }) * day - 3_600_000);
+    const { id } = await createLead(closer, at);
+    const { form: f, secrets } = form();
+    let { version } = await saveLead(closer, id, { version: 1, form: f, secrets }, at);
+    ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
+    await submitLead(closer, id, { version }, at);
+    // Two wait in the agency's queue for its manager; the rest go to its writers.
+    if (i < 2) await assignWriter(leader, id, { agencyId: agency.id });
+    else {
+      const writer = agencyCrm[1 + (i % 2)]!;
+      await assignWriter(leader, id, { writerId: writer.userId });
+      if (i === 5) await recordOutcome(writer, id, { status: "VERIFIED" });
+    }
+  }
+
   const lines = ["\nCloser CRM (open it from the sidebar; the PIN for every seeded CRM account is " + CRM_PIN + "):"];
   lines.push(`  Super Admin ${owner.email}`);
   for (const [email, a] of crm) lines.push(`  ${a.crm.role.padEnd(11)} ${email}`);
+  lines.push(`\nPartner agency TruePromise&Legacy (sign in at /a/truepromise-legacy):`);
+  lines.push(`  Manager     manager1@${AGENCY_DOMAIN}`);
+  lines.push(`  WRITER      writer1@${AGENCY_DOMAIN}, writer2@${AGENCY_DOMAIN}`);
   return lines;
 }
 

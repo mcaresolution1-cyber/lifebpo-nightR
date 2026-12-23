@@ -1,4 +1,5 @@
 import {
+  agencyBrandOf,
   assistantAvailable,
   callsEnabled,
   can,
@@ -14,6 +15,7 @@ import {
   workspaceBots,
   workspaceTimeZone,
 } from "@teamhub/core";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { adminSections } from "@/lib/admin-sections";
 import type { ReactNode } from "react";
@@ -23,11 +25,20 @@ import { MonitoringProvider } from "@/components/ops/monitoring";
 import { ShiftGate } from "@/components/shell/shift-gate";
 import { requireActor, requireUser } from "@/lib/session";
 
+/** A partner agency's people see the agency's name in the browser tab, not the company's. */
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const brand = await requireActor(slug)
+    .then(agencyBrandOf)
+    .catch(() => null);
+  return brand ? { title: { template: `%s · ${brand.name}`, default: brand.name }, applicationName: brand.name } : {};
+}
+
 export default async function WorkspaceLayout({ children, params }: { children: ReactNode; params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
-  const [workspaces, members, conversations, bots, assistant, crm, gate, timeZone] = await Promise.all([
+  const [workspaces, members, conversations, bots, assistant, crm, gate, timeZone, brand] = await Promise.all([
     listMyWorkspaces(user.id),
     listMembers(actor),
     listMyConversations(actor),
@@ -36,6 +47,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
     hasCrmAccess(actor),
     shiftGate(actor),
     workspaceTimeZone(actor),
+    agencyBrandOf(actor),
   ]);
   const current = workspaces.find((w) => w.slug === slug);
   if (!current) notFound();
@@ -71,7 +83,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
             workspaces={workspaces}
             current={current}
             user={{ id: user.id, name: user.name, email: user.email, image: user.image ?? null }}
-            roleLabel={ROLE_LABEL[actor.role]}
+            roleLabel={actor.agencyId ? (actor.agencyManager ? "Agency manager" : "Writing agent") : ROLE_LABEL[actor.role]}
             members={members.map(({ userId, name, email, image, role, jobTags, customStatus }) => ({
               userId,
               name,
@@ -100,6 +112,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
             conversations={conversations}
             inviteRoles={inviteRoles}
             timeZone={timeZone}
+            portal={brand ? { name: brand.name, color: brand.color } : null}
           >
             {children}
           </AppShell>

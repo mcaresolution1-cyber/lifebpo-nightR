@@ -495,9 +495,20 @@ test("CRM admins rename carriers; a carrier used on applications cannot be remov
   const used = (await (await owner.request.get("/api/w/demo/crm/leads?view=all")).json()) as {
     leads: { carrier: string | null }[];
   };
-  const inUse = used.leads.find((l) => l.carrier)!.carrier!;
-  const card = owner.locator("li").filter({ hasText: inUse }).first();
-  await card.getByRole("button", { name: `Remove ${inUse}` }).click();
+  // Any product used on an application that the page lists with its own Remove button.
+  const labels = [...new Set(used.leads.map((l) => l.carrier).filter((c): c is string => !!c))];
+  await expect(owner.getByRole("button", { name: /^Remove / }).first()).toBeVisible();
+  let inUse = "";
+  for (const label of labels)
+    if ((await owner.getByRole("button", { name: `Remove ${label}`, exact: true }).count()) > 0) {
+      inUse = label;
+      break;
+    }
+  expect(inUse, "a product in use is listed").not.toBe("");
+  await owner
+    .getByRole("button", { name: `Remove ${inUse}`, exact: true })
+    .first()
+    .click();
   await owner.getByRole("button", { name: "Remove product" }).click();
   await expect(owner.getByText(/cannot be removed\. Switch it off instead/).first()).toBeVisible();
 

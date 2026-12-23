@@ -84,6 +84,8 @@ export interface LeadSummaryDTO {
   clientName: string;
   closer: PersonRef;
   writer: PersonRef | null;
+  /** The partner agency working this lead, if any. */
+  agency: { id: string; name: string } | null;
   teamName: string | null;
   /** Primary carrier (the product's dropdown label). */
   carrier: string | null;

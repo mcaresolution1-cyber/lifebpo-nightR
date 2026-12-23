@@ -18,7 +18,10 @@ export default async function TeamAccessPage({ params }: { params: Promise<{ slu
     <TeamAccess
       slug={slug}
       role={role}
-      people={members.filter((m) => m.role !== "GUEST").map((m) => ({ userId: m.userId, name: m.name, email: m.email }))}
+      // Guests have no CRM, except a partner agency's people (as writing agents).
+      people={members
+        .filter((m) => m.role !== "GUEST" || m.agencyName)
+        .map((m) => ({ userId: m.userId, name: m.agencyName ? `${m.name} (${m.agencyName})` : m.name, email: m.email }))}
       teams={teams}
     />
   );

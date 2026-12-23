@@ -59,8 +59,21 @@ import {
   movePlan,
   STANDARD_CARRIERS,
   productLabel,
+  acceptPendingInvites,
+  agencyBySlug,
+  agencyPeople,
+  changeMemberRole,
+  createInvite,
+  findUsableInvite,
+  isAllowedEmail,
+  listAgencies,
+  listMembers,
+  loadActor,
+  inviteAgencyMember,
+  saveAgency,
+  updateAgencyMember,
 } from "../src/index";
-import { addMember, makeWorkspace } from "./helpers";
+import { addMember, makeUser, makeWorkspace } from "./helpers";
 
 const PNG = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
@@ -1003,5 +1016,193 @@ describe("CRM leaderboard", () => {
     expect(board.closers[0]).toMatchObject({ closed: 2 });
     board = await crmLeaderboard(env.admin.crm, { period: "today", teamId: env.teamB.id });
     expect(board.totals.closed).toBe(0);
+  });
+});
+
+describe("partner agencies", () => {
+  async function agencyEnv() {
+    const env = await setup();
+    const tag = Math.random().toString(36).slice(2, 8);
+    const domain = `tp${tag}.test`;
+    const agency = await saveAgency(env.ownerActor, null, {
+      name: `TruePromise&Legacy ${tag}`,
+      slug: `tpl-${tag}`,
+      color: "#7C3AED",
+      tagline: "Final expense writers",
+      emailDomains: [`@${domain.toUpperCase()}`],
+    });
+    async function agencyPerson(manager = false, crm = true) {
+      const user = await makeUser(manager ? "Agency Manager" : "Agency Writer", domain);
+      const inv = await inviteAgencyMember(env.ownerActor, agency.id, { email: user.email, manager });
+      expect(inv.token).toBeTruthy();
+      await acceptPendingInvites(user.id, user.email);
+      const actor = await loadActor(user.id, env.ws.slug);
+      if (!crm) return { user, actor, crm: null as unknown as CrmActor };
+      const { code } = await grantCrmAccess(env.superAdmin, { userId: user.id, role: "WRITER" });
+      await activateCrm(actor, `s-${user.id}`, { code, pin: "582047" });
+      return { user, actor, crm: await requireCrm(actor, `s-${user.id}`) };
+    }
+    const manager = await agencyPerson(true);
+    const aw1 = await agencyPerson();
+    const aw2 = await agencyPerson();
+    return { ...env, agency, domain, agencyPerson, manager, aw1, aw2 };
+  }
+
+  it("is set up by Owners and Admins only, with its own email domain and sign-in link", async () => {
+    const env = await agencyEnv();
+    expect(env.agency).toMatchObject({ color: "#7c3aed", emailDomains: [env.domain], active: true });
+    expect((await listAgencies(env.ownerActor)).find((a) => a.id === env.agency.id)).toMatchObject({ members: 3 });
+    await expect(
+      saveAgency(env.closer.actor, null, { name: "X", slug: "x-agency", color: "#000000", emailDomains: ["x.test"] }),
+    ).rejects.toThrow();
+    await expect(
+      saveAgency(env.ownerActor, null, {
+        name: "Own domain",
+        slug: `own-${env.domain.slice(2, 8)}`,
+        color: "#000000",
+        emailDomains: ["acme.test"],
+      }),
+    ).rejects.toThrow(/company's own domain/);
+    await expect(
+      saveAgency(env.ownerActor, null, {
+        name: "Clash",
+        slug: `clash-${env.domain.slice(2, 8)}`,
+        color: "#000000",
+        emailDomains: [env.domain],
+      }),
+    ).rejects.toThrow(/already uses/);
+    expect(await agencyBySlug(env.agency.slug)).toMatchObject({ name: env.agency.name, tagline: "Final expense writers" });
+    await expect(listAgencies(env.admin.actor)).rejects.toThrow(); // a CRM admin is not a workspace admin
+    const audit = await prisma.auditLog.findFirst({ where: { workspaceId: env.ws.id, action: "agency.created" } });
+    expect(audit?.targetId).toBe(env.agency.id);
+  });
+
+  it("agency addresses sign in only through the agency, always as Guests tagged with it", async () => {
+    const env = await agencyEnv();
+    expect(await isAllowedEmail(`someone@${env.domain}`)).toBe(true);
+    expect(await isAllowedEmail("someone@gmail.com")).toBe(false);
+    // Not through the company's own invites, and only the agency's domain through the agency's.
+    await expect(createInvite(env.ownerActor, { email: `x@${env.domain}`, role: "AGENT" })).rejects.toThrow(/company email/);
+    await expect(inviteAgencyMember(env.ownerActor, env.agency.id, { email: "x@acme.test" })).rejects.toThrow(/can join/);
+    await expect(inviteAgencyMember(env.closer.actor, env.agency.id, { email: `x@${env.domain}` })).rejects.toThrow();
+    const m = await prisma.workspaceMember.findFirstOrThrow({ where: { userId: env.aw1.user.id } });
+    expect(m).toMatchObject({ role: "GUEST", agencyId: env.agency.id, agencyManager: false });
+    expect(env.manager.actor).toMatchObject({ agencyId: env.agency.id, agencyManager: true });
+    // They stay Guests and stay Writing Agents.
+    await expect(changeMemberRole(env.ownerActor, env.aw1.user.id, "AGENT")).rejects.toThrow(/keep the Guest role/);
+    const fresh = await env.agencyPerson(false, false);
+    await expect(grantCrmAccess(env.superAdmin, { userId: fresh.user.id, role: "CLOSER" })).rejects.toThrow(
+      /only be Writing Agents/,
+    );
+    // They see only their own agency's people.
+    const seen = (await listMembers(env.aw1.actor)).map((x) => x.userId);
+    expect(seen).toContain(env.manager.user.id);
+    expect(seen).not.toContain(env.closer.user.id);
+    expect((await agencyPeople(env.ownerActor, env.agency.id)).members.find((x) => x.userId === env.aw1.user.id)).toMatchObject({
+      crm: "ACTIVE",
+      crmRole: "WRITER",
+    });
+    // An agency invite carries the agency.
+    const u = await makeUser("Later", env.domain);
+    const inv = await inviteAgencyMember(env.ownerActor, env.agency.id, { email: u.email });
+    expect((await findUsableInvite(inv.token))?.agency?.slug).toBe(env.agency.slug);
+  });
+
+  it("leads go to the agency's queue or a writer; each writer sees only their own, the manager all of the agency's", async () => {
+    const env = await agencyEnv();
+    const toPool = await submitted(env);
+    const direct = await submitted(env);
+    const inHouse = await submitted(env);
+    recorder.events.length = 0;
+    await assignWriter(env.leader.crm, toPool, { agencyId: env.agency.id });
+    await assignWriter(env.leader.crm, direct, { writerId: env.aw1.user.id });
+    await assignWriter(env.leader.crm, inHouse, { writerId: env.writer.user.id });
+    await new Promise((r) => setTimeout(r, 30));
+    const notes = recorder.events.filter((e) => e.event === "notification");
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        target: `user:${env.manager.user.id}`,
+        payload: expect.objectContaining({ title: `New lead for ${env.agency.name}` }),
+      }),
+    );
+    expect(notes).toContainEqual(expect.objectContaining({ target: `user:${env.aw1.user.id}` }));
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: direct } })).agencyId).toBe(env.agency.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: inHouse } })).agencyId).toBeNull();
+
+    const ids = async (a: CrmActor, view = "all") => (await listLeads(a, { view })).leads.map((l) => l.id);
+    expect(await ids(env.manager.crm)).toEqual(expect.arrayContaining([toPool, direct]));
+    expect(await ids(env.manager.crm)).not.toContain(inHouse);
+    expect(await ids(env.manager.crm, "pool")).toEqual([toPool]);
+    expect(await ids(env.aw1.crm)).toEqual([direct]);
+    expect(await ids(env.aw2.crm)).toEqual([]);
+    await expect(getLead(env.aw2.crm, direct)).rejects.toThrow();
+    await expect(getLead(env.aw1.crm, inHouse)).rejects.toThrow();
+    expect((await getLead(env.aw1.crm, direct)).agency).toMatchObject({ id: env.agency.id });
+
+    // The manager shares out the queue, only to the agency's writers.
+    await expect(assignWriter(env.manager.crm, toPool, { writerId: env.writer.user.id })).rejects.toThrow(/your agency/);
+    await expect(assignWriter(env.manager.crm, inHouse, { writerId: env.aw2.user.id })).rejects.toThrow();
+    await assignWriter(env.manager.crm, toPool, { writerId: env.aw2.user.id });
+    expect(await ids(env.aw2.crm)).toEqual([toPool]);
+    expect(await ids(env.manager.crm, "pool")).toEqual([]);
+    // Writers cannot reassign.
+    await expect(assignWriter(env.aw2.crm, toPool, { writerId: env.aw1.user.id })).rejects.toThrow();
+    // A writer of another agency is refused for this agency.
+    await expect(
+      assignWriter(env.leader.crm, inHouse, { agencyId: env.agency.id, writerId: env.writer.user.id }),
+    ).rejects.toThrow(/not with that agency/);
+    // The company's board is not in the portal.
+    await expect(crmLeaderboard(env.aw1.crm, {})).rejects.toThrow();
+  });
+
+  it("the agency's work is reported back to the closer and the team leaders; comments cross both ways", async () => {
+    const env = await agencyEnv();
+    const id = await submitted(env);
+    await assignWriter(env.leader.crm, id, { writerId: env.aw1.user.id });
+    recorder.events.length = 0;
+    const { version } = await getLead(env.aw1.crm, id);
+    await recordOutcome(env.aw1.crm, id, {
+      status: "CALL_AGAIN",
+      at: new Date(Date.now() + 3_600_000).toISOString(),
+      note: "Client asked for a call after lunch",
+      version,
+    });
+    await addComment(env.aw1.crm, id, { body: "Left a voicemail" });
+    await new Promise((r) => setTimeout(r, 30));
+    const to = (u: string) =>
+      recorder.events
+        .filter((e) => e.event === "notification" && e.target === `user:${u}`)
+        .map((e) => (e.payload as { title: string }).title);
+    for (const u of [env.closer.user.id, env.leader.user.id]) {
+      expect(to(u)).toContain(`${env.agency.name}: Call again`);
+      expect(to(u)).toContain(`${env.agency.name} commented`);
+    }
+    expect(to(env.leaderB.user.id)).toEqual([]);
+    recorder.events.length = 0;
+    await addComment(env.leader.crm, id, { body: "Thanks, the client prefers mornings" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(to(env.aw1.user.id).some((t) => t.startsWith("New comment from"))).toBe(true);
+    expect(JSON.stringify(recorder.events)).not.toMatch(/Jane|6789|Austin|1950/);
+  });
+
+  it("switching the agency off, or one person off, closes their access", async () => {
+    const env = await agencyEnv();
+    await prisma.session.create({
+      data: {
+        id: `s-${env.aw1.user.id}`,
+        token: `t-${env.aw1.user.id}`,
+        userId: env.aw1.user.id,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    await updateAgencyMember(env.ownerActor, env.agency.id, env.aw2.user.id, { active: false });
+    await expect(loadActor(env.aw2.user.id, env.ws.slug)).rejects.toThrow();
+    await updateAgencyMember(env.ownerActor, env.agency.id, env.aw1.user.id, { manager: true });
+    expect((await loadActor(env.aw1.user.id, env.ws.slug)).agencyManager).toBe(true);
+    await saveAgency(env.ownerActor, env.agency.id, { ...env.agency, active: false });
+    await expect(loadActor(env.aw1.user.id, env.ws.slug)).rejects.toThrow();
+    expect(await prisma.session.count({ where: { userId: env.aw1.user.id } })).toBe(0);
+    expect(await isAllowedEmail(env.aw1.user.email)).toBe(false);
+    expect(await agencyBySlug(env.agency.slug)).toBeNull();
   });
 });

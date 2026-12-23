@@ -181,6 +181,7 @@ model Workspace {
   mailSettings       MailSettings?
   emails             EmailMessage[]
   hrEmails           HrEmail[]
+  agencies           Agency[]
 
   @@map("workspaces")
 }
@@ -198,10 +199,16 @@ model WorkspaceMember {
   joinedOn      DateTime     @default(now()) @db.Date
   status        MemberStatus @default(ACTIVE)
   deactivatedAt DateTime?
+  /// Set for people of a partner agency: they see only the agency's branded CRM portal.
+  agencyId      String?      @db.Uuid
+  agency        Agency?      @relation(fields: [agencyId], references: [id], onDelete: NoAction)
+  /// Agency manager: sees all of the agency's leads and shares them out to the agency's writing agents.
+  agencyManager Boolean      @default(false)
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
   @@unique([workspaceId, userId])
+  @@index([agencyId])
   @@index([userId])
   @@map("workspace_members")
 }
@@ -243,21 +250,25 @@ model TeamMember {
 }
 
 model Invite {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  workspaceId String    @db.Uuid
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  email       String
-  role        Role      @default(AGENT)
-  tokenHash   String    @unique
+  id            String    @id @default(uuid(7)) @db.Uuid
+  workspaceId   String    @db.Uuid
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  email         String
+  role          Role      @default(AGENT)
+  tokenHash     String    @unique
   // Null for system invites created by the bootstrap script.
-  invitedById String?
-  invitedBy   User?     @relation("InviteInviter", fields: [invitedById], references: [id])
-  expiresAt   DateTime
-  acceptedAt  DateTime?
-  revokedAt   DateTime?
+  invitedById   String?
+  invitedBy     User?     @relation("InviteInviter", fields: [invitedById], references: [id])
+  expiresAt     DateTime
+  acceptedAt    DateTime?
+  revokedAt     DateTime?
   /// Profile applied when the invite is accepted (bulk import): name, location, extension, job titles, team ids.
-  profile     Json?
-  createdAt   DateTime  @default(now())
+  profile       Json?
+  /// Invite into a partner agency's portal.
+  agencyId      String?   @db.Uuid
+  agency        Agency?   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  agencyManager Boolean   @default(false)
+  createdAt     DateTime  @default(now())
 
   @@index([workspaceId, email])
   @@map("invites")
@@ -1494,6 +1505,9 @@ model Lead {
   closer              User        @relation("LeadCloser", fields: [closerId], references: [id])
   writerId            String?
   writer              User?       @relation("LeadWriter", fields: [writerId], references: [id])
+  /// The partner agency working this lead (set with its writer, or alone while it waits in the agency's queue).
+  agencyId            String?     @db.Uuid
+  agency              Agency?     @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   teamId              String?     @db.Uuid
   team                Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
   /// Optimistic lock: every write must name the version it was based on.
@@ -1546,6 +1560,7 @@ model Lead {
   @@index([workspaceId, status, updatedAt])
   @@index([workspaceId, closerId])
   @@index([workspaceId, writerId])
+  @@index([workspaceId, agencyId])
   @@index([workspaceId, teamId])
   @@index([workspaceId, creditDay])
   @@map("leads")
@@ -1689,4 +1704,30 @@ model ViolationNotice {
   @@unique([workspaceId, kind, ref])
   @@index([workspaceId, date])
   @@map("violation_notices")
+}
+
+/// A partner agency (e.g. an outside writing agency). Its people sign in with the agency's email domain and see a
+/// portal branded with the agency's name and colour; the leads stay in this workspace's CRM.
+model Agency {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  workspaceId  String            @db.Uuid
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name         String
+  /// Used in the branded sign-in link /a/{slug}.
+  slug         String            @unique
+  /// Brand colour (#rrggbb) for the portal.
+  color        String            @default("#1d4ed8")
+  /// Short line under the name on the sign-in page.
+  tagline      String            @default("")
+  /// Email domains the agency's people sign in with (exact match, lower case).
+  emailDomains String[]          @default([])
+  active       Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  members      WorkspaceMember[]
+  invites      Invite[]
+  leads        Lead[]
+
+  @@unique([workspaceId, name])
+  @@map("agencies")
 }

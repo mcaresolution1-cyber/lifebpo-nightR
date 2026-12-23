@@ -13,10 +13,18 @@ import { api } from "@/lib/chat/api-client";
 import { useConversations } from "@/lib/chat/hooks";
 import { cn } from "@/lib/utils";
 
+/** A partner agency's portal: its name and colour replace the company's CRM branding. */
+export interface CrmPortal {
+  name: string;
+  color: string;
+  manager: boolean;
+}
+
 export interface CrmShellProps {
   slug: string;
   role: CrmRoleName;
   idleMinutes: number;
+  portal?: CrmPortal | null;
   chat: {
     members: ShellMember[];
     myName: string;
@@ -28,8 +36,15 @@ export interface CrmShellProps {
   children: ReactNode;
 }
 
-export function crmTabs(slug: string, role: CrmRoleName) {
+export function crmTabs(slug: string, role: CrmRoleName, portal?: CrmPortal | null) {
   const base = `/w/${slug}/crm`;
+  if (portal)
+    return [
+      { href: base, label: "Overview", exact: true },
+      { href: `${base}/queue`, label: "My Queue" },
+      ...(portal.manager ? [{ href: `${base}/agency`, label: "Agency leads" }] : []),
+      { href: `${base}/closed`, label: "Closed Deals" },
+    ];
   const admin = role === "ADMIN" || role === "SUPER_ADMIN";
   const reviewer = admin || role === "LEADER";
   return [
@@ -46,9 +61,9 @@ export function crmTabs(slug: string, role: CrmRoleName) {
 }
 
 /** CRM frame: tabs for the person's role, the idle lock, and chat docked beside the CRM. */
-export function CrmShell({ slug, role, idleMinutes, chat, children }: CrmShellProps) {
+export function CrmShell({ slug, role, idleMinutes, portal, chat, children }: CrmShellProps) {
   const pathname = usePathname();
-  const tabs = crmTabs(slug, role);
+  const tabs = crmTabs(slug, role, portal);
   const [chatOpen, setChatOpen] = useState(false);
   const lastActive = useRef(0);
   const lastPing = useRef(0);
@@ -89,9 +104,16 @@ export function CrmShell({ slug, role, idleMinutes, chat, children }: CrmShellPr
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b bg-slate-900 px-4 py-2 text-slate-50 sm:px-6">
-          <span className="text-sm font-semibold">Closer CRM</span>
-          <span className="rounded bg-emerald-600/90 px-1.5 py-0.5 text-[11px] font-medium">{CRM_ROLE_LABEL[role]}</span>
+        <div
+          className="flex items-center gap-3 border-b bg-slate-900 px-4 py-2 text-slate-50 sm:px-6"
+          style={portal ? { backgroundColor: portal.color } : undefined}
+        >
+          <span className="text-sm font-semibold" data-testid="crm-brand">
+            {portal ? `${portal.name} CRM` : "Closer CRM"}
+          </span>
+          <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", portal ? "bg-white/20" : "bg-emerald-600/90")}>
+            {portal?.manager ? "Agency manager" : CRM_ROLE_LABEL[role]}
+          </span>
           <div className="ms-auto flex items-center gap-1">
             <Button
               size="sm"

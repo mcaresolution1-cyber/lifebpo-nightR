@@ -74,7 +74,7 @@ export async function createInvite(actor: Actor, input: CreateInviteInput): Prom
 export async function listPendingInvites(actor: Actor) {
   assertCan(actor, "member.invite");
   return prisma.invite.findMany({
-    where: { workspaceId: actor.workspaceId, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+    where: { workspaceId: actor.workspaceId, agencyId: null, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },
     select: { id: true, email: true, role: true, expiresAt: true, createdAt: true, invitedBy: { select: { name: true } } },
   });
@@ -106,8 +106,9 @@ export async function findUsableInvite(token: string) {
   if (!token || token.length > 200) return null;
   const invite = await prisma.invite.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { workspace: { select: { name: true, slug: true } } },
+    include: { workspace: { select: { name: true, slug: true } }, agency: { select: { name: true, slug: true, active: true } } },
   });
+  if (invite?.agency && !invite.agency.active) return null;
   if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= new Date()) return null;
   return invite;
 }
@@ -129,10 +130,11 @@ export async function acceptPendingInvites(userId: string, email: string, ip?: s
   const normalized = normalizeEmail(email);
   const invites = await prisma.invite.findMany({
     where: { email: normalized, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
-    include: { workspace: { select: { slug: true } } },
+    include: { workspace: { select: { slug: true } }, agency: { select: { active: true } } },
   });
   const joined: string[] = [];
   for (const invite of invites) {
+    if (invite.agency && !invite.agency.active) continue; // the partner agency was switched off
     await prisma.$transaction(async (tx) => {
       const claimed = await tx.invite.updateMany({
         where: { id: invite.id, acceptedAt: null, revokedAt: null },
@@ -143,7 +145,16 @@ export async function acceptPendingInvites(userId: string, email: string, ip?: s
         where: { workspaceId_userId: { workspaceId: invite.workspaceId, userId } },
       });
       if (member) return; // already a member (active or deactivated): an invite never silently reactivates
-      const created = await tx.workspaceMember.create({ data: { workspaceId: invite.workspaceId, userId, role: invite.role } });
+      const created = await tx.workspaceMember.create({
+        data: {
+          workspaceId: invite.workspaceId,
+          userId,
+          // A partner agency's people are always Guests of the workspace, tagged with their agency.
+          role: invite.agencyId ? "GUEST" : invite.role,
+          agencyId: invite.agencyId,
+          agencyManager: invite.agencyId ? invite.agencyManager : false,
+        },
+      });
       await applyInviteProfile(tx, created.id, invite.workspaceId, invite.profile);
       await appendAudit(tx, {
         workspaceId: invite.workspaceId,
@@ -152,7 +163,7 @@ export async function acceptPendingInvites(userId: string, email: string, ip?: s
         targetType: "invite",
         targetId: invite.id,
         ip,
-        meta: { role: invite.role },
+        meta: { role: invite.role, ...(invite.agencyId ? { agencyId: invite.agencyId } : {}) },
       });
       joined.push(invite.workspace.slug);
     });

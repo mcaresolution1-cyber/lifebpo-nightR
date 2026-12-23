@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CallWindow, IncomingCall } from "@/components/chat/call";
 import { BrowseChannelsDialog } from "@/components/chat/browse-channels-dialog";
 import { ConversationList } from "@/components/chat/conversation-list";
@@ -45,7 +45,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useConversations } from "@/lib/chat/hooks";
 import { serviceWorker } from "@/lib/notify/push";
 import { useCustomStatus } from "@/lib/notify/status";
-import { cn } from "@/lib/utils";
+import { cn, initials } from "@/lib/utils";
 import { MemberList } from "./directory-panel";
 import { InviteDialog } from "./invite-dialog";
 import { isTyping, ShortcutsDialog, useShortcutsHelp } from "./shortcuts";
@@ -77,6 +77,7 @@ export function AppShell({
   inviteRoles,
   conversations,
   timeZone,
+  portal,
   children,
 }: {
   workspaces: ShellWorkspace[];
@@ -89,6 +90,8 @@ export function AppShell({
   conversations: ConversationSummaryDTO[];
   /** The workspace's time zone (shift times are shown in it). */
   timeZone: string;
+  /** A partner agency's portal: its name and colour, and only the CRM and the chats its people are in. */
+  portal?: { name: string; color: string } | null;
   children: ReactNode;
 }) {
   const t = useT();
@@ -162,18 +165,30 @@ export function AppShell({
 
   const base = `/w/${current.slug}`;
   const currentConversationId = /\/c\/([0-9a-f-]{36})/.exec(pathname)?.[1] ?? null;
-  const nav = [
-    { href: base, label: t("Home"), icon: HomeIcon, exact: true },
-    { href: `${base}/people`, label: t("People"), icon: UsersIcon },
-    ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
-    ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
-    ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
-    ...(permissions.crm ? [{ href: `${base}/crm`, label: "Closer CRM", icon: BriefcaseIcon }] : []),
-    ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
-  ];
+  const title = portal?.name ?? current.name;
+  const nav = portal
+    ? [{ href: `${base}/crm`, label: `${portal.name} CRM`, icon: BriefcaseIcon }]
+    : [
+        { href: base, label: t("Home"), icon: HomeIcon, exact: true },
+        { href: `${base}/people`, label: t("People"), icon: UsersIcon },
+        ...(permissions.attendance ? [{ href: `${base}/attendance`, label: t("Attendance"), icon: ClockIcon }] : []),
+        ...(permissions.leaderboard ? [{ href: `${base}/leaderboard`, label: t("Leaderboard"), icon: TrophyIcon }] : []),
+        ...(permissions.workflows ? [{ href: `${base}/workflows`, label: t("Workflows"), icon: ClipboardCheckIcon }] : []),
+        ...(permissions.crm ? [{ href: `${base}/crm`, label: "Closer CRM", icon: BriefcaseIcon }] : []),
+        ...(permissions.adminHref ? [{ href: `${base}/admin`, label: t("Admin console"), icon: ShieldIcon }] : []),
+      ];
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div
+      className="flex h-dvh overflow-hidden"
+      data-portal={portal ? "agency" : undefined}
+      // The agency's colour becomes the accent colour everywhere in its portal.
+      style={
+        portal
+          ? ({ "--primary": portal.color, "--ring": portal.color, "--primary-foreground": "#ffffff" } as CSSProperties)
+          : undefined
+      }
+    >
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded focus:bg-background focus:p-2"
@@ -193,10 +208,23 @@ export function AppShell({
           !navOpen && "max-md:-translate-x-full max-md:rtl:translate-x-full",
         )}
       >
-        <WorkspaceRail workspaces={workspaces} currentSlug={current.slug} canCreate={permissions.createWorkspace} />
+        {portal ? null : (
+          <WorkspaceRail workspaces={workspaces} currentSlug={current.slug} canCreate={permissions.createWorkspace} />
+        )}
         <aside aria-label={t("Sidebar")} className="flex w-64 flex-col border-e bg-sidebar text-sidebar-foreground">
           <div className="flex items-center gap-2 border-b px-3 py-3">
-            <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{current.name}</h1>
+            {portal ? (
+              <span
+                aria-hidden
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
+                style={{ backgroundColor: portal.color }}
+              >
+                {initials(portal.name)}
+              </span>
+            ) : null}
+            <h1 className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="workspace-title">
+              {title}
+            </h1>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -210,7 +238,7 @@ export function AppShell({
           <div className="grid gap-2 border-b p-3">
             <UserMenu user={user} slug={current.slug} roleLabel={roleLabel} adminHref={permissions.adminHref} />
             {permissions.invite ? <InviteDialog slug={current.slug} workspaceName={current.name} roles={inviteRoles} /> : null}
-            <div className="flex gap-1">
+            <div className={cn("flex gap-1", portal && "hidden")}>
               <Button variant="outline" size="sm" className="flex-1 justify-start" onClick={() => setDialog("start")}>
                 <SquarePenIcon /> {t("Start a chat")}
                 <kbd className="ms-auto rounded border bg-muted px-1 font-sans text-[10px] text-muted-foreground">Ctrl K</kbd>
@@ -258,7 +286,8 @@ export function AppShell({
                 );
               })}
             </ul>
-            <ConversationList initial={conversations} myName={user.name} />
+            {/* In an agency's portal, chats show only once its people are in one (they cannot start them). */}
+            {portal && conversations.length === 0 ? null : <ConversationList initial={conversations} myName={user.name} />}
           </nav>
         </aside>
       </div>
@@ -268,7 +297,7 @@ export function AppShell({
           <Button variant="ghost" size="icon-sm" aria-label={t("Open menu")} onClick={() => setNavOpen(true)}>
             <MenuIcon />
           </Button>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{current.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</span>
           {/* The tools rail lives here on phones so the page keeps its full width. */}
           <div className="flex shrink-0 items-center" role="group" aria-label={t("Tools")}>
             {TOOLS.map((tool) => (
