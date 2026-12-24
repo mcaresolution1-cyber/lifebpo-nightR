@@ -5,6 +5,7 @@ import { invalid } from "../errors";
 import { addDays, weekday, zonedInstant } from "../zoned";
 import { businessDay, type CrmActor, crmSettings } from "./access";
 import { parseDate } from "./form";
+import type { LeadStatusName } from "./types";
 
 export interface CloserRow {
   userId: string;
@@ -32,6 +33,17 @@ export interface WriterRow {
   returns: number;
 }
 
+/** One submitted application on the board: who submitted it, when, and where it stands. No other client data. */
+export interface SubmissionRow {
+  id: string;
+  clientName: string;
+  closer: string;
+  writer: string | null;
+  agency: string | null;
+  submittedAt: string;
+  status: LeadStatusName;
+}
+
 export interface CrmBoardDTO {
   from: string;
   to: string;
@@ -40,7 +52,11 @@ export interface CrmBoardDTO {
   closers: CloserRow[];
   writers: WriterRow[];
   teams: { id: string; name: string; kind: string }[];
+  /** Applications submitted in the period, newest first: for writing agents, leaders and admins only. */
+  submissions: SubmissionRow[] | null;
 }
+
+const SUBMISSIONS_SHOWN = 200;
 
 const input = z.object({
   period: z.enum(["today", "week", "month", "custom"]).default("today"),
@@ -75,7 +91,9 @@ export async function crmLeaderboard(actor: CrmActor, raw: unknown, now = new Da
   const team: Prisma.LeadWhereInput = teamId ? { teamId } : {};
   const ws = actor.workspaceId;
 
-  const [closedLeads, submitted, verifiedEvents, writerOutcomes, returnEvents, people, teams] = await Promise.all([
+  // Writing agents (who verify), leaders and admins see the list of submissions; closers see only the rankings.
+  const seesSubmissions = actor.crm.role !== "CLOSER";
+  const [closedLeads, submitted, verifiedEvents, writerOutcomes, returnEvents, people, teams, submissions] = await Promise.all([
     prisma.lead.findMany({
       where: { workspaceId: ws, ...team, creditDay: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
       select: { closerId: true, writerId: true, monthlyPremiumCents: true },
@@ -112,6 +130,22 @@ export async function crmLeaderboard(actor: CrmActor, raw: unknown, now = new Da
       select: { id: true, name: true, kind: true },
       orderBy: [{ kind: "asc" }, { name: "asc" }],
     }),
+    seesSubmissions
+      ? prisma.lead.findMany({
+          where: { workspaceId: ws, ...team, submittedAt: { gte: start, lt: end } },
+          select: {
+            id: true,
+            clientName: true,
+            status: true,
+            submittedAt: true,
+            closer: { select: { name: true } },
+            writer: { select: { name: true } },
+            agency: { select: { name: true } },
+          },
+          orderBy: { submittedAt: "desc" },
+          take: SUBMISSIONS_SHOWN,
+        })
+      : null,
   ]);
 
   const names = new Map(people.map((m) => [m.userId, { name: m.user.name, image: m.user.image }]));
@@ -210,5 +244,15 @@ export async function crmLeaderboard(actor: CrmActor, raw: unknown, now = new Da
     closers: closerRows,
     writers: writerRows,
     teams,
+    submissions:
+      submissions?.map((l) => ({
+        id: l.id,
+        clientName: l.clientName,
+        closer: l.closer.name,
+        writer: l.writer?.name ?? null,
+        agency: l.agency?.name ?? null,
+        submittedAt: l.submittedAt!.toISOString(),
+        status: l.status,
+      })) ?? null,
   };
 }

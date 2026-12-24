@@ -182,9 +182,11 @@ to key entry at once, and the key plus a new PIN open the CRM immediately.
   (right, wrong, or not a 6-digit PIN at all) is shown on screen and written to the audit log. No two-factor authentication. Admins manage Closers and Writing Agents; the Super Admin
   manages everyone.
 - **Flow:** a closer fills the one-page application (8 sections, autosaved, DNC screenshot required) and submits it.
-  It lands in Applications as "Awaiting review"; a leader or admin assigns a writing agent, who records the outcome
-  (Verified, Call again, Scheduled call, Unable to contact, Not interested, Deal closed) or returns it to the closer
-  with a reason. Follow-ups (Call again, Scheduled call) need a date and time and remind the writer. Only admins reopen a final status. Every change is in the lead's
+  Before submitting, the closer picks the writing agent: any of the company's writing agents or a partner agency's
+  (grouped by agency). It goes straight into that writing agent's queue as "Awaiting review" and they are notified;
+  leaders and admins can still reassign it. The writing agent marks the status (Verified, Call again, Scheduled call,
+  Unable to contact, Not interested, Deal closed), and the closer is notified of each one. A lead can be returned to
+  the closer, with a reason, only after a status is marked: never straight from "Awaiting review". Follow-ups (Call again, Scheduled call) need a date and time and remind the writer. Only admins reopen a final status. Every change is in the lead's
   append-only audit trail.
 - **Who sees what:** closers see their own leads in full until they submit, then only a summary; writers see the
   leads assigned to them, plus every closed deal under Closed Deals (read-only: sensitive fields stay masked, no
@@ -213,6 +215,9 @@ to key entry at once, and the key plus a new PIN open the CRM immediately.
   questions, and every removal of a carrier or product, is in the audit log.
 - **Chat and leaderboard:** pick a private channel under CRM Settings to get a card for each new application and
   each closed deal. The CRM leaderboard ranks closers by deals closed, then premium (today, week, month or a range).
+  Below it, writing agents, leaders and admins see every application submitted in the period: lead ID and client
+  name, closer, writing agent, submit date and status, and nothing else from the application. Closers see only the
+  rankings; partner agencies do not see the board.
 
 **Set up:** `CRM_ENCRYPTION_KEY` must be in `.env` (`openssl rand -hex 32`; `setup-server.sh` adds one). **Back it up
 with your database backups**: without it, encrypted client data cannot be read. To rotate, move the old key to
