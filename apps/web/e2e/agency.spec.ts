@@ -4,7 +4,7 @@ import { PASSWORD, sidebar, userPage } from "./helpers";
 // Seeded partner agency (scripts/seed.ts): TruePromise&Legacy, manager1@ and writer1-2@truepromise.test.
 const PIN = "582047";
 const AGENCY = "TruePromise&Legacy";
-type List = { leads: { id: string; writer: { id: string } | null; agency: { name: string } | null }[] };
+type List = { leads: { id: string; status: string; writer: { id: string } | null; agency: { name: string } | null }[] };
 
 /** Signs in on the agency's own sign-in page and unlocks the CRM with the PIN. */
 async function agencyPage(browser: Browser, email: string): Promise<Page> {
@@ -118,7 +118,7 @@ test("the company sends leads to the agency; its manager shares them out; the ag
   await leader.getByLabel("Agency").selectOption({ label: AGENCY });
   await expect(leader.getByRole("cell", { name: new RegExp(`\\(${AGENCY}\\)`) }).first()).toBeVisible();
   const all = await leads(leader);
-  const own = all.find((l) => !l.agency && !l.writer);
+  const own = all.find((l) => !l.agency && l.status === "AWAITING_REVIEW");
   if (own) {
     await leader.goto(`/w/demo/crm/applications?lead=${own.id}`);
     await leader

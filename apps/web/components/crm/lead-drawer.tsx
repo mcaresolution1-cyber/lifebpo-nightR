@@ -234,6 +234,11 @@ function Actions({
           <Button size="sm" variant="outline" onClick={() => setReason({ kind: "return", text: "" })}>
             Return to closer
           </Button>
+        ) : r.outcome && d.status === "AWAITING_REVIEW" ? (
+          // Returning is possible only once a status is marked below.
+          <Button size="sm" variant="outline" disabled title="Mark a status first, then return it to the closer.">
+            Return to closer
+          </Button>
         ) : null}
         {r.reopen ? (
           <Button size="sm" variant="outline" onClick={() => setReason({ kind: "reopen", text: "" })}>

@@ -17,6 +17,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { keys } from "@/lib/chat/keys";
 import { cn } from "@/lib/utils";
 import { crmApi } from "./crm-api";
+import { StatusBadge } from "./lead-ui";
 
 type Period = "today" | "week" | "month" | "custom";
 const MEDAL = ["bg-gold text-[oklch(0.3_0.06_80)]", "bg-silver text-slate-900", "bg-bronze text-white"];
@@ -225,6 +226,7 @@ export function CrmBoard({ slug, myId }: { slug: string; myId: string }) {
           </table>
         )}
       </div>
+      {d?.submissions ? <Submissions rows={d.submissions} timeZone={d.timeZone} /> : null}
       <p className="text-xs text-muted-foreground">
         Each deal counts once, on the business day of its first Deal Closed, for the closer who wrote the application. Reopened
         deals lose their credit.
@@ -257,5 +259,63 @@ function EmptyRow({ cols }: { cols: number }) {
         <Empty icon={UsersIcon}>Nobody on this leaderboard yet.</Empty>
       </td>
     </tr>
+  );
+}
+
+/** Applications submitted in the period: who submitted each one, when, to whom, and its status. No client details. */
+function Submissions({ rows, timeZone }: { rows: NonNullable<CrmBoardDTO["submissions"]>; timeZone: string }) {
+  const when = new Intl.DateTimeFormat(undefined, {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return (
+    <section className="grid gap-2" aria-labelledby="submissions-title" data-testid="crm-submissions">
+      <h2 id="submissions-title" className="flex items-center gap-2 text-base font-semibold">
+        <FileTextIcon className="size-4 text-muted-foreground" aria-hidden /> Submitted applications
+        <span className="text-sm font-normal text-muted-foreground">({rows.length})</span>
+      </h2>
+      <div className="overflow-x-auto rounded-lg border bg-white dark:bg-card">
+        <table className="data-table zebra w-full text-sm">
+          <thead>
+            <tr>
+              <th className="px-3 py-2 text-start font-medium">Lead</th>
+              <th className="px-3 py-2 text-start font-medium">Closer</th>
+              <th className="hidden px-3 py-2 text-start font-medium md:table-cell">Writing agent</th>
+              <th className="px-3 py-2 text-start font-medium">Submitted</th>
+              <th className="px-3 py-2 text-start font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-t">
+                <td className="px-3 py-2">
+                  <span className="block font-medium">{r.clientName || "–"}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{r.id}</span>
+                </td>
+                <td className="px-3 py-2">{r.closer}</td>
+                <td className="hidden px-3 py-2 md:table-cell">
+                  {r.writer ?? (r.agency ? "Queue" : "–")}
+                  {r.agency ? <span className="text-xs text-muted-foreground"> ({r.agency})</span> : null}
+                </td>
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums">{when.format(new Date(r.submittedAt))}</td>
+                <td className="px-3 py-2">
+                  <StatusBadge lead={{ status: r.status, returned: false }} />
+                </td>
+              </tr>
+            ))}
+            {!rows.length ? (
+              <tr>
+                <td colSpan={5} className="p-4">
+                  <Empty icon={FileTextIcon}>No applications submitted in this period.</Empty>
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

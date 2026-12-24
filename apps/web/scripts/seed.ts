@@ -374,11 +374,12 @@ async function seedCrm(
       const draft = faker.number.int({ min: 0, max: 9 }) === 0;
       if (draft) continue; // left as a draft
       ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
-      await submitLead(closer, id, { version }, at);
       n++;
-      if (n % 5 === 0 || writerActors.length === 0) continue; // waiting for a writer
+      if (writerActors.length === 0) continue;
+      // The closer picks the writing agent as they submit.
       const writer = faker.helpers.arrayElement(writerActors);
-      await assignWriter(leader, id, { writerId: writer.userId });
+      await submitLead(closer, id, { version, writerId: writer.userId }, at);
+      if (n % 5 === 0) continue; // the writing agent has not looked at it yet
       const outcome = faker.helpers.weightedArrayElement([
         { weight: 5, value: "DEAL_CLOSED" as const },
         { weight: 2, value: "VERIFIED" as const },
@@ -423,14 +424,11 @@ async function seedCrm(
     const { form: f, secrets } = form();
     let { version } = await saveLead(closer, id, { version: 1, form: f, secrets }, at);
     ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
-    await submitLead(closer, id, { version }, at);
-    // Two wait in the agency's queue for its manager; the rest go to its writers.
+    // Closers send these straight to the agency's writers; two were then moved to the agency's queue by a leader.
+    const writer = agencyCrm[1 + (i % 2)]!;
+    await submitLead(closer, id, { version, writerId: writer.userId }, at);
     if (i < 2) await assignWriter(leader, id, { agencyId: agency.id });
-    else {
-      const writer = agencyCrm[1 + (i % 2)]!;
-      await assignWriter(leader, id, { writerId: writer.userId });
-      if (i === 5) await recordOutcome(writer, id, { status: "VERIFIED" });
-    }
+    else if (i === 5) await recordOutcome(writer, id, { status: "VERIFIED" });
   }
 
   const lines = ["\nCloser CRM (open it from the sidebar; the PIN for every seeded CRM account is " + CRM_PIN + "):"];

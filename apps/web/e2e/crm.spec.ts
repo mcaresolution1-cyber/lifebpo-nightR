@@ -524,3 +524,52 @@ test("CRM admins rename carriers; a carrier used on applications cannot be remov
   await owner.getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.getByText(name, { exact: true })).toBeVisible();
 });
+
+test("a closer picks the writing agent as they submit, from every writing agent, the agencies' included", async ({ browser }) => {
+  const closer = await userPage(browser, "agent4@acme.test");
+  await unlock(closer);
+  const { id } = (await (await closer.request.post("/api/w/demo/crm/leads", { data: {} })).json()) as { id: string };
+  await closer.goto(`/w/demo/crm/apply/${id}`);
+  const picker = closer.getByLabel("Assign to writing agent");
+  await expect(picker.locator("optgroup")).toHaveCount(2);
+  // The seeded writers (agent7-9), and anyone given the role by earlier tests.
+  await expect(picker.locator('optgroup[label="Our writing agents"] option').first()).toBeVisible({ visible: false });
+  expect(await picker.locator('optgroup[label="Our writing agents"] option').count()).toBeGreaterThanOrEqual(3);
+  await expect(picker.locator('optgroup[label="TruePromise&Legacy"] option')).toHaveText([
+    "Daniel Reyes (TruePromise&Legacy)",
+    "Maya Okafor (TruePromise&Legacy)",
+    "Priya Nair (TruePromise&Legacy)",
+  ]);
+  // Closers get the writing agents only.
+  const people = (await (await closer.request.get("/api/w/demo/crm/people")).json()) as {
+    writers: { userId: string }[];
+    closers: unknown[];
+  };
+  expect(people.writers.length).toBeGreaterThanOrEqual(6);
+  expect(people.closers).toEqual([]);
+});
+
+test("writing agents see every submitted application on the leaderboard: lead, closer, date and status only", async ({
+  browser,
+}) => {
+  const writer = await userPage(browser, "agent7@acme.test");
+  await unlock(writer);
+  await writer.goto("/w/demo/crm/leaderboard");
+  await writer.getByRole("radio", { name: "Month", exact: true }).click();
+  const table = writer.getByTestId("crm-submissions");
+  await expect(table.getByRole("heading", { name: /Submitted applications/ })).toBeVisible();
+  await expect(table.getByRole("columnheader")).toHaveText(["Lead", "Closer", "Writing agent", "Submitted", "Status"]);
+  await expect(table.locator("tbody tr").first()).toContainText(/FE-\d{8}-/);
+  const board = (await (await writer.request.get("/api/w/demo/crm/board?period=month")).json()) as {
+    submissions: Record<string, unknown>[];
+  };
+  expect(board.submissions.length).toBeGreaterThan(0);
+  expect(Object.keys(board.submissions[0]!).sort()).toEqual(
+    ["agency", "clientName", "closer", "id", "status", "submittedAt", "writer"].sort(),
+  );
+  // Closers see the rankings, not the list.
+  const closer = await userPage(browser, "agent5@acme.test");
+  await unlock(closer);
+  const theirs = (await (await closer.request.get("/api/w/demo/crm/board?period=month")).json()) as { submissions: unknown };
+  expect(theirs.submissions).toBeNull();
+});

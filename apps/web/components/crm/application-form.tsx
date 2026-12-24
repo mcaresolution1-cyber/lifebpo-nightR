@@ -102,6 +102,16 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
   const [done, setDone] = useState(false);
   const [callbackOpen, setCallbackOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // The writing agent this application goes to on submit (any of the company's or a partner agency's).
+  const firstSubmit = !initial.returned;
+  const [writerId, setWriterId] = useState(initial.writer?.id ?? "");
+  const [writerError, setWriterError] = useState(false);
+  const people = useQuery({
+    queryKey: keys.crm(slug, "people"),
+    queryFn: () => crmApi<WriterPeople>(`/api/w/${slug}/crm/people`),
+    enabled: firstSubmit,
+    staleTime: 60_000,
+  });
 
   // Save machinery: one request at a time; whatever changed meanwhile goes in the next one.
   const version = useRef(initial.version);
@@ -307,6 +317,11 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
       setMissing(m);
       return;
     }
+    if (firstSubmit && !writerId) {
+      setWriterError(true);
+      document.getElementById("submit-writer")?.focus();
+      return;
+    }
     setSubmitting(true);
     try {
       if (timer.current) window.clearTimeout(timer.current);
@@ -315,7 +330,7 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
       if (status === "conflict" || stopped.current) return;
       await crmApi(`/api/w/${slug}/crm/leads/${encodeURIComponent(id)}/actions`, {
         method: "POST",
-        body: { action: "submit", version: version.current },
+        body: { action: "submit", version: version.current, ...(firstSubmit && writerId ? { writerId } : {}) },
       });
       stopped.current = true;
       setDone(true);
@@ -1072,6 +1087,29 @@ function Editor({ slug, initial }: { slug: string; initial: LeadDetailDTO }) {
               ? `${missingNow.length} required ${missingNow.length === 1 ? "field" : "fields"} left`
               : "Everything required is filled in."}
           </p>
+          {firstSubmit ? (
+            <div className="grid gap-1">
+              <Label htmlFor="submit-writer" className="text-xs">
+                Assign to writing agent
+              </Label>
+              <NativeSelect
+                id="submit-writer"
+                value={writerId}
+                aria-invalid={writerError || undefined}
+                className={cn("min-w-56", writerError && "border-destructive")}
+                onChange={(e) => {
+                  setWriterId(e.target.value);
+                  setWriterError(false);
+                }}
+              >
+                <option value="">Choose a writing agent…</option>
+                <WriterOptions people={people.data} />
+              </NativeSelect>
+              {writerError ? <span className="text-xs text-destructive">Choose who verifies this application.</span> : null}
+            </div>
+          ) : initial.writer ? (
+            <span className="text-sm text-muted-foreground">Goes back to {initial.writer.name}</span>
+          ) : null}
           {!initial.submittedAt ? (
             <Button type="button" variant="outline" onClick={() => setCallbackOpen(true)} disabled={status === "conflict"}>
               <PhoneCallIcon /> Call Back
@@ -1581,5 +1619,41 @@ function CallbackDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type WriterPeople = {
+  writers: { userId: string; name: string; agencyId?: string | null }[];
+  agencies?: { id: string; name: string }[];
+};
+
+/** The company's writing agents first, then each partner agency's, so a closer finds the one they were given. */
+function WriterOptions({ people }: { people: WriterPeople | undefined }) {
+  if (!people) return null;
+  const own = people.writers.filter((w) => !w.agencyId);
+  return (
+    <>
+      {own.length ? (
+        <optgroup label="Our writing agents">
+          {own.map((w) => (
+            <option key={w.userId} value={w.userId}>
+              {w.name}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      {(people.agencies ?? []).map((a) => {
+        const theirs = people.writers.filter((w) => w.agencyId === a.id);
+        return theirs.length ? (
+          <optgroup key={a.id} label={a.name}>
+            {theirs.map((w) => (
+              <option key={w.userId} value={w.userId}>
+                {w.name} ({a.name})
+              </option>
+            ))}
+          </optgroup>
+        ) : null;
+      })}
+    </>
   );
 }

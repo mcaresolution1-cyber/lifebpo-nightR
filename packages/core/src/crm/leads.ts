@@ -121,13 +121,15 @@ export function leadRights(actor: CrmActor, lead: RightsLead): LeadRights | null
   };
   // Review actions: only on submitted, open leads that are not back with the closer.
   const reviewable = submitted && !final && !returned;
+  // A lead goes back to its closer only once the writing agent has marked a status on it (not while Awaiting review).
+  const canReturn = reviewable && lead.status !== "AWAITING_REVIEW";
   const manager = (download: boolean): LeadRights => ({
     ...none,
     edit: !final,
     submit: canSubmit && !final,
     assign: submitted && !final,
     outcome: reviewable,
-    returnToCloser: reviewable,
+    returnToCloser: canReturn,
     reopen: final && isAdminRole(role),
     download,
   });
@@ -140,13 +142,13 @@ export function leadRights(actor: CrmActor, lead: RightsLead): LeadRights | null
     if (lead.agencyId !== actor.agencyId) return null;
     const share = !!actor.agencyManager && submitted && !final;
     if (lead.writerId === actor.userId)
-      return { ...none, edit: !final, outcome: reviewable, returnToCloser: reviewable, assign: share };
+      return { ...none, edit: !final, outcome: reviewable, returnToCloser: canReturn, assign: share };
     // The agency manager sees every lead of the agency and shares them out; the work stays with the writer.
     if (actor.agencyManager) return { ...none, assign: share };
     return null;
   }
   if (role === "WRITER") {
-    if (lead.writerId === actor.userId) return { ...none, edit: !final, outcome: reviewable, returnToCloser: reviewable };
+    if (lead.writerId === actor.userId) return { ...none, edit: !final, outcome: reviewable, returnToCloser: canReturn };
     // Every closed deal, read-only: details stay masked (no reveal, no DNC screenshot, no download); comments allowed.
     if (lead.status === "DEAL_CLOSED") return { ...none, reveal: false };
     return null;
@@ -740,7 +742,7 @@ function followUp(at: unknown, now: Date): Date {
 }
 
 export async function submitLead(actor: CrmActor, id: string, input: unknown, now = new Date()) {
-  const v = z.object({ version: z.number().int().min(1) }).safeParse(input);
+  const v = z.object({ version: z.number().int().min(1), writerId: z.string().min(1).max(64).optional() }).safeParse(input);
   if (!v.success) throw invalid("Invalid request.");
   const { lead, rights } = await loadLead(actor, id);
   if (!rights.submit) throw forbidden("This application cannot be submitted now.");
@@ -754,11 +756,17 @@ export async function submitLead(actor: CrmActor, id: string, input: unknown, no
     throw Object.assign(e, { missing });
   }
   const resubmit = !!lead.returnedAt;
+  // A closer chooses the writing agent (the company's or a partner agency's) as they submit; a resubmitted
+  // application goes back to the writing agent who returned it. Leaders and admins may also assign later.
+  const writer = v.data.writerId ? await activeWriter(actor.workspaceId, v.data.writerId) : null;
+  if (!writer && !resubmit && actor.crm.role === "CLOSER") throw invalid("Choose the writing agent for this application.");
+  const assign = writer && writer.userId !== lead.writerId;
   await transition(
     actor,
     lead,
     v.data.version,
     {
+      ...(assign ? { writerId: writer.userId, agencyId: writer.agencyId, assignedAt: now } : {}),
       status: "AWAITING_REVIEW",
       returnedAt: null,
       returnReason: null,
@@ -767,11 +775,24 @@ export async function submitLead(actor: CrmActor, id: string, input: unknown, no
       editingById: null,
       editingAt: null,
     },
-    { kind: resubmit ? "resubmitted" : "submitted", toStatus: "AWAITING_REVIEW" },
+    {
+      kind: resubmit ? "resubmitted" : "submitted",
+      toStatus: "AWAITING_REVIEW",
+      ...(assign ? { note: `Assigned to ${writer.name}${writer.agencyName ? ` (${writer.agencyName})` : ""}` } : {}),
+      ...(assign ? { meta: { writerId: writer.userId, agencyId: writer.agencyId } } : {}),
+    },
   );
   await clearFollowUpReminders(lead);
   const slug = actor.workspaceSlug;
-  if (resubmit && lead.writerId) {
+  if (assign && writer.userId !== actor.userId) {
+    await notifyCrm(
+      writer.userId,
+      slug,
+      lead.id,
+      "New application assigned to you",
+      `${lead.id} from ${lead.closer.name} is in your queue.`,
+    );
+  } else if (resubmit && lead.writerId) {
     await notifyCrm(
       lead.writerId,
       slug,
@@ -821,12 +842,7 @@ export async function assignWriter(actor: CrmActor, id: string, input: unknown) 
   const writerId = p.data.writerId ?? null;
   let agencyId: string | null = actor.agencyId ? actor.agencyId : (p.data.agencyId ?? null);
   if (writerId) {
-    const w = await prisma.crmMember.findFirst({
-      where: { workspaceId: actor.workspaceId, userId: writerId, role: "WRITER", status: "ACTIVE" },
-      include: { user: { select: { memberships: { where: { workspaceId: actor.workspaceId }, select: { agencyId: true } } } } },
-    });
-    if (!w) throw invalid("Choose an active writing agent.");
-    const writerAgency = w.user.memberships[0]?.agencyId ?? null;
+    const writerAgency = (await activeWriter(actor.workspaceId, writerId)).agencyId;
     if (actor.agencyId && writerAgency !== actor.agencyId) throw forbidden("Choose a writing agent of your agency.");
     if (!actor.agencyId && p.data.agencyId !== undefined && p.data.agencyId !== writerAgency)
       throw invalid("That writing agent is not with that agency.");
@@ -857,6 +873,27 @@ export async function assignWriter(actor: CrmActor, id: string, input: unknown) 
     for (const m of managers.filter((x) => x !== actor.userId))
       await notifyCrm(m, actor.workspaceSlug, lead.id, `New lead for ${agency.name}`, `${lead.id} is waiting to be shared out.`);
   }
+}
+
+/** An active writing agent (the company's or an active partner agency's), with the agency they belong to. */
+async function activeWriter(workspaceId: string, userId: string) {
+  const w = await prisma.crmMember.findFirst({
+    where: { workspaceId, userId, role: "WRITER", status: "ACTIVE" },
+    include: {
+      user: {
+        select: {
+          name: true,
+          memberships: {
+            where: { workspaceId, status: "ACTIVE" },
+            select: { agencyId: true, agency: { select: { name: true, active: true } } },
+          },
+        },
+      },
+    },
+  });
+  const m = w?.user.memberships[0];
+  if (!w || !m || (m.agency && !m.agency.active)) throw invalid("Choose an active writing agent.");
+  return { userId, name: w.user.name, agencyId: m.agencyId, agencyName: m.agency?.name ?? null };
 }
 
 /** Active managers of a partner agency who can use the CRM. */
@@ -912,7 +949,18 @@ export async function recordOutcome(actor: CrmActor, id: string, input: unknown,
   );
   await clearFollowUpReminders(lead);
   if (at) await setFollowUpReminder(actor.workspaceId, lead.writerId ?? actor.userId, lead.id, LEAD_STATUS_LABEL[status], at);
-  // Work done by a partner agency is reported back to the company's closer and team leaders as it happens.
+  // Every status a writing agent marks is reported to the closer as it happens (a partner agency's work also to
+  // the closer's team leaders). Deal Closed has its own message below.
+  if (!actor.agencyId && !closing && lead.closerId !== actor.userId) {
+    const when = at ? ` (follow-up ${at.toISOString().slice(0, 16).replace("T", " ")} UTC)` : "";
+    await notifyCrm(
+      lead.closerId,
+      actor.workspaceSlug,
+      lead.id,
+      `${LEAD_STATUS_LABEL[status]}: ${lead.id}`,
+      `${(await prisma.user.findUnique({ where: { id: actor.userId }, select: { name: true } }))?.name ?? "The writing agent"} marked it ${LEAD_STATUS_LABEL[status]}${when}${p.data.note ? ` — ${p.data.note.slice(0, 140)}` : ""}`,
+    );
+  }
   if (actor.agencyId && lead.agency) {
     const who = closing
       ? (await companySide(actor.workspaceId, lead)).filter((u) => u !== lead.closerId)
@@ -945,7 +993,10 @@ export async function returnToCloser(actor: CrmActor, id: string, input: unknown
   const p = z.object({ reason: z.string().trim().min(3, "Say what the closer needs to fix.").max(1000) }).safeParse(input);
   if (!p.success) throw invalid(p.error.issues[0]?.message ?? "Give a reason.");
   const { lead, rights } = await loadLead(actor, id);
-  if (!rights.returnToCloser) throw forbidden();
+  if (!rights.returnToCloser)
+    throw lead.status === "AWAITING_REVIEW" && !lead.returnedAt && !isFinal(lead.status)
+      ? invalid("Mark a status on this application first, then return it to the closer.")
+      : forbidden();
   await transition(
     actor,
     lead,

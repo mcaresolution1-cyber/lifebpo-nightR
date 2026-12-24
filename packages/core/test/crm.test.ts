@@ -113,6 +113,8 @@ async function setup() {
   const closerB = await person("CLOSER", teamB.id);
   const writer = await person("WRITER");
   const writer2 = await person("WRITER");
+  // Closers choose a writing agent as they submit; tests submit to this one and then (re)assign as they need.
+  const intake = await person("WRITER");
   await saveCarrier(superAdmin, { name: "Mutual Example" });
   const carrier = (await listCarriers(superAdmin)).find((c) => c.name === "Mutual Example")!;
   await savePlan(superAdmin, { carrierId: carrier.id, name: "Final Expense Level", planType: "Level" });
@@ -130,6 +132,7 @@ async function setup() {
     closerB,
     writer,
     writer2,
+    intake,
     carrier,
     plan,
     teamA,
@@ -196,7 +199,7 @@ async function submitted(env: Env, closer: CrmActor = env.closer.crm, ssn = ssnF
   const { id } = await createLead(closer);
   let { version } = await saveLead(closer, id, { version: 1, form: fullForm(env), secrets: { ...SECRETS, ssn } });
   ({ version } = await uploadDnc(closer, id, Readable.from(PNG)));
-  await submitLead(closer, id, { version });
+  await submitLead(closer, id, { version, writerId: env.intake.user.id });
   return id;
 }
 
@@ -428,6 +431,12 @@ describe("CRM leads: the permission table", () => {
     expect((await listLeads(env.closer2.crm, {})).leads).toHaveLength(0);
 
     await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    // A lead goes back only once the writing agent has marked a status (not while Awaiting review).
+    expect((await getLead(env.writer.crm, id)).rights.returnToCloser).toBe(false);
+    await expect(returnToCloser(env.writer.crm, id, { reason: "Beneficiary DOB missing" })).rejects.toThrow(
+      /Mark a status on this application first/,
+    );
+    await recordOutcome(env.writer.crm, id, { status: "UNABLE_TO_CONTACT" });
     await returnToCloser(env.writer.crm, id, { reason: "Beneficiary DOB missing" });
     const back = await getLead(env.closer.crm, id);
     expect(back.limited).toBe(false);
@@ -527,7 +536,7 @@ describe("CRM leads: the permission table", () => {
     const ok = await saveLead(env.closer2.crm, second, { version, form: fullForm(env, "(555) 010-2031") });
     const again = await saveLead(env.closer2.crm, second, { version: ok.version, form: fullForm(env, "555.010.2031") });
     expect([ok.duplicate.phone, again.duplicate.phone]).toEqual([null, null]);
-    await submitLead(env.closer2.crm, second, { version: again.version });
+    await submitLead(env.closer2.crm, second, { version: again.version, writerId: env.intake.user.id });
     // The database refuses a second copy even if the check is skipped.
     const { phoneIndex } = await prisma.lead.findUniqueOrThrow({ where: { id: first } });
     await expect(prisma.lead.update({ where: { id: second }, data: { phoneIndex } })).rejects.toMatchObject({ code: "P2002" });
@@ -569,7 +578,7 @@ describe("CRM leads: the permission table", () => {
     }));
     const again = await saveLead(env.closer2.crm, second, { version, form: fullForm(env), secrets: { ssn: "322-54-9876" } });
     expect(again.duplicate.ssn).toBeNull();
-    await submitLead(env.closer2.crm, second, { version: again.version });
+    await submitLead(env.closer2.crm, second, { version: again.version, writerId: env.intake.user.id });
     // The database refuses a second copy even if the check is skipped.
     await expect(
       prisma.lead.update({
@@ -722,7 +731,7 @@ describe("CRM carriers: primary and backup", () => {
     form.plan = { ...form.plan, backupPlanId: backup.id } as typeof form.plan;
     const again = await saveLead(env.closer.crm, id, { version: saved.version + 1, form });
     ({ version: again.version } = await uploadDnc(env.closer.crm, id, Readable.from(PNG)));
-    await submitLead(env.closer.crm, id, { version: again.version });
+    await submitLead(env.closer.crm, id, { version: again.version, writerId: env.intake.user.id });
 
     // The closer's summary after submit hides both; admins see both in the list, CSV and PDF.
     const mine = await getLead(env.closer.crm, id);
@@ -818,7 +827,7 @@ describe("CRM carrier questions and carrier list management", () => {
 
     const draft = await getLead(env.closer.crm, id);
     expect(draft.answers).toEqual({ [q1.id]: "YES", [q2.id]: "Cigars" });
-    await submitLead(env.closer.crm, id, { version });
+    await submitLead(env.closer.crm, id, { version, writerId: env.intake.user.id });
     expect((await getLead(env.closer.crm, id)).packet).toBeNull(); // the closer's summary
 
     // The admin rewords one question and removes the other: the answer stays readable under its old text.
@@ -1204,5 +1213,65 @@ describe("partner agencies", () => {
     expect(await prisma.session.count({ where: { userId: env.aw1.user.id } })).toBe(0);
     expect(await isAllowedEmail(env.aw1.user.email)).toBe(false);
     expect(await agencyBySlug(env.agency.slug)).toBeNull();
+  });
+});
+
+describe("closers choose the writing agent as they submit", () => {
+  it("a closer must pick an active writing agent (the company's or a partner agency's); it lands in their queue", async () => {
+    const env = await setup();
+    const { id } = await createLead(env.closer.crm);
+    let { version } = await saveLead(env.closer.crm, id, {
+      version: 1,
+      form: fullForm(env),
+      secrets: { ...SECRETS, ssn: nextSsn() },
+    });
+    ({ version } = await uploadDnc(env.closer.crm, id, Readable.from(PNG)));
+    await expect(submitLead(env.closer.crm, id, { version })).rejects.toThrow(/Choose the writing agent/);
+    await expect(submitLead(env.closer.crm, id, { version, writerId: env.closer2.user.id })).rejects.toThrow(
+      /active writing agent/,
+    );
+    recorder.events.length = 0;
+    await submitLead(env.closer.crm, id, { version, writerId: env.writer.user.id });
+    const lead = await getLead(env.writer.crm, id);
+    expect(lead).toMatchObject({ status: "AWAITING_REVIEW", writer: { id: env.writer.user.id } });
+    expect(lead.rights.outcome).toBe(true);
+    expect((await listLeads(env.writer.crm, { view: "queue" })).leads.map((l) => l.id)).toContain(id);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(recorder.events).toContainEqual(
+      expect.objectContaining({
+        target: `user:${env.writer.user.id}`,
+        event: "notification",
+        payload: expect.objectContaining({ title: "New application assigned to you" }),
+      }),
+    );
+    const events = await prisma.leadEvent.findMany({ where: { leadId: id, kind: "submitted" } });
+    expect(events[0]?.note).toMatch(/^Assigned to /);
+  });
+
+  it("every status the writing agent marks reaches the closer; the board lists submissions without client details", async () => {
+    const env = await setup();
+    const id = await submitted(env);
+    await assignWriter(env.leader.crm, id, { writerId: env.writer.user.id });
+    recorder.events.length = 0;
+    await recordOutcome(env.writer.crm, id, { status: "VERIFIED", note: "Spoke to the client" });
+    await new Promise((r) => setTimeout(r, 30));
+    const toCloser = recorder.events.filter((e) => e.event === "notification" && e.target === `user:${env.closer.user.id}`);
+    expect(toCloser).toContainEqual(expect.objectContaining({ payload: expect.objectContaining({ title: `Verified: ${id}` }) }));
+    expect(JSON.stringify(toCloser)).not.toMatch(/Jane|6789|Austin|1950/);
+
+    const board = await crmLeaderboard(env.writer2.crm, { period: "today" });
+    const row = board.submissions?.find((r) => r.id === id);
+    expect(row).toEqual({
+      id,
+      clientName: "Jane Example",
+      closer: expect.any(String),
+      writer: expect.any(String),
+      agency: null,
+      submittedAt: expect.any(String),
+      status: "VERIFIED",
+    });
+    expect(JSON.stringify(board.submissions)).not.toMatch(/6789|Austin|1950|Test Bank/);
+    // Closers see the rankings only.
+    expect((await crmLeaderboard(env.closer2.crm, { period: "today" })).submissions).toBeNull();
   });
 });
