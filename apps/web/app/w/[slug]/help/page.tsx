@@ -29,7 +29,7 @@ export default async function HelpPage({ params }: { params: Promise<{ slug: str
         <h3 className="font-semibold">{t("Roles")}</h3>
         <p>
           {t(
-            "Roles (Owner, Admin, Head of Department, Manager, Team Lead, Agent, Guest) decide what you can do. Job titles such as Closer or Verifier are labels only and do not change permissions.",
+            "Roles (Super Admin, Admin, Head of Department, Manager, Team Lead, Agent, Guest) decide what you can do. Job titles such as Closer or Verifier are labels only and do not change permissions.",
           )}
         </p>
       </section>
@@ -37,7 +37,7 @@ export default async function HelpPage({ params }: { params: Promise<{ slug: str
         <h3 className="font-semibold">{t("Inviting people")}</h3>
         <p>
           {t(
-            "Owners, Admins, Heads of Department and Managers can invite colleagues to roles below their own. Invite links expire after 7 days and can be revoked from Members and invites.",
+            "Super Admins, Admins, Heads of Department and Managers can invite colleagues to roles below their own. Invite links expire after 7 days and can be revoked from Members and invites.",
           )}
         </p>
       </section>

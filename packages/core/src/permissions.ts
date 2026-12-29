@@ -18,14 +18,14 @@ export const ROLE_RANK: Record<Role, number> = {
 };
 
 /**
- * Owner and Admin: their own shifts, roster, monitoring and attendance are managed only by an Owner or Admin,
+ * Owner and Admin: their own shifts, roster, monitoring and attendance are managed only by a Super Admin or Admin,
  * and the post-shift lock never applies to them.
  */
 export const PROTECTED_ROLES: ReadonlySet<Role> = new Set(["OWNER", "ADMIN"]);
 export const isProtectedRole = (role: Role) => PROTECTED_ROLES.has(role);
 
 export const ROLE_LABEL: Record<Role, string> = {
-  OWNER: "Owner",
+  OWNER: "Super Admin",
   ADMIN: "Admin",
   HR: "HR",
   HOD: "Head of Department",

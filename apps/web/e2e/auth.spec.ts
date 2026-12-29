@@ -38,7 +38,7 @@ test("signs in, shows the shell, and signs out", async ({ page }) => {
   await directory.getByLabel("Search people").fill("agent1@");
   await expect(directory.getByText("agent1@acme.test")).toBeVisible();
 
-  await page.getByRole("button", { name: /Owner$/ }).click();
+  await page.getByRole("button", { name: /Super Admin$/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);
 });

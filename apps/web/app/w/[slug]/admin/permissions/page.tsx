@@ -15,7 +15,7 @@ export default async function PermissionsPage({ params }: { params: Promise<{ sl
     <AdminPage
       wide
       title="Permissions"
-      description="What each role may do. Ticked boxes are allowed; the note under a tick says how far it reaches. Changes apply at once and are written to the audit log. The Owner always keeps member, permission and workspace management."
+      description="What each role may do. Ticked boxes are allowed; the note under a tick says how far it reaches. Changes apply at once and are written to the audit log. A Super Admin always keeps member, permission and workspace management."
     >
       <PermissionMatrix slug={slug} initial={await getPermissionMatrix(actor)} />
     </AdminPage>

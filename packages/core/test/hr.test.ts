@@ -115,10 +115,10 @@ describe("HR role", () => {
     expect((await audits(ws.id, "roster.updated")).map((a) => a.actorId)).toContain(hr.user.id);
 
     await expect(setRoster(hr.actor, { userIds: [admin.user.id], shiftId: shift.id, from: DAY, to: DAY })).rejects.toThrow(
-      /Owner or Admin/,
+      /Super Admin or Admin/,
     );
     await expect(setRoster(hr.actor, { userIds: [owner.id], shiftId: null, from: DAY, to: DAY })).rejects.toThrow(
-      /Owner or Admin/,
+      /Super Admin or Admin/,
     );
     // A shift an Admin works stays theirs to change.
     const adminShift = await saveShift(ownerActor, null, {
@@ -129,8 +129,8 @@ describe("HR role", () => {
     await setRoster(ownerActor, { userIds: [admin.user.id], shiftId: adminShift.id, from: DAY, to: DAY });
     await expect(
       saveShift(hr.actor, adminShift.id, { name: adminShift.name, startMinute: 660, endMinute: 1080 }),
-    ).rejects.toThrow(/Owner or Admin/);
-    await expect(archiveShift(hr.actor, adminShift.id)).rejects.toThrow(/Owner or Admin/);
+    ).rejects.toThrow(/Super Admin or Admin/);
+    await expect(archiveShift(hr.actor, adminShift.id)).rejects.toThrow(/Super Admin or Admin/);
     // The Team board for HR leaves Owners and Admins out.
     const board = await attendanceBoard(hr.actor, { day: DAY }, at(NINE + 1));
     expect(board.rows.map((r) => r.userId).sort()).toEqual([...line].sort());
@@ -141,10 +141,12 @@ describe("HR role", () => {
     await updateMonitoringPolicy(hr.actor, policy({ monitoredRoles: ["AGENT", "TEAM_LEAD", "MANAGER"], idleMinutes: 7 }));
     expect((await audits(ws.id, "monitoring.policy_changed")).map((a) => a.actorId)).toContain(hr.user.id);
     await expect(updateMonitoringPolicy(hr.actor, policy({ monitoredRoles: ["AGENT", "ADMIN"] }))).rejects.toThrow(
-      /Owner or Admin/,
+      /Super Admin or Admin/,
     );
-    await expect(updateMonitoringPolicy(hr.actor, policy({ monitoredRoles: ["AGENT", "HR"] }))).rejects.toThrow(/Owner or Admin/);
-    await expect(updateMonitoringPolicy(hr.actor, policy({ rawAccessAdmins: true }))).rejects.toThrow(/Owner or Admin/);
+    await expect(updateMonitoringPolicy(hr.actor, policy({ monitoredRoles: ["AGENT", "HR"] }))).rejects.toThrow(
+      /Super Admin or Admin/,
+    );
+    await expect(updateMonitoringPolicy(hr.actor, policy({ rawAccessAdmins: true }))).rejects.toThrow(/Super Admin or Admin/);
     // Owner and Admin override anything HR set.
     await updateMonitoringPolicy(admin.actor, policy({ monitoredRoles: ["AGENT", "ADMIN"], rawAccessAdmins: true }));
     await updateMonitoringPolicy(ownerActor, policy({ monitoredRoles: ["AGENT"] }));

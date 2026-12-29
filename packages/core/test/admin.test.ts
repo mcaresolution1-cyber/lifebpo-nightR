@@ -187,7 +187,7 @@ describe("bulk import", () => {
       null,
       "Already a member.",
       "Not a company email address.",
-      "You cannot invite people as Owner.",
+      "You cannot invite people as Super Admin.",
       'Location must be "Office" or "WFH".',
     ]);
     const { invites, skipped } = await importInvites(ownerActor, csv);

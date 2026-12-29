@@ -63,7 +63,7 @@ export async function sendHrEmail(actor: Actor, input: unknown): Promise<{ id: s
   if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid email.");
   const { everyone, userIds, teamIds, subject, body } = parsed.data;
   if (!(await mailReady(actor.workspaceId))) {
-    throw invalid("Email is not set up. An Owner or Admin sets the mail server in Admin console → Email.");
+    throw invalid("Email is not set up. A Super Admin or Admin sets the mail server in Admin console → Email.");
   }
   const fromTeams = teamIds.length
     ? (

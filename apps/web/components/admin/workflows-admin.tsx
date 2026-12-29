@@ -42,7 +42,7 @@ const FIELD_TYPE_LABEL: Record<WorkflowField["type"], string> = {
 };
 
 const ROLE_OPTIONS = [
-  ["OWNER", "Owner"],
+  ["OWNER", "Super Admin"],
   ["ADMIN", "Admin or above"],
   ["HOD", "Head of Department or above"],
   ["MANAGER", "Manager or above"],
@@ -98,7 +98,7 @@ export function WorkflowsAdmin({
       const { added } = await api<{ added: number }>(`/api/w/${slug}/admin/workflows/starter`, { method: "POST" });
       toast.success(
         added
-          ? `Added ${added} starter workflows. They work straight away: until you assign approvers below, the Owner and Admins approve.`
+          ? `Added ${added} starter workflows. They work straight away: until you assign approvers below, Super Admins and Admins approve.`
           : "The starter workflows are already here.",
       );
       router.refresh();
@@ -491,7 +491,7 @@ const TEAM_KIND_LABEL: Record<string, string> = { DEPARTMENT: "Department", LOCA
 
 /**
  * Who approves the steps that name a duty or a lead: people assigned HR, IT and Finance, and each team's leads ("team
- * lead" and "head of department" steps). Until someone is assigned, the Owner and Admins approve those steps.
+ * lead" and "head of department" steps). Until someone is assigned, Super Admins and Admins approve those steps.
  */
 function Approvers({ slug, duties: initial, people }: { slug: string; duties: WorkflowDutiesDTO; people: Person[] }) {
   const [d, setD] = useState(initial);
@@ -524,7 +524,7 @@ function Approvers({ slug, duties: initial, people }: { slug: string; duties: Wo
         <UserCheckIcon className="size-4 text-primary" aria-hidden /> Approvers
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Who approves the steps that name a duty or a team lead. Until someone is assigned, the Owner and Admins approve those
+        Who approves the steps that name a duty or a team lead. Until someone is assigned, Super Admins and Admins approve those
         steps, so requests never get stuck. Requests already waiting move to the people you assign.
       </p>
       {d.gaps.length ? (
@@ -533,7 +533,7 @@ function Approvers({ slug, duties: initial, people }: { slug: string; duties: Wo
           className="mt-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning"
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>Not assigned yet: {d.gaps.join(", ")}. The Owner and Admins approve these for now.</span>
+          <span>Not assigned yet: {d.gaps.join(", ")}. Super Admins and Admins approve these for now.</span>
         </p>
       ) : null}
 
@@ -573,7 +573,7 @@ function Approvers({ slug, duties: initial, people }: { slug: string; duties: Wo
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-muted-foreground">Nobody yet: the Owner and Admins approve.</p>
+                <p className="text-xs text-muted-foreground">Nobody yet: Super Admins and Admins approve.</p>
               )}
               <NativeSelect
                 aria-label={`Add ${duty.label} approver`}

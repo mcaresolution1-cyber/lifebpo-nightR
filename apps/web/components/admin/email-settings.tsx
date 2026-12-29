@@ -349,7 +349,7 @@ export function EmailSettings({ slug, initial, log }: { slug: string; initial: M
               <legend className="px-1 text-sm font-semibold">Attendance violation emails</legend>
               <p className="text-xs text-muted-foreground">
                 Each violation is emailed once to the person, to everyone with the HR role, and to the leads of the person&apos;s
-                teams. Owners, Admins and guests are not checked.
+                teams. Super Admins, Admins and guests are not checked.
               </p>
               <Toggle
                 checked={f.violationLate}
