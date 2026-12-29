@@ -188,7 +188,7 @@ export function EmailSettings({ slug, initial, log }: { slug: string; initial: M
             )}
           </CardTitle>
           <CardDescription>
-            TeamHub emails invites, password resets, attendance violation notices, HR emails, shift reminders and message digests.{" "}
+            Nightrr emails invites, password resets, attendance violation notices, HR emails, shift reminders and message digests.{" "}
             {source === null
               ? "Until a mail server is set up below, none of these are sent: invite links have to be copied by hand and people cannot reset their own password."
               : source === "server"

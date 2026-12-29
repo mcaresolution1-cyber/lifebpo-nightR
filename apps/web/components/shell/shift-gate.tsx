@@ -188,7 +188,7 @@ export function CheckInBar({ slug, timeZone }: { slug: string; timeZone: string 
         <p className="font-semibold">
           {checkIn.late
             ? t("You have not checked in. Your shift started at {time}.", { time: f.time(checkIn.start) })
-            : t("Your shift starts now — check in to access TeamHub.")}
+            : t("Your shift starts now — check in to access Nightrr.")}
         </p>
         <p className="text-xs text-muted-foreground">
           {checkIn.shiftName} · {f.time(checkIn.start)}–{f.time(checkIn.end)}

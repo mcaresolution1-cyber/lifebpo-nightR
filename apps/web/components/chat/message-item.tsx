@@ -143,7 +143,7 @@ function Quoted({ m, onJump }: { m: MessageDTO; onJump: (id: string) => void }) 
         <span className="text-muted-foreground italic">{t("The quoted message was deleted.")}</span>
       ) : (
         <>
-          <span className="font-medium">{q.senderId ? (names[q.senderId] ?? t("Former member")) : "TeamHub"}</span>
+          <span className="font-medium">{q.senderId ? (names[q.senderId] ?? t("Former member")) : "Nightrr"}</span>
           <span className="line-clamp-2 text-muted-foreground">{q.body}</span>
         </>
       )}
@@ -174,7 +174,7 @@ export const MessageItem = memo(function MessageItem({
   m: DisplayMessage;
   senderName: string;
   senderImage: string | null;
-  /** The sender's workspace role, shown as the same icon and colour used across TeamHub. */
+  /** The sender's workspace role, shown as the same icon and colour used across Nightrr. */
   senderRole?: Role;
   compact: boolean;
   mine: boolean;

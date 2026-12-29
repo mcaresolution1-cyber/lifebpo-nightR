@@ -45,7 +45,7 @@ export function PinsButton({ conversationId }: { conversationId: string }) {
                   >
                     <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">
-                        {m.senderId ? (names[m.senderId] ?? "Former member") : "TeamHub"}
+                        {m.senderId ? (names[m.senderId] ?? "Former member") : "Nightrr"}
                       </span>
                       <span className="ms-auto">{shortTime(m.createdAt)}</span>
                     </span>

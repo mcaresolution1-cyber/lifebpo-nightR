@@ -1,7 +1,7 @@
-# Deploying TeamHub on a free Oracle Cloud server
+# Deploying Nightrr on a free Oracle Cloud server
 
 Oracle Cloud's **Always Free** tier includes an ARM virtual machine with up to 4 CPUs and 24 GB of memory, enough
-to run the whole TeamHub stack (app, live updates, worker, PostgreSQL, Redis and the ClamAV virus scanner). The same
+to run the whole Nightrr stack (app, live updates, worker, PostgreSQL, Redis and the ClamAV virus scanner). The same
 steps work on any Ubuntu 22.04 / 24.04 server with at least 4 GB of memory, such as a Hostinger VPS; skip to step 4.
 
 Time needed: about 30 minutes, most of it waiting for the first build.
@@ -54,7 +54,7 @@ Connect to the server (`ubuntu` is the user on Oracle's Ubuntu images):
 ssh -i path/to/private.key ubuntu@SERVER_IP
 ```
 
-Download TeamHub and run the setup:
+Download Nightrr and run the setup:
 
 ```bash
 git clone -b claude/teamhub-phase-4 https://github.com/mcaresolution1-cyber/lifebpo-nightR.git teamhub

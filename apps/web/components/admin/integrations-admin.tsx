@@ -279,8 +279,8 @@ function BotCard({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Requests carry <code>X-TeamHub-Timestamp</code> and{" "}
-            <code>X-TeamHub-Signature: v1=HMAC-SHA256(secret, timestamp + &quot;.&quot; + body)</code>.{" "}
+            Requests carry <code>X-Nightrr-Timestamp</code> and{" "}
+            <code>X-Nightrr-Signature: v1=HMAC-SHA256(secret, timestamp + &quot;.&quot; + body)</code>.{" "}
             <button type="button" className="underline" onClick={() => setShowSecret((v) => !v)}>
               {showSecret ? "Hide" : "Show"} signing secret
             </button>

@@ -12,7 +12,7 @@ async function agencyPage(browser: Browser, email: string): Promise<Page> {
   await page.goto("/a/truepromise-legacy");
   await expect(page.getByTestId("portal-brand")).toContainText(AGENCY);
   await expect(page.getByText("Final expense writing agency")).toBeVisible();
-  await expect(page.getByText("TeamHub")).toHaveCount(0);
+  await expect(page.getByText("Nightrr")).toHaveCount(0);
   await page.getByLabel("Company email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -44,7 +44,7 @@ test("an agency's writers see only their own branded portal and only their own l
 
   // Their queue: the leads assigned to them, all of them the agency's.
   await writer.goto("/w/demo/crm/queue");
-  const mine = await leads(writer);
+  const mine = await leads(writer, "queue");
   expect(mine.length).toBeGreaterThan(0);
   for (const l of mine) expect(l.agency?.name).toBe(AGENCY);
   await writer.getByRole("button", { name: mine[0]!.id }).first().click();
@@ -162,4 +162,28 @@ test("admins set up the agency and invite its people from Admin console → Agen
   const agent = await userPage(browser, "agent20@acme.test");
   expect((await agent.goto("/w/demo/admin/agencies"))?.status()).toBe(404);
   expect((await agent.request.get("/api/w/demo/admin/agencies")).status()).toBe(403);
+});
+
+test("seeded round trip: a closer's application goes to a TruePromise&Legacy writer and comes back marked", async ({
+  browser,
+}) => {
+  type Mine = { leads: { id: string; status: string; returned: boolean; agency: { name: string } | null }[] };
+  // The writer has the closer's new application waiting in their queue.
+  const writer = await agencyPage(browser, "writer1@truepromise.test");
+  expect((await leads(writer, "queue")).some((l) => l.status === "AWAITING_REVIEW")).toBe(true);
+
+  // The closer sees two applications the agency marked and returned, with the writer's reason.
+  const closer = await userPage(browser, "agent1@acme.test");
+  await closer.goto("/w/demo/crm");
+  await closer.getByLabel("CRM PIN").fill(PIN);
+  await closer.getByRole("button", { name: "Unlock" }).click();
+  await expect(closer.getByRole("link", { name: "Overview" }).first()).toBeVisible();
+  const res = await closer.request.get("/api/w/demo/crm/leads?view=mine");
+  const mine = ((await res.json()) as Mine).leads;
+  const back = mine.filter((l) => l.returned && l.agency?.name === AGENCY);
+  expect(back.map((l) => l.status).sort()).toEqual(expect.arrayContaining(["CALL_AGAIN", "UNABLE_TO_CONTACT"]));
+  const unable = back.find((l) => l.status === "UNABLE_TO_CONTACT")!;
+  await closer.goto(`/w/demo/crm/mine?lead=${unable.id}`);
+  await expect(closer.getByText("Returned to the closer").first()).toBeVisible();
+  await expect(closer.getByText(/Voicemail twice at the number on file/).first()).toBeVisible();
 });

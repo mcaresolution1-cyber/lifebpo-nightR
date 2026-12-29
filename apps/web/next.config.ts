@@ -9,7 +9,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Every TeamHub screen is per-user and must reflect permission changes immediately
+  // Every Nightrr screen is per-user and must reflect permission changes immediately
   // (deactivation, session reset), so pages render per request instead of Cache Components.
   cacheComponents: false,
   transpilePackages: ["@teamhub/core", "@teamhub/db", "@teamhub/realtime-bus"],

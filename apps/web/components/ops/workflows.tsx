@@ -29,6 +29,7 @@ import { useT } from "@/lib/i18n/client";
 import { msg } from "@/lib/i18n/core";
 import { Empty, PageHeader, Tabs, useZonedFormat } from "./common";
 import { Page } from "@/components/ui/page";
+import { NightrrLoader } from "@/components/brand";
 
 type View = "new" | "tasks" | "mine";
 type Answer = string | number | boolean | null;
@@ -104,7 +105,7 @@ function NewRequest({ slug, canManage, onSent }: { slug: string; canManage: bool
     queryFn: () => api<WorkflowTemplateDTO[]>(`/api/w/${slug}/workflows`),
   });
   const [picked, setPicked] = useState<WorkflowTemplateDTO | null>(null);
-  if (templates.isPending) return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
+  if (templates.isPending) return <NightrrLoader label={t("Loading")} className="py-16" />;
   if (!templates.data?.length)
     return (
       <Empty icon={ClipboardListIcon} description={t("An admin can add them under Admin → Workflows.")}>
@@ -334,7 +335,7 @@ function MyProcesses({ slug, timeZone, onOpen }: { slug: string; timeZone: strin
     queryKey: keys.ops(slug, "workflows", "mine"),
     queryFn: () => api<WorkflowRequestDTO[]>(`/api/w/${slug}/workflows/requests?view=mine`),
   });
-  if (mine.isPending) return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
+  if (mine.isPending) return <NightrrLoader label={t("Loading")} className="py-16" />;
   if (!mine.data?.length) return <Empty>{t("You have not sent any requests yet.")}</Empty>;
   return <RequestList items={mine.data} timeZone={timeZone} onOpen={onOpen} />;
 }

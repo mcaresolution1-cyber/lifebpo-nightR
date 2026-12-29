@@ -116,7 +116,7 @@ export function monitoringTerms(
   return {
     captured: [
       `A screenshot of the screen you share, every ${p.captureMinutes} minutes, only while you are clocked in and not on a break.`,
-      `Whether you are active or idle (no keyboard or mouse use for ${p.idleMinutes} minutes), counted per hour. Where your browser allows idle detection, this covers your whole computer; otherwise only activity in TeamHub counts.`,
+      `Whether you are active or idle (no keyboard or mouse use for ${p.idleMinutes} minutes), counted per hour. Where your browser allows idle detection, this covers your whole computer; otherwise only activity in Nightrr counts.`,
       "Whether your screen is being shared while you are clocked in.",
     ],
     notCaptured: [

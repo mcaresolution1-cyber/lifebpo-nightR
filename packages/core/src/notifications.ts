@@ -474,7 +474,7 @@ export async function runEmailDigests(
 ): Promise<{ sent: number }> {
   const now = opts.now ?? new Date();
   const appUrl = (opts.appUrl ?? process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
-  const appName = opts.appName ?? process.env.NEXT_PUBLIC_APP_NAME ?? "TeamHub";
+  const appName = opts.appName ?? "Nightrr";
   const due = await prisma.notificationPref.findMany({
     where: {
       emailDigest: { not: "OFF" },

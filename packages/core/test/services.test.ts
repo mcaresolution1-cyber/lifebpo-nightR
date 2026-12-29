@@ -6,6 +6,7 @@ import {
   changeMemberRole,
   createInvite,
   createWorkspace,
+  deleteWorkspace,
   findUsableInvite,
   hasPendingInviteFor,
   listMembers,
@@ -85,6 +86,18 @@ describe("workspaces and members", () => {
       code: "FORBIDDEN",
     });
     await expect(createWorkspace(owner.id, { name: "Second", slug: `second-${owner.id.slice(0, 6)}` })).resolves.toBeTruthy();
+  });
+
+  it("lets only the owner delete a workspace, confirmed by its URL; people keep their accounts", async () => {
+    const { ws, owner, ownerActor } = await makeWorkspace();
+    const { user: admin, actor: adminActor } = await addMember(ws.id, ws.slug, "ADMIN");
+    await expect(deleteWorkspace(adminActor, ws.slug)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(deleteWorkspace(ownerActor, "wrong-slug")).rejects.toMatchObject({ code: "INVALID" });
+    await expect(deleteWorkspace(ownerActor, ` ${ws.slug.toUpperCase()} `)).resolves.toEqual({ slug: ws.slug });
+    expect(await prisma.workspace.findUnique({ where: { id: ws.id } })).toBeNull();
+    expect(await prisma.workspaceMember.count({ where: { workspaceId: ws.id } })).toBe(0);
+    expect(await prisma.user.count({ where: { id: { in: [owner.id, admin.id] } } })).toBe(2);
+    await expect(loadActor(owner.id, ws.slug)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("deactivation blocks access immediately and reactivation restores it", async () => {

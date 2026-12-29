@@ -317,7 +317,7 @@ function ResetForm({
     <form onSubmit={onSubmit} className="grid gap-4">
       <p className="text-sm text-muted-foreground">
         {hasPassword
-          ? "Confirm it is you with the password you use to sign in to TeamHub, then choose a new 6-digit CRM PIN."
+          ? "Confirm it is you with the password you use to sign in to Nightrr, then choose a new 6-digit CRM PIN."
           : "Choose a new 6-digit CRM PIN."}{" "}
         This also locks the CRM on your other devices.
       </p>

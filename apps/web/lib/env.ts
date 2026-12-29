@@ -22,7 +22,7 @@ export const env = {
     return [new URL(this.appUrl).origin, ...extra];
   },
   get appName() {
-    return process.env.NEXT_PUBLIC_APP_NAME ?? "TeamHub";
+    return "Nightrr";
   },
   get authSecret() {
     return required("BETTER_AUTH_SECRET");
@@ -40,7 +40,7 @@ export const env = {
     return process.env.SMTP_URL || undefined;
   },
   get mailFrom() {
-    return process.env.MAIL_FROM ?? "TeamHub <no-reply@localhost>";
+    return process.env.MAIL_FROM ?? "Nightrr <no-reply@localhost>";
   },
 };
 

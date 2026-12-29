@@ -9,7 +9,7 @@ rtc:
 redis:
   address: redis:6379
 room:
-  # Close rooms nobody is in; TeamHub's worker ends the call record as well.
+  # Close rooms nobody is in; Nightrr's worker ends the call record as well.
   empty_timeout: 60
   departure_timeout: 20
 logging:

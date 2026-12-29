@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* TeamHub palette: deep teal brand, warm neutrals. */
+/* Nightrr palette: deep teal brand, warm neutrals. */
 :root {
   --radius: 0.625rem;
   --background: oklch(0.99 0.002 200);
@@ -428,4 +428,121 @@ html[dir="rtl"] kbd {
 }
 .call-float {
   animation: call-float 3.5s ease-out forwards;
+}
+
+/* Nightrr loader: the mark's headband draws in, its voice level moves and the amber light pulses. */
+.nr-animated .nr-band {
+  stroke-dasharray: 1;
+  animation: nr-draw 0.9s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+.nr-animated .nr-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nr-level 0.9s ease-in-out infinite;
+}
+.nr-animated .nr-bar-1 {
+  animation-delay: -0.3s;
+}
+.nr-animated .nr-bar-3 {
+  animation-delay: -0.6s;
+}
+.nr-animated .nr-live {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nr-live 1.4s ease-in-out infinite;
+}
+.nightrr-wave {
+  display: none;
+}
+[data-portal] .nr-brand-only {
+  display: none;
+}
+[data-portal] .nightrr-wave {
+  display: flex;
+}
+.nightrr-wave i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  animation: nr-level 0.9s ease-in-out infinite;
+}
+.nightrr-wave i:nth-child(2n) {
+  animation-delay: -0.3s;
+}
+.nightrr-wave i:nth-child(3n) {
+  animation-delay: -0.6s;
+}
+.nr-splash-mark {
+  animation: nr-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  filter: drop-shadow(0 12px 24px rgb(15 118 110 / 0.35));
+}
+.nr-splash-word {
+  animation: nr-rise 0.5s 0.25s ease-out both;
+}
+.nr-splash-leave {
+  animation: nr-fade 0.45s ease-in forwards;
+}
+@keyframes nr-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes nr-level {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@keyframes nr-live {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.7);
+    opacity: 0.6;
+  }
+}
+@keyframes nr-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes nr-rise {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes nr-fade {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nr-animated *,
+  .nightrr-wave i,
+  .nr-splash-mark,
+  .nr-splash-word {
+    animation: none !important;
+  }
 }

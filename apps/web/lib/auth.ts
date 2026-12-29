@@ -91,7 +91,7 @@ export const auth = betterAuth({
             return { data: { ...user, email } };
           }
           throw new APIError("FORBIDDEN", {
-            message: "TeamHub is invite-only. Ask your manager or admin for an invite.",
+            message: "Nightrr is invite-only. Ask your manager or admin for an invite.",
           });
         },
       },

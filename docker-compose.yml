@@ -1,4 +1,4 @@
-# TeamHub self-hosted stack: Caddy (entry point), web app, realtime socket service, file worker,
+# Nightrr self-hosted stack: Caddy (entry point), web app, realtime socket service, file worker,
 # PostgreSQL, Redis, ClamAV (virus scanning) and Mailpit for local email. Works on x86-64 and ARM64 servers.
 # A later phase adds LiveKit.
 #

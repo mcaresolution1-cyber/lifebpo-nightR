@@ -71,7 +71,7 @@ let token: { value: string; expires: number } | null = null;
 
 /**
  * Lets people pick files from their Google Drive and share links to them. Access is per file
- * (drive.file scope) and stays in the browser; TeamHub stores only the links that are sent.
+ * (drive.file scope) and stays in the browser; Nightrr stores only the links that are sent.
  */
 export function DrivePickerButton({
   config,

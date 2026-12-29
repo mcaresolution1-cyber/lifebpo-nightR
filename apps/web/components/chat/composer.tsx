@@ -230,7 +230,7 @@ export function Composer({
     return <div className="border-t px-4 py-3 text-center text-sm text-muted-foreground">{disabledReason}</div>;
   }
 
-  const quotedName = quote ? (quote.senderId ? (names[quote.senderId] ?? t("Former member")) : "TeamHub") : "";
+  const quotedName = quote ? (quote.senderId ? (names[quote.senderId] ?? t("Former member")) : "Nightrr") : "";
 
   return (
     <div

@@ -17,6 +17,7 @@ import { keys } from "@/lib/chat/keys";
 import { cn } from "@/lib/utils";
 import { crmApi } from "./crm-api";
 import { dateTime, StatusBadge } from "./lead-ui";
+import { NightrrLoader } from "@/components/brand";
 
 type People = {
   writers: { userId: string; name: string; agencyId?: string | null }[];
@@ -89,7 +90,7 @@ export function LeadDrawer({ slug, id, onClose }: { slug: string; id: string; on
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {q.isLoading ? <p className="p-4 text-sm text-muted-foreground">Loading…</p> : null}
+        {q.isLoading ? <NightrrLoader className="py-16" /> : null}
         {q.error ? <p className="p-4 text-sm text-destructive">{q.error.message}</p> : null}
         {d ? (
           <div className="grid gap-5 p-4">

@@ -64,7 +64,7 @@ const server = http.createServer((req, res) => {
   });
   upstream.on("error", () => {
     if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
-    res.end("TeamHub is still starting. Reload in a moment.");
+    res.end("Nightrr is still starting. Reload in a moment.");
   });
   req.pipe(upstream);
 });

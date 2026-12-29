@@ -1,4 +1,4 @@
-// TeamHub database schema. Phase 1: identity, workspaces, roles, teams, invites, audit.
+// Nightrr database schema. Phase 1: identity, workspaces, roles, teams, invites, audit.
 
 generator client {
   provider     = "prisma-client"
@@ -289,7 +289,7 @@ model PermissionGrant {
 model AuditLog {
   id          String     @id @default(uuid(7)) @db.Uuid
   workspaceId String?    @db.Uuid
-  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   actorId     String?
   actor       User?      @relation(fields: [actorId], references: [id], onDelete: Restrict)
   action      String
@@ -1040,7 +1040,7 @@ model MonitorStatus {
   lastTickAt  DateTime
   idle        Boolean   @default(false)
   sharing     Boolean   @default(false)
-  /// "system" when the browser's idle detection is allowed, "page" when only activity in TeamHub counts.
+  /// "system" when the browser's idle detection is allowed, "page" when only activity in Nightrr counts.
   idleSource  String    @default("page")
 
   @@id([workspaceId, userId])
@@ -1257,7 +1257,7 @@ model Bot {
   tokenHash     String?  @unique
   tokenHint     String?
   outgoingUrl   String?
-  /// HMAC key for X-TeamHub-Signature on outgoing requests (needed in clear to sign).
+  /// HMAC key for X-Nightrr-Signature on outgoing requests (needed in clear to sign).
   signingSecret String
   /// Events sent to the outgoing URL, e.g. "message.created".
   events        String[] @default([])

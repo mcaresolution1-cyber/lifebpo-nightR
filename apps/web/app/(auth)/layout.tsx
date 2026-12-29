@@ -1,7 +1,8 @@
 import { agencyBySlug } from "@teamhub/core";
 import { cookies, headers } from "next/headers";
 import type { CSSProperties, ReactNode } from "react";
-import { APP_NAME, BrandMark } from "@/components/brand";
+import { BrandLockup } from "@/components/brand";
+import { Splash } from "@/components/shell/splash";
 import { initials } from "@/lib/utils";
 
 /**
@@ -22,6 +23,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
           : undefined
       }
     >
+      {brand ? null : <Splash />}
       {brand ? (
         <div className="grid justify-items-center gap-2 text-center" data-testid="portal-brand">
           <div className="flex items-center gap-2 text-xl font-semibold">
@@ -37,10 +39,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
           {brand.tagline ? <p className="text-sm text-muted-foreground">{brand.tagline}</p> : null}
         </div>
       ) : (
-        <div className="flex items-center gap-2 text-xl font-semibold">
-          <BrandMark />
-          <span>{APP_NAME}</span>
-        </div>
+        <BrandLockup />
       )}
       <div className="w-full max-w-sm">{children}</div>
       {brand && asked ? (

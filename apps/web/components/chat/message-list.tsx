@@ -293,7 +293,7 @@ export function MessageList({
               ) : null}
               <MessageItem
                 m={m}
-                senderName={person?.name ?? (m.senderId ? t("Former member") : "TeamHub")}
+                senderName={person?.name ?? (m.senderId ? t("Former member") : "Nightrr")}
                 senderImage={person?.image ?? null}
                 senderRole={person?.role}
                 compact={compact}

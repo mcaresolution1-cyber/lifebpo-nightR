@@ -15,7 +15,7 @@ export default async function EmailAdminPage({ params }: { params: Promise<{ slu
   return (
     <AdminPage
       title="Email"
-      description="The mail server TeamHub sends from: invites, password resets, attendance violation notices, HR emails, shift reminders and digests."
+      description="The mail server Nightrr sends from: invites, password resets, attendance violation notices, HR emails, shift reminders and digests."
     >
       <EmailSettings key={settings.updatedAt ?? "new"} slug={slug} initial={settings} log={log} />
     </AdminPage>

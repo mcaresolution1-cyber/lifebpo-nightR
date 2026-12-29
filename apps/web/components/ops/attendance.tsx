@@ -45,6 +45,7 @@ import { clockToMinutes, Empty, minutesToClock, type Option, PageHeader, Tabs, u
 import { Page } from "@/components/ui/page";
 import { useSearchParams } from "next/navigation";
 import { MonitoringSettings, MyActivity, TeamActivity } from "./monitoring";
+import { NightrrLoader } from "@/components/brand";
 
 const FLAG_LABEL: Record<BoardRowDTO["flags"][number], string> = {
   late: msg("Late"),
@@ -128,7 +129,7 @@ export function AttendancePage({
         me.data ? (
           <TeamActivity slug={slug} teams={teams} timeZone={me.data.timeZone} />
         ) : (
-          <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+          <NightrrLoader label={t("Loading")} className="py-16" />
         )
       ) : null}
       {tab === "monitoring" ? <MonitoringSettings slug={slug} canEditBreaks={canEditShifts} /> : null}
@@ -176,7 +177,7 @@ function MyShift({ slug }: { slug: string }) {
     onError: (e) => toast.error((e as Error).message),
   });
   const f = useZonedFormat(me.data?.timeZone ?? "UTC");
-  if (!me.data) return <p className="text-sm text-muted-foreground">{t("Loading…")}</p>;
+  if (!me.data) return <NightrrLoader label={t("Loading")} className="py-16" />;
   const { shift, attendance: a, breakAllowance, breakTypes } = me.data;
   const checkedIn = !!a && !a.checkOutAt;
   const onBreak = checkedIn && !!a.onBreakSince;
