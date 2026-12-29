@@ -88,7 +88,7 @@ export function HrEmail({
       {!ready ? (
         <p role="alert" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
           <MailXIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-          Email is not set up yet. An Owner or Admin sets the mail server in Admin console → Email.
+          Email is not set up yet. A Super Admin or Admin sets the mail server in Admin console → Email.
         </p>
       ) : null}
       <Card>

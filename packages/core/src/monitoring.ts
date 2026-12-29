@@ -85,7 +85,7 @@ export function lockedMonitoringRoles(actor: Actor): Role[] {
 /**
  * Who sets the policy comes from the permission matrix (monitoring.manage: Owner, Admin and HR by default). HR
  * configures it for the roles below Admin; whether Admins (or HR) are monitored, and whether Admins may open
- * screenshots, stay with the Owner and Admins. Any change people agreed to asks everyone again.
+ * screenshots, stay with Super Admins and Admins. Any change people agreed to asks everyone again.
  */
 export async function updateMonitoringPolicy(actor: Actor, input: unknown): Promise<MonitoringPolicyDTO> {
   if (!can(actor, "monitoring.manage")) throw forbidden("You cannot change the monitoring policy.");
@@ -97,9 +97,9 @@ export async function updateMonitoringPolicy(actor: Actor, input: unknown): Prom
   const d = p.data;
   for (const role of lockedMonitoringRoles(actor))
     if (d.monitoredRoles.includes(role as never) !== before.monitoredRoles.includes(role))
-      throw forbidden("Only an Owner or Admin can change whether Admins or HR are monitored.");
+      throw forbidden("Only a Super Admin or Admin can change whether Admins or HR are monitored.");
   if (!isProtectedRole(actor.role) && d.rawAccessAdmins !== before.rawAccessAdmins)
-    throw forbidden("Only an Owner or Admin can change whether Admins may open screenshots.");
+    throw forbidden("Only a Super Admin or Admin can change whether Admins may open screenshots.");
   const termsChanged =
     d.captureMinutes !== before.captureMinutes ||
     d.idleMinutes !== before.idleMinutes ||

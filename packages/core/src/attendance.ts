@@ -220,11 +220,11 @@ function assertManagesAll(actor: Actor) {
   if (scopeOf(actor, "attendance.manage") !== "all") throw forbidden("Only workspace-wide attendance managers can edit shifts.");
 }
 
-export const PROTECTED_SHIFT_MESSAGE = "Only an Owner or Admin can change an Owner's or Admin's shifts.";
+export const PROTECTED_SHIFT_MESSAGE = "Only a Super Admin or Admin can change a Super Admin's or Admin's shifts.";
 
 /**
  * Owner and Admin shifts stay theirs: anyone else (HR, a Head of Department...) may not edit or archive a shift
- * that an Owner or Admin is rostered on from today onwards.
+ * that a Super Admin or Admin is rostered on from today onwards.
  */
 async function assertShiftNotProtected(actor: Actor, shiftId: string) {
   if (isProtectedRole(actor.role)) return;
@@ -551,7 +551,7 @@ export async function setAttendanceNote(actor: Actor, id: string, note: unknown)
   changed(actor.workspaceId);
 }
 
-/** Whether the actor manages this person's attendance (their scope, never an Owner or Admin unless they are one). */
+/** Whether the actor manages this person's attendance (their scope, never a Super Admin or Admin unless they are one). */
 export async function managesPerson(actor: Actor, userId: string): Promise<boolean> {
   const scope = scopeOf(actor, "attendance.manage");
   if (scope === "none" || scope === "self" || scope === "assigned") return false;

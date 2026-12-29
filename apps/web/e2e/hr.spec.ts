@@ -56,7 +56,7 @@ test("HR runs attendance and monitoring for the line, not for Owners, Admins, CR
     data: { userIds: [await userId(admin.request)], shiftId: null, from: karachiToday(), to: karachiToday() },
   });
   expect(denied.status()).toBe(403);
-  expect(((await denied.json()) as { error: string }).error).toMatch(/Owner or Admin/);
+  expect(((await denied.json()) as { error: string }).error).toMatch(/Super Admin or Admin/);
 
   // No admin console sections (permissions, security, audit) and no CRM without a key.
   expect((await hr.request.get("/api/w/demo/admin/permissions")).status()).toBeGreaterThanOrEqual(400);

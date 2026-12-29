@@ -65,7 +65,7 @@ test("the permission matrix changes what a role can do", async ({ page }) => {
   await box.click();
   await expect(box).toBeChecked();
   await expect(page.getByRole("button", { name: "Reset Agent: Use @all to the default" })).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "Owner: Edit the permission matrix" })).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "Super Admin: Edit the permission matrix" })).toBeDisabled();
   await page.getByRole("button", { name: "Reset Agent: Use @all to the default" }).click();
   await expect(box).not.toBeChecked();
 

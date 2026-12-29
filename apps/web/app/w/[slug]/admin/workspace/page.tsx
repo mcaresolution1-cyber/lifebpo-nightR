@@ -16,7 +16,7 @@ export default async function WorkspaceAdminPage({ params }: { params: Promise<{
     select: { name: true, slug: true, _count: { select: { members: true } } },
   });
   return (
-    <AdminPage title="Workspace" description="Settings only the workspace owner can change.">
+    <AdminPage title="Workspace" description="Settings only a Super Admin can change.">
       <DeleteWorkspace slug={ws.slug} name={ws.name} members={ws._count.members} />
     </AdminPage>
   );

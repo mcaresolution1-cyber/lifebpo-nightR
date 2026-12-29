@@ -1092,11 +1092,11 @@ function PolicyEditor({ slug }: { slug: string }) {
           }}
         >
           {!canEdit ? (
-            <p className="text-sm text-muted-foreground">{t("Only the workspace owner can change the policy.")}</p>
+            <p className="text-sm text-muted-foreground">{t("Only a Super Admin can change the policy.")}</p>
           ) : locked.size ? (
             <p className="text-sm text-muted-foreground">
               {t(
-                "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by the Owner or an Admin.",
+                "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by a Super Admin or an Admin.",
               )}
             </p>
           ) : null}
@@ -1162,7 +1162,7 @@ function PolicyEditor({ slug }: { slug: string }) {
             </div>
             <fieldset className="grid gap-1">
               <legend className="mb-1 text-sm font-medium">{t("Who may open screenshots, with a stated reason")}</legend>
-              <p className="text-xs text-muted-foreground">{t("The owner always can. Every view is shown to the person.")}</p>
+              <p className="text-xs text-muted-foreground">{t("A Super Admin always can. Every view is shown to the person.")}</p>
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"

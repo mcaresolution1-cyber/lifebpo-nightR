@@ -38,7 +38,38 @@ export const ROLE_STYLE: Record<Role, { tone: Tone; icon: LucideIcon }> = {
   GUEST: { tone: "neutral", icon: UserRoundIcon },
 };
 
+/**
+ * Super Admins (the OWNER role) are never labelled in words beside their name: they get a gold crown only. The role
+ * name stays available to screen readers and as a tooltip.
+ */
+export function SuperAdminCrown({
+  label,
+  className,
+  size = "size-4",
+  testId,
+}: {
+  label: React.ReactNode;
+  className?: string;
+  size?: string;
+  testId?: string;
+}) {
+  const text = typeof label === "string" ? label : "Super Admin";
+  return (
+    <span
+      role="img"
+      aria-label={text}
+      title={text}
+      data-testid={testId}
+      data-role="OWNER"
+      className={cn("inline-flex shrink-0 items-center text-amber-500 dark:text-amber-400", className)}
+    >
+      <CrownIcon className={cn(size, "fill-current")} strokeWidth={2} aria-hidden />
+    </span>
+  );
+}
+
 export function RolePill({ role, children, ...props }: { role: Role; children: React.ReactNode } & React.ComponentProps<"span">) {
+  if (role === "OWNER") return <SuperAdminCrown label={children} className={props.className} />;
   const s = ROLE_STYLE[role];
   return (
     <StatusPill tone={s.tone} icon={s.icon} {...props}>
@@ -80,6 +111,7 @@ export function RoleMark({ role, label, className }: { role: Role; label: string
 
 /** The compact role tag shown beside a name in chat: same icon and colour as everywhere else. */
 export function RoleTag({ role, children, className }: { role: Role; children: React.ReactNode; className?: string }) {
+  if (role === "OWNER") return <SuperAdminCrown label={children} className={className} size="size-3.5" testId="role-tag" />;
   const s = ROLE_STYLE[role];
   return (
     <StatusPill

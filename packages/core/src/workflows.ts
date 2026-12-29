@@ -111,7 +111,7 @@ async function stepLabels(steps: WorkflowStep[]): Promise<string[]> {
   return steps.map((s) => {
     if (s.name) return s.name;
     if (s.kind === "person") return names.get(s.userId) ?? "A former member";
-    if (s.kind === "role") return s.role === "OWNER" ? "Owner" : `${ROLE_LABEL[s.role]} or above`;
+    if (s.kind === "role") return s.role === "OWNER" ? "Super Admin" : `${ROLE_LABEL[s.role]} or above`;
     if (s.kind === "duty") return DUTY_LABEL[s.duty];
     return s.teamKind === "DEPARTMENT"
       ? "Head of the requester's department"
@@ -272,7 +272,7 @@ export const STARTER_WORKFLOWS: z.input<typeof templateInput>[] = [
     ],
     steps: [
       { kind: "team_lead", teamKind: "DEPARTMENT", name: "Head of department" },
-      { kind: "role", role: "OWNER", name: "Owner" },
+      { kind: "role", role: "OWNER", name: "Super Admin" },
     ],
   },
 ];
@@ -411,11 +411,11 @@ function sourceNote(source: ApproverSource, step: WorkflowStep): string | undefi
     return step.kind === "role"
       ? undefined
       : step.kind === "duty"
-        ? `Nobody holds the ${DUTY_LABEL[step.duty]} duty yet, so an Owner or Admin decides this step.`
+        ? `Nobody holds the ${DUTY_LABEL[step.duty]} duty yet, so a Super Admin or Admin decides this step.`
         : step.kind === "team_lead"
-          ? "No team lead is set for the requester yet, so an Owner or Admin decides this step."
-          : "That approver is no longer here, so an Owner or Admin decides this step.";
-  if (source === "owner_self") return "Nobody else can decide this step, so the Owner who sent it decides it.";
+          ? "No team lead is set for the requester yet, so a Super Admin or Admin decides this step."
+          : "That approver is no longer here, so a Super Admin or Admin decides this step.";
+  if (source === "owner_self") return "Nobody else can decide this step, so the Super Admin who sent it decides it.";
   return undefined;
 }
 

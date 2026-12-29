@@ -81,3 +81,16 @@ test("only the owner can delete a workspace, after typing its URL", async ({ bro
   const admin = await userPage(browser, "admin1@acme.test");
   expect((await admin.goto("/w/demo/admin/workspace"))?.status()).toBe(404);
 });
+
+test("Super Admins show a crown, never a role name, beside their name", async ({ browser }) => {
+  const agent = await userPage(browser, "agent1@acme.test");
+  await agent.getByRole("button", { name: "Directory" }).click();
+  const directory = agent.getByRole("complementary", { name: "Directory" });
+  await directory.getByLabel("Search people").fill("owner1@");
+  const row = directory.locator("li").filter({ hasText: "owner1@acme.test" }).first();
+  await expect(row.getByRole("img", { name: "Super Admin" })).toBeVisible();
+  await expect(row.getByText(/Owner|Super Admin/)).toHaveCount(0);
+  // Other roles keep their name.
+  await directory.getByLabel("Search people").fill("agent2@");
+  await expect(directory.locator("li").filter({ hasText: "agent2@acme.test" }).first()).toContainText("Agent");
+});

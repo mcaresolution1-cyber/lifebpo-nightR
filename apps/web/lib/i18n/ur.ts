@@ -65,7 +65,7 @@ export const ur: Record<string, string> = {
   "Manage members and invites": "اراکین اور دعوت ناموں کا انتظام",
 
   // ── roles ──
-  Owner: "مالک",
+  "Super Admin": "سپر ایڈمن",
   Admin: "ایڈمن",
   "Head of Department": "شعبے کے سربراہ",
   Manager: "مینیجر",
@@ -372,11 +372,11 @@ export const ur: Record<string, string> = {
   "{app} accepts company email addresses only, and accounts are created from invite links. If your invite expired, ask your manager or an admin to send a new one. Use “Forgot password?” on the sign-in page to reset your password; resetting signs you out on every other device.":
     "{app} صرف کمپنی کے ای میل پتے قبول کرتا ہے، اور اکاؤنٹ دعوتی لنک سے بنتے ہیں۔ اگر آپ کی دعوت کی مدت ختم ہو گئی ہو تو اپنے مینیجر یا ایڈمن سے نئی بھیجنے کو کہیں۔ پاس ورڈ ری سیٹ کرنے کے لیے سائن اِن صفحے پر “پاس ورڈ بھول گئے؟” استعمال کریں؛ ری سیٹ کرنے سے آپ باقی تمام آلات سے سائن آؤٹ ہو جائیں گے۔",
   Roles: "کردار",
-  "Roles (Owner, Admin, Head of Department, Manager, Team Lead, Agent, Guest) decide what you can do. Job titles such as Closer or Verifier are labels only and do not change permissions.":
-    "کردار (مالک، ایڈمن، شعبے کے سربراہ، مینیجر، ٹیم لیڈ، ایجنٹ، مہمان) طے کرتے ہیں کہ آپ کیا کر سکتے ہیں۔ Closer یا Verifier جیسے عہدے صرف لیبل ہیں اور اجازتیں نہیں بدلتے۔",
+  "Roles (Super Admin, Admin, Head of Department, Manager, Team Lead, Agent, Guest) decide what you can do. Job titles such as Closer or Verifier are labels only and do not change permissions.":
+    "کردار (سپر ایڈمن، ایڈمن، شعبے کے سربراہ، مینیجر، ٹیم لیڈ، ایجنٹ، مہمان) طے کرتے ہیں کہ آپ کیا کر سکتے ہیں۔ Closer یا Verifier جیسے عہدے صرف لیبل ہیں اور اجازتیں نہیں بدلتے۔",
   "Inviting people": "لوگوں کو مدعو کرنا",
-  "Owners, Admins, Heads of Department and Managers can invite colleagues to roles below their own. Invite links expire after 7 days and can be revoked from Members and invites.":
-    "مالکان، ایڈمن، شعبوں کے سربراہ اور مینیجر ساتھیوں کو اپنے سے نچلے کرداروں پر مدعو کر سکتے ہیں۔ دعوتی لنک 7 دن بعد ختم ہو جاتے ہیں اور 'اراکین اور دعوت نامے' سے منسوخ کیے جا سکتے ہیں۔",
+  "Super Admins, Admins, Heads of Department and Managers can invite colleagues to roles below their own. Invite links expire after 7 days and can be revoked from Members and invites.":
+    "سپر ایڈمن، ایڈمن، شعبوں کے سربراہ اور مینیجر ساتھیوں کو اپنے سے نچلے کرداروں پر مدعو کر سکتے ہیں۔ دعوتی لنک 7 دن بعد ختم ہو جاتے ہیں اور 'اراکین اور دعوت نامے' سے منسوخ کیے جا سکتے ہیں۔",
   "Choose sounds, desktop and push alerts, a Do Not Disturb schedule and email digests in Profile and preferences. Use the bell in a chat's header to mute it or hear only about mentions. Pause everything for a while from the menu under your name.":
     "'پروفائل اور ترجیحات' میں آوازیں، ڈیسک ٹاپ اور پُش الرٹس، 'پریشان نہ کریں' شیڈول اور ای میل خلاصے منتخب کریں۔ کسی چیٹ کو خاموش کرنے یا صرف ذکر پر اطلاع کے لیے اس کے اوپر گھنٹی استعمال کریں۔ کچھ دیر کے لیے سب کچھ موقوف کرنے کو اپنے نام کے نیچے والا مینو استعمال کریں۔",
   "Notification settings": "اطلاعات کی ترتیبات",
@@ -923,14 +923,15 @@ export const ur: Record<string, string> = {
   Admins: "ایڈمنز",
   "Monitoring policy saved.": "نگرانی کی پالیسی محفوظ ہو گئی۔",
   "Monitoring policy": "نگرانی کی پالیسی",
-  "Only the workspace owner can change the policy.": "صرف ورک اسپیس کا مالک پالیسی بدل سکتا ہے۔",
+  "Only a Super Admin can change the policy.": "صرف سپر ایڈمن پالیسی بدل سکتا ہے۔",
   "Monitoring is on": "نگرانی آن ہے",
   "Who is monitored (all locations)": "کس کی نگرانی ہوتی ہے (تمام مقامات)",
   "Screenshot every (minutes)": "اسکرین شاٹ ہر (منٹ)",
   "Idle after (minutes)": "غیر فعال کے بعد (منٹ)",
   "Keep screenshots (days)": "اسکرین شاٹس رکھیں (دن)",
   "Who may open screenshots, with a stated reason": "بتائی گئی وجہ کے ساتھ اسکرین شاٹس کون کھول سکتا ہے",
-  "The owner always can. Every view is shown to the person.": "مالک ہمیشہ کھول سکتا ہے۔ ہر بار متعلقہ شخص کو دکھایا جاتا ہے۔",
+  "A Super Admin always can. Every view is shown to the person.":
+    "سپر ایڈمن ہمیشہ کھول سکتا ہے۔ ہر بار متعلقہ شخص کو دکھایا جاتا ہے۔",
   "Team leads and managers (for their own people)": "ٹیم لیڈز اور مینیجرز (اپنے لوگوں کے لیے)",
   "Changing what is captured, how long it is kept or who may open it asks everyone to agree again. Terms version {v}.":
     "جو ریکارڈ ہوتا ہے، کتنی دیر رکھا جاتا ہے یا کون کھول سکتا ہے، اسے بدلنے پر سب سے دوبارہ رضامندی لی جاتی ہے۔ شرائط ورژن {v}۔",
@@ -1016,8 +1017,8 @@ export const ur: Record<string, string> = {
   "Post-shift lock": "شفٹ کے بعد لاک",
   "Everyone on a shift right now has checked in.": "اس وقت شفٹ پر موجود سب نے چیک ان کر لیا ہے۔",
   HR: "HR",
-  "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by the Owner or an Admin.":
-    "ایڈمنز اور HR کی نگرانی، اور ایڈمنز اسکرین شاٹس کھول سکتے ہیں یا نہیں، یہ مالک یا ایڈمن طے کرتے ہیں۔",
+  "Whether Admins and HR are monitored, and whether Admins may open screenshots, is set by a Super Admin or an Admin.":
+    "ایڈمنز اور HR کی نگرانی، اور ایڈمنز اسکرین شاٹس کھول سکتے ہیں یا نہیں، یہ سپر ایڈمن یا ایڈمن طے کرتے ہیں۔",
   "{name} raised their hand": "{name} نے ہاتھ اٹھایا",
   "People in the call": "کال میں موجود لوگ",
   "{n} raised": "{n} نے ہاتھ اٹھایا",

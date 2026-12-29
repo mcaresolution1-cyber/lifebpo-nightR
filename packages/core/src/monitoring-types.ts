@@ -109,7 +109,7 @@ export function monitoringTerms(
   p: Pick<MonitoringPolicyDTO, "captureMinutes" | "idleMinutes" | "retentionDays" | "rawAccessLeads" | "rawAccessAdmins">,
 ) {
   const viewers = [
-    "the workspace owner",
+    "a Super Admin",
     ...(p.rawAccessAdmins ? ["admins"] : []),
     ...(p.rawAccessLeads ? ["your team lead or manager"] : []),
   ];

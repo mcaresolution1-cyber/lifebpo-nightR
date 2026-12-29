@@ -89,7 +89,7 @@ export async function renameWorkspace(actor: Actor, name: string) {
  * accounts stay, so they keep any other workspace they belong to. Stored files are removed after the database rows.
  */
 export async function deleteWorkspace(actor: Actor, confirmSlug: string) {
-  if (actor.role !== "OWNER") throw forbidden("Only the workspace owner can delete the workspace.");
+  if (actor.role !== "OWNER") throw forbidden("Only a Super Admin can delete the workspace.");
   const ws = await prisma.workspace.findUnique({
     where: { id: actor.workspaceId },
     select: { id: true, slug: true, name: true },

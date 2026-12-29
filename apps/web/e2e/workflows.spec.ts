@@ -57,7 +57,7 @@ test("a starter workflow nobody is assigned to goes to the Owner, then to the IT
   await agent.getByRole("button", { name: "Send request" }).click();
   const sent = agent.getByRole("dialog");
   await expect(sent).toContainText("In progress");
-  await expect(sent).toContainText("Nobody holds the IT duty yet, so an Owner or Admin decides this step.");
+  await expect(sent).toContainText("Nobody holds the IT duty yet, so a Super Admin or Admin decides this step.");
   const ref = /R-\d+/.exec((await sent.textContent()) ?? "")![0];
   await agent.keyboard.press("Escape");
 

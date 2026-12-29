@@ -42,6 +42,8 @@ import { useT } from "@/lib/i18n/client";
 import { useStatusOf } from "@/lib/notify/status";
 import { useShortcutsHelp } from "./shortcuts";
 import type { ShellUser } from "./types";
+import { ROLE_LABEL } from "@teamhub/core/permissions";
+import { SuperAdminCrown } from "@/components/ui/status";
 
 /** Paused notifications: a time in the future, or null. */
 export function pausedUntil(p: NotificationPrefsDTO | undefined, now = Date.now()): Date | null {
@@ -125,7 +127,11 @@ export function UserMenu({
                 <BellOffIcon className="size-3 shrink-0 text-muted-foreground" aria-label={t("Notifications paused")} />
               ) : null}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">{t(roleLabel)}</span>
+            {roleLabel === ROLE_LABEL.OWNER ? (
+              <SuperAdminCrown label={t(roleLabel)} size="size-3.5" className="mt-0.5" />
+            ) : (
+              <span className="block truncate text-xs text-muted-foreground">{t(roleLabel)}</span>
+            )}
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64">

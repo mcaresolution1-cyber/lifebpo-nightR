@@ -92,7 +92,7 @@ export function SecuritySettings({ slug, initial, canRetention }: { slug: string
           <CardTitle>Approved networks</CardTitle>
           <CardDescription>
             Only people connecting from these addresses can use the workspace (for example your office&apos;s public IP or VPN
-            range). Leave empty to allow any network. The Owner can always get in, so a wrong list can be fixed.
+            range). Leave empty to allow any network. A Super Admin can always get in, so a wrong list can be fixed.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-2">

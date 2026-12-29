@@ -171,7 +171,7 @@ describe("approvals", () => {
     });
     // otherAgent is in no team, so there is no team lead: the Owner and Admins decide instead.
     const r = await submitWorkflowRequest(otherAgent.actor, t.id, { note: "hi" });
-    expect(r.steps[0]!.note).toMatch(/No team lead.*Owner or Admin/);
+    expect(r.steps[0]!.note).toMatch(/No team lead.*Super Admin or Admin/);
     expect((await myWorkflowTasks(admin.actor)).map((x) => x.id)).toContain(r.id);
     expect((await myWorkflowTasks(ownerActor)).map((x) => x.id)).toContain(r.id);
     expect((await decideWorkflowRequest(admin.actor, r.id, { decision: "approve" })).status).toBe("APPROVED");
@@ -203,7 +203,7 @@ describe("starter workflows in a brand-new workspace (QA 10 Dec)", () => {
     expect(await addStarterWorkflows(ownerActor)).toBe(4);
     for (const form of await listWorkflowTemplates(ownerActor)) {
       const r = await submitWorkflowRequest(ownerActor, form.id, answers[form.name]);
-      expect(r.steps[0]!.note).toMatch(/Owner who sent it decides/);
+      expect(r.steps[0]!.note).toMatch(/Super Admin who sent it decides/);
       expect((await myWorkflowTasks(ownerActor)).map((x) => x.id)).toContain(r.id);
       let cur = r;
       while (cur.status === "PENDING") cur = await decideWorkflowRequest(ownerActor, r.id, { decision: "approve" });
