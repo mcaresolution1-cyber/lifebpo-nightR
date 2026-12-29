@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { signIn, userPage } from "./helpers";
 
 test("agents cannot invite or open the admin page", async ({ page }) => {
   await signIn(page, "agent1@acme.test");
@@ -56,4 +56,28 @@ test("sign out everywhere ends the member's sessions", async ({ page, browser })
   await expect(agentPage).toHaveURL(/\/login/);
   await agentPage.goto("/w/demo");
   await expect(agentPage).toHaveURL(/\/login/);
+});
+
+test("only the owner can delete a workspace, after typing its URL", async ({ browser }) => {
+  const owner = await userPage(browser, "owner1@acme.test");
+  // A fresh workspace to delete, so the demo stays intact.
+  const slug = `del-${Date.now().toString(36)}`;
+  await owner.goto("/new-workspace");
+  await owner.getByLabel("Workspace name").fill("Throwaway");
+  await owner.getByLabel("Workspace URL").fill(slug);
+  await owner.getByRole("button", { name: /Create/ }).click();
+  await expect(owner).toHaveURL(new RegExp(`/w/${slug}`));
+
+  await owner.goto(`/w/${slug}/admin/workspace`);
+  await owner.getByRole("button", { name: "Delete workspace…" }).click();
+  const confirm = owner.getByRole("button", { name: "Delete forever" });
+  await expect(confirm).toBeDisabled();
+  await owner.getByLabel("Workspace URL").fill(slug);
+  await confirm.click();
+  await expect(owner).not.toHaveURL(new RegExp(`/w/${slug}`));
+  expect((await owner.goto(`/w/${slug}`))?.status()).toBe(404);
+
+  // Admins do not get the page.
+  const admin = await userPage(browser, "admin1@acme.test");
+  expect((await admin.goto("/w/demo/admin/workspace"))?.status()).toBe(404);
 });

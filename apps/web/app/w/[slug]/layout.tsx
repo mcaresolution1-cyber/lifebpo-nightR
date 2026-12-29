@@ -24,6 +24,7 @@ import { ChatProvider } from "@/lib/chat/realtime-provider";
 import { MonitoringProvider } from "@/components/ops/monitoring";
 import { ShiftGate } from "@/components/shell/shift-gate";
 import { requireActor, requireUser } from "@/lib/session";
+import { Splash } from "@/components/shell/splash";
 
 /** A partner agency's people see the agency's name in the browser tab, not the company's. */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -77,6 +78,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
       assistant={assistant}
       drivePicker={g.apiKey && g.clientId && g.appId ? { apiKey: g.apiKey, clientId: g.clientId, appId: g.appId } : null}
     >
+      {brand ? null : <Splash />}
       <ShiftGate slug={slug} timeZone={timeZone} initial={gate}>
         <MonitoringProvider slug={slug}>
           <AppShell
@@ -114,7 +116,10 @@ export default async function WorkspaceLayout({ children, params }: { children: 
             timeZone={timeZone}
             portal={brand ? { name: brand.name, color: brand.color } : null}
           >
-            {children}
+            {/* data-portal: loaders inside an agency's portal show no company branding. */}
+            <div className="contents" data-portal={brand ? "" : undefined}>
+              {children}
+            </div>
           </AppShell>
         </MonitoringProvider>
       </ShiftGate>

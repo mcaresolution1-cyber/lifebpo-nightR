@@ -1,4 +1,4 @@
-/* TeamHub service worker: background push notifications and an offline page.
+/* Nightrr service worker: background push notifications and an offline page.
    Chat data is never cached here; the app loads it live over the network. */
 const OFFLINE_CACHE = "teamhub-offline-v1";
 const OFFLINE_URL = "/offline.html";
@@ -35,7 +35,7 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: "TeamHub", body: event.data ? event.data.text() : "" };
+    data = { title: "Nightrr", body: event.data ? event.data.text() : "" };
   }
   const title = data.title || "New message";
   event.waitUntil(

@@ -55,7 +55,7 @@ const quoteName = (name: string) => `"${name.replace(/["\\\r\n]/g, "")}"`;
 /** The configured sender with another display name: "Name" <address>. */
 const renamed = (from: string, name?: string) =>
   name ? `${quoteName(name)} <${/<([^>]+)>/.exec(from)?.[1] ?? from.trim()}>` : from;
-const SERVER_FROM = () => process.env.MAIL_FROM ?? "TeamHub <no-reply@localhost>";
+const SERVER_FROM = () => process.env.MAIL_FROM ?? "Nightrr <no-reply@localhost>";
 const via = (t: Transporter) => async (m: Outgoing) => {
   await t.sendMail(m);
 };

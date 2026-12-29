@@ -186,7 +186,7 @@ export async function runAssistant(actor: Actor, input: unknown, now = new Date(
   let size = 0;
   // Newest first, so a long chat keeps its latest part.
   for (const m of rows) {
-    const line = `[${clock.format(m.createdAt)}] ${m.sender?.name ?? "TeamHub"}${m.parentId ? " (in a thread)" : ""}: ${maskSensitive(m.body).replace(/\s+/g, " ").trim()}`;
+    const line = `[${clock.format(m.createdAt)}] ${m.sender?.name ?? "Nightrr"}${m.parentId ? " (in a thread)" : ""}: ${maskSensitive(m.body).replace(/\s+/g, " ").trim()}`;
     if (size + line.length > MAX_CHARS) break;
     lines.push(line);
     size += line.length + 1;

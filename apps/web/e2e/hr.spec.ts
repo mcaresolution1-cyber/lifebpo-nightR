@@ -85,7 +85,7 @@ test("check-in prompt at shift start; the lock screen an hour after the shift; H
   await rosterToday(hr.request, "E2E started", now - 3, Math.min(now + 300, 1439), [await userId(early.request)]);
   await early.reload();
   const prompt = early.getByTestId("checkin-prompt");
-  await expect(prompt).toContainText("Your shift starts now — check in to access TeamHub.");
+  await expect(prompt).toContainText("Your shift starts now — check in to access Nightrr.");
   await sidebar(hr).getByRole("link", { name: "Attendance", exact: true }).click();
   await hr.getByRole("button", { name: "Team board" }).click();
   await hr.getByLabel("Only people who have not checked in").check();

@@ -37,6 +37,8 @@ import {
   grantCrmAccess,
   listCarriers,
   recordOutcome,
+  returnToCloser,
+  addComment,
   requireCrm,
   saveLead,
   submitLead,
@@ -431,12 +433,58 @@ async function seedCrm(
     else if (i === 5) await recordOutcome(writer, id, { status: "VERIFIED" });
   }
 
+  // A walkthrough of the round trip with the agency, all from one closer so it is easy to follow:
+  // closer submits to a TruePromise&Legacy writer → the writer marks a status → the writer returns it to the closer.
+  const walkCloserEmail = closers[0]!.email;
+  const walkCloser = crm.get(walkCloserEmail)!;
+  const [, tpWriter1, tpWriter2] = agencyCrm as [CrmActor, CrmActor, CrmActor];
+  const walkthrough: {
+    writer: CrmActor;
+    status?: "UNABLE_TO_CONTACT" | "CALL_AGAIN" | "DEAL_CLOSED";
+    comment?: string;
+    returnReason?: string;
+  }[] = [
+    { writer: tpWriter1 }, // new in writer1's queue, waiting for them
+    {
+      writer: tpWriter1,
+      status: "UNABLE_TO_CONTACT",
+      returnReason: "Voicemail twice at the number on file. Please confirm the best number and a time to call.",
+    },
+    {
+      writer: tpWriter2,
+      status: "CALL_AGAIN",
+      comment: "Client wants to talk it over with their daughter first.",
+      returnReason: "Client asked for a call back on Thursday after 4 pm. Please re-confirm the beneficiary's name.",
+    },
+    { writer: tpWriter1, status: "DEAL_CLOSED", comment: "Policy written. Thanks for the clean application." },
+  ];
+  for (const step of walkthrough) {
+    const at = new Date(Date.now() - 2 * 3_600_000);
+    const { id } = await createLead(walkCloser, at);
+    const { form: f, secrets } = form();
+    let { version } = await saveLead(walkCloser, id, { version: 1, form: f, secrets }, at);
+    ({ version } = await uploadDnc(walkCloser, id, Readable.from(PNG)));
+    await submitLead(walkCloser, id, { version, writerId: step.writer.userId }, at);
+    if (step.status) {
+      await recordOutcome(step.writer, id, {
+        status: step.status,
+        ...(step.status === "CALL_AGAIN" ? { at: new Date(Date.now() + 2 * day).toISOString() } : {}),
+      });
+    }
+    if (step.comment) await addComment(step.writer, id, { body: step.comment });
+    if (step.returnReason) await returnToCloser(step.writer, id, { reason: step.returnReason });
+  }
+
   const lines = ["\nCloser CRM (open it from the sidebar; the PIN for every seeded CRM account is " + CRM_PIN + "):"];
   lines.push(`  Super Admin ${owner.email}`);
   for (const [email, a] of crm) lines.push(`  ${a.crm.role.padEnd(11)} ${email}`);
   lines.push(`\nPartner agency TruePromise&Legacy (sign in at /a/truepromise-legacy):`);
   lines.push(`  Manager     manager1@${AGENCY_DOMAIN}`);
   lines.push(`  WRITER      writer1@${AGENCY_DOMAIN}, writer2@${AGENCY_DOMAIN}`);
+  lines.push(
+    `  Round trip to try: ${walkCloserEmail} (closer) sent 4 applications to TruePromise&Legacy writers. One is new in`,
+    `  writer1's queue, two were marked and returned to the closer with a reason, and one is Deal Closed.`,
+  );
   return lines;
 }
 

@@ -139,7 +139,7 @@ export function MonitoringProvider({ slug, children }: { slug: string; children:
       try {
         setIdleGranted((await ID.requestPermission()) === "granted");
       } catch {
-        /* Falls back to activity in TeamHub. */
+        /* Falls back to activity in Nightrr. */
       }
     }
   }, [idleGranted, stopTracks]);

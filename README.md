@@ -1,7 +1,9 @@
-# TeamHub
+# Nightrr by Life BPO
 
 Self-hosted team chat and work management for contact-center teams working across offices, work-from-home and
-campaigns. The name is configurable with `NEXT_PUBLIC_APP_NAME`.
+campaigns. The logo (a headset with a live voice level) is `apps/web/public/icon.svg`; the app icons in
+`apps/web/public/icons/` are drawn from it. Opening the app shows a short animated start screen, and pages that are
+loading show the same mark in motion (inside a partner agency's portal, a plain loader with no company branding).
 
 The design (architecture, data model, socket events, permission matrix and delivery phases) is in
 [docs/TEAMHUB_PLAN.md](docs/TEAMHUB_PLAN.md).
@@ -99,7 +101,7 @@ closed and reminders set on a chat or message. A reminder stamp shows when it is
 counted as unread and never notify. Channel admins (and anyone in a group chat) can give the chat a business icon (28 line icons such as Headset, Deals, Reports, Compliance) and a
 name colour under Details; channel and group names show bold in their colour in the sidebar and header.
 
-Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); TeamHub stores who joined
+Calls: media goes through a self-hosted LiveKit server (Docker Compose profile `calls`); Nightrr stores who joined
 and for how long, and gives each person a 10-minute token for that call's room only. Direct and group chats ring
 everyone else; channels show a "Join" banner instead. A direct call nobody answers ends after a minute as a missed
 call. The worker checks the media server every 15 seconds, so people who close the tab are counted as gone and empty
@@ -107,7 +109,7 @@ calls end. Calls need `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env` (the 
 on a server, TCP 7881 and UDP 7882 open; without the keys the call buttons are hidden.
 
 In a call: Ctrl+D turns the microphone on or off, Ctrl+E the camera, Ctrl+Alt+H raises or lowers your hand. Raised
-hands are set by TeamHub's server on the media server (so nobody can raise a hand in someone else's name) and show
+hands are set by Nightrr's server on the media server (so nobody can raise a hand in someone else's name) and show
 on each tile with their place in the queue. Reactions travel over the call's own data channel and are never stored.
 
 Admin and security: the admin console (`/w/<slug>/admin`) shows only the sections your role may use. Permission
@@ -150,7 +152,7 @@ channels an admin added it to (public ones, or private ones that admin is in; me
 Other systems post through its API token (`Authorization: Bearer thb_…`, see the page for the endpoints) or an
 incoming webhook URL per channel. If the bot has an outgoing URL, new messages in its channels are POSTed there
 by the worker (retried 5 times) and its slash commands are answered from there within 5 seconds. Every request is
-signed (`X-TeamHub-Signature`, HMAC-SHA256 of timestamp and body). Outgoing URLs must be public https addresses;
+signed (`X-Nightrr-Signature`, HMAC-SHA256 of timestamp and body). Outgoing URLs must be public https addresses;
 private-network addresses are refused when connecting. Built-in commands: `/help`, `/todo`, `/status`, `/mute`,
 `/unmute`. Tokens are stored hashed and shown once. The Google Drive picker appears when `GOOGLE_PICKER_API_KEY`
 and `GOOGLE_PICKER_APP_ID` are set (see `.env.example`); it shares links, and Drive keeps its own permissions.
@@ -177,7 +179,7 @@ to key entry at once, and the key plus a new PIN open the CRM immediately.
 - **Access:** a CRM admin gives each person a role (Closer, Writing Agent, Team Leader, Admin, Super Admin) and a
   one-time private access key (valid 72 hours by default). The person enters it once and chooses their own 6-digit CRM PIN.
   The PIN unlocks the CRM on each new device and after 30 minutes idle. 5 wrong attempts lock the PIN. Anyone who
-  forgot or locked their PIN chooses "Forgot your PIN?", confirms with their normal TeamHub sign-in (account password,
+  forgot or locked their PIN chooses "Forgot your PIN?", confirms with their normal Nightrr sign-in (account password,
   or a fresh Google sign-in) and sets a new one; an admin can still issue a new access code instead. Every attempt
   (right, wrong, or not a 6-digit PIN at all) is shown on screen and written to the audit log. No two-factor authentication. Admins manage Closers and Writing Agents; the Super Admin
   manages everyone.
@@ -258,6 +260,15 @@ from your side notify the agency writer. Notifications never carry client detail
 
 In the demo seed: agency TruePromise&Legacy at `/a/truepromise-legacy`, `manager1@truepromise.test` (manager) and
 `writer1@` / `writer2@truepromise.test`, password and PIN as for the other demo accounts.
+To try the round trip, sign in as `agent1@acme.test` (a closer): four of their applications went to TruePromise&Legacy
+writers. One is new in `writer1@`'s queue, two were marked (Unable to contact, Call again) and returned with the
+writer's reason, and one is Deal Closed.
+
+### Deleting a workspace
+
+The workspace Owner can delete a workspace from **Admin console → Workspace** by typing its URL to confirm. Everything
+in it goes: channels, messages, files, CRM applications, attendance, reports and its audit log. People keep their
+accounts and any other workspace. A `workspace.deleted` entry in the global audit log records who deleted it.
 
 ## Activity monitoring (transparent, opt-in per person)
 
@@ -300,7 +311,7 @@ permission matrix (Admin console → Permissions has an HR column like every oth
   `monitoring.policy_changed`, `shift.lock_extended`, `shift.lock_released`.
 
 **Check-in reminder.** At the start of each rostered shift, everyone below Admin (HR included) who has not checked in
-gets "Your shift starts now — check in to access TeamHub." in the app (a bar with a Check in button), by Web Push when
+gets "Your shift starts now — check in to access Nightrr." in the app (a bar with a Check in button), by Web Push when
 the app is closed, and by email when a mail server is set up (Admin console → Email). Once the shift's grace time has passed (15 minutes by default,
 set per shift under Attendance → Shifts) they are reminded again and the Team board shows them as **Late** and **Not
 checked in**; after the shift ends without a check-in they show as **Absent**. The worker checks every minute and sends
@@ -351,7 +362,7 @@ Admins are never locked, and people who check out on time never see it.
 Open https://codespaces.new/mcaresolution1-cyber/lifebpo-nightR?ref=claude/teamhub-phase-8-assistant (or
 **Code → Codespaces** on a branch that has `.devcontainer`) and create the codespace. On its first start,
 `infra/demo/codespace.sh` installs PostgreSQL and Redis, loads fake demo data and builds the app (about 5–10
-minutes; watch the terminal). TeamHub then opens on forwarded port 3000. Sign in as `owner1@acme.test` or
+minutes; watch the terminal). Nightrr then opens on forwarded port 3000. Sign in as `owner1@acme.test` or
 `agent1@acme.test` with password `Demo-Password-123`. The link works only for you until you make port 3000
 public (Ports tab → right-click → Port visibility → Public); then anyone with the link can open it. If the page
 does not open, run `bash infra/demo/codespace.sh` in the codespace terminal. To get your own admin login, run

@@ -18,7 +18,7 @@ import { addDays, dateToDay, dayToDate } from "./zoned";
  * pages; neither applies to Owners or Admins.
  *
  * - At shift start, everyone rostered who has not checked in is told "Your shift starts now — check in to access
- *   TeamHub." (in the app, by Web Push when the app is closed, and by email when SMTP is set up).
+ *   Nightrr." (in the app, by Web Push when the app is closed, and by email when SMTP is set up).
  * - After the shift's grace time they are told again; the Team board shows them as Late.
  * - An hour after the shift ends, anyone still checked in is locked out of the app until they check out, or HR or
  *   an admin extends or lifts the lock (both audited).
@@ -158,7 +158,7 @@ export async function dueCheckIns(now = new Date(), only?: { workspaceId: string
 
 const clock = (tz: string, d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeStyle: "short" }).format(d);
 
-export const CHECK_IN_BODY = "Your shift starts now — check in to access TeamHub.";
+export const CHECK_IN_BODY = "Your shift starts now — check in to access Nightrr.";
 
 function noticeFor(d: DueCheckIn): NotificationDTO {
   const url = `/w/${d.workspaceSlug}/attendance`;

@@ -4,7 +4,7 @@
 #
 #   bash infra/demo/add-admin.sh you@yourcompany.com "Your Company"
 #
-# Your email's domain is added to the domains allowed to sign in, and TeamHub restarts to pick that up.
+# Your email's domain is added to the domains allowed to sign in, and Nightrr restarts to pick that up.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD

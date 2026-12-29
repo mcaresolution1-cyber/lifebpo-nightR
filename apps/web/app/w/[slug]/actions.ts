@@ -4,6 +4,7 @@ import {
   changeMemberRole,
   createInvite,
   createWorkspace,
+  deleteWorkspace,
   importInvites,
   invalid,
   resetMemberSessions,
@@ -137,5 +138,14 @@ export async function createWorkspaceAction(input: { name: string; slug: string 
     const user = await requireUser();
     const ws = await createWorkspace(user.id, input, { ip: await clientIp() });
     return { slug: ws.slug };
+  });
+}
+
+/** Deletes this workspace (Owner only, confirmed by typing its URL). The caller then goes to another workspace. */
+export async function deleteWorkspaceAction(slug: string, confirmSlug: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireActor(slug);
+    await deleteWorkspace({ ...actor, ip: await clientIp() }, confirmSlug);
+    return undefined;
   });
 }

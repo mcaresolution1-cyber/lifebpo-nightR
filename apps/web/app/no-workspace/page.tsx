@@ -2,7 +2,7 @@ import { listMyWorkspaces } from "@teamhub/core";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SignOutButton } from "@/components/auth/sign-out-button";
-import { APP_NAME, BrandMark } from "@/components/brand";
+import { BrandLockup } from "@/components/brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireUser } from "@/lib/session";
 
@@ -14,9 +14,7 @@ export default async function NoWorkspacePage() {
   if (workspaces[0]) redirect(`/w/${workspaces[0].slug}`);
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted/40 p-4">
-      <div className="flex items-center gap-2 text-xl font-semibold">
-        <BrandMark /> {APP_NAME}
-      </div>
+      <BrandLockup />
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>No active workspace</CardTitle>

@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "TeamHub";
+const appName = "Nightrr";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {

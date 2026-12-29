@@ -36,7 +36,7 @@ test("direct messages arrive live with unread counts, typing and read receipts",
   await expect(manager.getByLabel("Read").last()).toBeVisible();
   await expect(manager.getByTestId("delivery").last()).toHaveAttribute("data-state", "read");
 
-  // Each sender's role shows with the same icon and colour used across TeamHub.
+  // Each sender's role shows with the same icon and colour used across Nightrr.
   const msgRow = agent.getByTestId("message").filter({ hasText: text });
   await expect(msgRow.getByTestId("role-tag")).toHaveText("Manager");
   await expect(msgRow.getByTestId("role-mark")).toHaveAttribute("data-role", "MANAGER");

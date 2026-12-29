@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs a throwaway TeamHub with fake demo data, without Docker: PostgreSQL 16, Redis, the web app, the realtime
+# Runs a throwaway Nightrr with fake demo data, without Docker: PostgreSQL 16, Redis, the web app, the realtime
 # service, the worker and a small proxy that serves them all on port 3000 (infra/demo/proxy.mjs).
 # Used by .devcontainer (GitHub Codespaces); works on any Debian/Ubuntu machine with Node 22.
 # The first run installs and builds everything (about 5–10 minutes); later runs only start the services.
@@ -78,7 +78,7 @@ if [ "$(cat "$ROOT/.demo-built" 2> /dev/null)" != "$VERSION" ]; then
 fi
 
 # 4. Start (or restart) the services.
-step "Starting TeamHub"
+step "Starting Nightrr"
 # Each service runs in its own process group, detached from this script's output, so a restart can stop
 # all of it (pnpm, tsx and next-server children included).
 stop_service() {
@@ -105,12 +105,12 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 if ! curl -sf -o /dev/null http://localhost:3000/login; then
-  echo "TeamHub did not start. Logs are in $LOGS." >&2
+  echo "Nightrr did not start. Logs are in $LOGS." >&2
   tail -20 "$LOGS/web.log" >&2
   exit 1
 fi
 
 echo
-echo "TeamHub is running at $APP_URL"
+echo "Nightrr is running at $APP_URL"
 echo "Sign in as owner1@acme.test or agent1@acme.test, password Demo-Password-123."
 echo "Logs: $LOGS. Run 'bash infra/demo/codespace.sh' again to restart it."

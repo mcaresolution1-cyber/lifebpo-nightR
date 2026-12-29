@@ -86,7 +86,13 @@ export interface SignedResponse {
 export function signatureHeaders(secret: string, body: string, now = Date.now()): Record<string, string> {
   const ts = Math.floor(now / 1000).toString();
   const sig = createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex");
-  return { "X-TeamHub-Timestamp": ts, "X-TeamHub-Signature": `v1=${sig}` };
+  // X-TeamHub-* are kept for integrations set up before the rename to Nightrr.
+  return {
+    "X-Nightrr-Timestamp": ts,
+    "X-Nightrr-Signature": `v1=${sig}`,
+    "X-TeamHub-Timestamp": ts,
+    "X-TeamHub-Signature": `v1=${sig}`,
+  };
 }
 
 /** POSTs JSON with a signature. No redirects are followed; the answer is capped at 64 KB. */
@@ -109,7 +115,7 @@ export function postSigned(url: string, secret: string, payload: unknown, timeou
         headers: {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body).toString(),
-          "User-Agent": "TeamHub-Integrations/1",
+          "User-Agent": "Nightrr-Integrations/1",
           ...signatureHeaders(secret, body),
         },
         timeout: timeoutMs,

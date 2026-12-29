@@ -153,7 +153,7 @@ export async function createReminder(actor: Actor, input: unknown): Promise<Remi
     if (!msg || msg.deletedAt) throw notFound("Message not found.");
     await loadMembership(actor, msg.conversationId);
     stampIn = msg.conversationId;
-    if (!text) text = `Message from ${msg.sender?.name ?? "TeamHub"}`;
+    if (!text) text = `Message from ${msg.sender?.name ?? "Nightrr"}`;
   }
   if (!text) throw invalid("What should we remind you about?");
   const active = await prisma.reminder.count({ where: { userId: actor.userId, nextRunAt: { not: null } } });

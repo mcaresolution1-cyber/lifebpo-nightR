@@ -159,7 +159,7 @@ function MessageResult({
         data-testid="search-hit"
       >
         <p className="flex items-baseline gap-2 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{m.senderId ? (names[m.senderId] ?? "Former member") : "TeamHub"}</span>
+          <span className="font-medium text-foreground">{m.senderId ? (names[m.senderId] ?? "Former member") : "Nightrr"}</span>
           <span className="truncate">{conversation.kind === "CHANNEL" ? `#${convName}` : convName}</span>
           {m.parentId ? <span>· in thread</span> : null}
           <span className="ms-auto shrink-0">{shortTime(m.createdAt)}</span>
@@ -469,7 +469,7 @@ function FileResults({ items }: { items: FileItem[] }) {
                 <span className="truncate">{a.name}</span>
               </span>
               <span className="block truncate text-xs text-muted-foreground">
-                {fileSize(a.size)} · {f.senderId ? (names[f.senderId] ?? "Former member") : "TeamHub"} ·{" "}
+                {fileSize(a.size)} · {f.senderId ? (names[f.senderId] ?? "Former member") : "Nightrr"} ·{" "}
                 {f.conversation.kind === "CHANNEL" ? "#" : ""}
                 {convName(f.conversation)} · {shortTime(a.createdAt)}
               </span>

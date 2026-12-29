@@ -27,7 +27,7 @@ async function ensurePush(slug: string) {
 
 /**
  * Asks once (and again a week after "Not now") to turn on notifications, so messages and reminders pop up on screen
- * even when TeamHub is in the background. Where they are blocked, it says how to allow them.
+ * even when Nightrr is in the background. Where they are blocked, it says how to allow them.
  */
 export function NotificationsPrompt({ slug }: { slug: string }) {
   const t = useT();
@@ -60,7 +60,7 @@ export function NotificationsPrompt({ slug }: { slug: string }) {
       try {
         await enablePush(slug);
       } catch {
-        // No push on this server or browser: on-screen notifications while TeamHub is open still work.
+        // No push on this server or browser: on-screen notifications while Nightrr is open still work.
         await Notification.requestPermission();
       }
       if (Notification.permission !== "granted") {
@@ -93,7 +93,7 @@ export function NotificationsPrompt({ slug }: { slug: string }) {
           <BellRingIcon className="size-4 shrink-0 text-primary" aria-hidden />
           <p className="min-w-0 flex-1">
             {t(
-              "Turn on notifications to see new messages and reminders pop up on screen, even when TeamHub is in the background.",
+              "Turn on notifications to see new messages and reminders pop up on screen, even when Nightrr is in the background.",
             )}
           </p>
           <Button size="sm" onClick={turnOn} disabled={busy}>

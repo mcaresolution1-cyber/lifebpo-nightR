@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TeamHub: one-time setup of a fresh Ubuntu 22.04 / 24.04 server (x86-64 or ARM64), for example an
+# Nightrr: one-time setup of a fresh Ubuntu 22.04 / 24.04 server (x86-64 or ARM64), for example an
 # Oracle Cloud "Always Free" VM or a Hostinger VPS. Run it from the repository checkout:
 #
 #   git clone -b claude/teamhub-phase-4 https://github.com/mcaresolution1-cyber/lifebpo-nightR.git teamhub
@@ -47,7 +47,7 @@ set_env() {
 get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'; }
 
 [[ $EUID -eq 0 ]] || die "Run with sudo: sudo bash infra/deploy/setup-server.sh"
-[[ -f docker-compose.yml && -f .env.example ]] || die "Run this from the TeamHub repository checkout."
+[[ -f docker-compose.yml && -f .env.example ]] || die "Run this from the Nightrr repository checkout."
 # shellcheck source=/dev/null
 . /etc/os-release
 [[ ${ID:-} == ubuntu ]] || warn "Tested on Ubuntu; continuing on ${PRETTY_NAME:-this system}."
@@ -113,7 +113,7 @@ else
   ask EMAIL_DOMAINS "Company email domain(s) allowed to sign in, comma-separated (e.g. yourcompany.com)"
   [[ -n ${EMAIL_DOMAINS:-} ]] || die "A company email domain is required."
   ask SMTP_URL "SMTP URL for invite emails (e.g. smtps://user:pass@smtp.example.com:465); empty to read them in Mailpit"
-  ask MAIL_FROM "Sender address for emails" "TeamHub <no-reply@${EMAIL_DOMAINS%%,*}>"
+  ask MAIL_FROM "Sender address for emails" "Nightrr <no-reply@${EMAIL_DOMAINS%%,*}>"
 
   if [[ -n ${DOMAIN:-} ]]; then
     url="https://$DOMAIN"
@@ -165,7 +165,7 @@ if [[ -z $(get_env CRM_ENCRYPTION_KEY) ]]; then
 fi
 
 # ── 5. Build and start ─────────────────────────────────────────────────────────────
-say "Building and starting TeamHub (the first build takes 5–15 minutes)"
+say "Building and starting Nightrr (the first build takes 5–15 minutes)"
 docker compose up -d --build
 
 say "Waiting for the app to become healthy"
@@ -192,7 +192,7 @@ else
   say "A workspace already exists; skipping owner setup"
 fi
 
-say "Done. TeamHub is at $(get_env APP_URL)"
+say "Done. Nightrr is at $(get_env APP_URL)"
 cat <<'EOF'
 Useful commands (from this folder):
   docker compose ps                     # status

@@ -511,15 +511,15 @@ test("CRM admins rename carriers; a carrier used on applications cannot be remov
     .click();
   await owner.getByRole("button", { name: "Remove product" }).click();
   await expect(owner.getByText(/cannot be removed\. Switch it off instead/).first()).toBeVisible();
+  await owner.keyboard.press("Escape"); // close the refused dialog if it stays open
+  await expect(owner.getByRole("button", { name: "Remove product" })).toHaveCount(0);
 
-  const row = owner.locator("li").filter({ hasText: name }).first();
-  await row.getByRole("button", { name: `Rename ${name}` }).click();
+  await owner.getByRole("button", { name: `Rename ${name}`, exact: true }).click();
   await owner.getByLabel("New name").fill("Transamerica FE Express Solution (Level) 2027");
   await owner.getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.getByText("Transamerica FE Express Solution (Level) 2027")).toBeVisible();
   // Put it back for the other tests.
-  const renamed = owner.locator("li").filter({ hasText: "Transamerica FE Express Solution (Level) 2027" }).first();
-  await renamed.getByRole("button", { name: "Rename Transamerica FE Express Solution (Level) 2027" }).click();
+  await owner.getByRole("button", { name: "Rename Transamerica FE Express Solution (Level) 2027", exact: true }).click();
   await owner.getByLabel("New name").fill(name);
   await owner.getByRole("button", { name: "Save", exact: true }).click();
   await expect(owner.getByText(name, { exact: true })).toBeVisible();

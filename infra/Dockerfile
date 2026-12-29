@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# TeamHub images. Build from the repository root:
+# Nightrr images. Build from the repository root:
 #   docker build -f infra/Dockerfile --target web -t teamhub-web .
 #   docker build -f infra/Dockerfile --target realtime -t teamhub-realtime .
 #   docker build -f infra/Dockerfile --target worker -t teamhub-worker .

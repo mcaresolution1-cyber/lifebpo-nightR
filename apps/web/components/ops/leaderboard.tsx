@@ -42,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { Page, PageHeader } from "@/components/ui/page";
 import { Segmented, useZonedFormat } from "./common";
 import { Podium, SPRING, useCelebrations } from "./podium";
+import { NightrrLoader } from "@/components/brand";
 
 const METRIC_LABEL: Record<TargetMetric, string> = { SALES: msg("Sales"), TRANSFERS: msg("Transfers") };
 const METRIC_ICON = { SALES: BadgeDollarSignIcon, TRANSFERS: PhoneForwardedIcon } as const;
@@ -198,7 +199,7 @@ export function LeaderboardPage({ slug, teams }: { slug: string; teams: BoardTea
           ) : null}
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+        <NightrrLoader label={t("Loading")} className="py-16" />
       )}
     </Page>
   );

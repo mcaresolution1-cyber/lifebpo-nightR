@@ -5,7 +5,7 @@ import { dirOf } from "@/lib/i18n/core";
 import { getLocale } from "@/lib/i18n/server";
 import "./globals.css";
 
-const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "TeamHub";
+const appName = "Nightrr";
 
 export const metadata: Metadata = {
   title: { default: appName, template: `%s · ${appName}` },

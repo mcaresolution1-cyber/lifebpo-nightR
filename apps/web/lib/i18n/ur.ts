@@ -506,6 +506,7 @@ export const ur: Record<string, string> = {
   "In progress": "جاری",
   "Just me": "صرف میں",
   "List view": "فہرست منظر",
+  Loading: "لوڈ ہو رہا ہے",
   "Loading…": "لوڈ ہو رہا ہے…",
   Low: "کم",
   "Mark as done": "مکمل نشان زد کریں",
@@ -984,8 +985,8 @@ export const ur: Record<string, string> = {
   "Due {time}": "مقررہ وقت {time}",
   "Notifications are on": "اطلاعات آن ہیں",
   "You will see new messages and reminders here.": "آپ کو نئے پیغامات اور یاد دہانیاں یہاں نظر آئیں گی۔",
-  "Turn on notifications to see new messages and reminders pop up on screen, even when TeamHub is in the background.":
-    "اطلاعات آن کریں تاکہ نئے پیغامات اور یاد دہانیاں اسکرین پر ظاہر ہوں، چاہے TeamHub پس منظر میں ہو۔",
+  "Turn on notifications to see new messages and reminders pop up on screen, even when Nightrr is in the background.":
+    "اطلاعات آن کریں تاکہ نئے پیغامات اور یاد دہانیاں اسکرین پر ظاہر ہوں، چاہے Nightrr پس منظر میں ہو۔",
   "Turn on": "آن کریں",
   "Not now": "ابھی نہیں",
   "Notifications are blocked in this browser. Click the lock icon in the address bar, allow Notifications, then reload the page.":
@@ -998,8 +999,8 @@ export const ur: Record<string, string> = {
     "آپ کی شفٹ {time} پر ختم ہو گئی۔ رسائی بند ہے۔ اگر مزید وقت چاہیے تو HR یا اپنے ایڈمن سے رابطہ کریں۔",
   "You are still checked in. Check out to finish your shift.": "آپ ابھی تک چیک ان ہیں۔ اپنی شفٹ ختم کرنے کے لیے چیک آؤٹ کریں۔",
   "You have not checked in. Your shift started at {time}.": "آپ نے چیک ان نہیں کیا۔ آپ کی شفٹ {time} پر شروع ہوئی۔",
-  "Your shift starts now — check in to access TeamHub.":
-    "آپ کی شفٹ ابھی شروع ہو رہی ہے — TeamHub استعمال کرنے کے لیے چیک ان کریں۔",
+  "Your shift starts now — check in to access Nightrr.":
+    "آپ کی شفٹ ابھی شروع ہو رہی ہے — Nightrr استعمال کرنے کے لیے چیک ان کریں۔",
   "Locked out": "رسائی بند",
   "{name} is unlocked for the rest of this shift.": "{name} کی رسائی اس شفٹ کے باقی وقت کے لیے کھول دی گئی۔",
   "{name} has more time.": "{name} کو مزید وقت دے دیا گیا۔",
