@@ -21,7 +21,8 @@ export function adminSections(actor: Actor): AdminSection[] {
   if (can(actor, "workspace.manage")) s.push({ slug: "email", label: "Email" });
   if (can(actor, "workspace.manage")) s.push({ slug: "agencies", label: "Agencies" });
   if (can(actor, "email.send")) s.push({ slug: "send-email", label: "Send email" });
-  if (actor.role === "OWNER") s.push({ slug: "crm", label: "Closer CRM" });
+  // The Tech Administration is not a member, so it cannot take a seat in the invitation-only CRM.
+  if (actor.role === "OWNER" && !actor.tech) s.push({ slug: "crm", label: "Closer CRM" });
   if (actor.role === "OWNER") s.push({ slug: "workspace", label: "Workspace" });
   return s;
 }

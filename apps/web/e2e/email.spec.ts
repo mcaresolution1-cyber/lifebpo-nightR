@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { signIn, userPage } from "./helpers";
+import { signIn, signInTech, userPage } from "./helpers";
 import { decode, smtpSink, subjectOf } from "./smtp-sink";
 
-test("admins set the mail server; invites, password resets and HR emails are delivered through it", async ({ browser }) => {
+test("the Tech Administration sets the mail server; invites, password resets and HR emails are delivered through it", async ({
+  browser,
+}) => {
   test.setTimeout(120_000);
   const { server, inbox } = await smtpSink(2525);
   const mailTo = (address: string) => inbox.filter((m) => m.to.includes(address));
@@ -10,20 +12,30 @@ test("admins set the mail server; invites, password resets and HR emails are del
     const owner = await userPage(browser, "owner1@acme.test");
     await owner.goto("/w/demo/admin/email");
     await expect(owner.getByText("Email is not set up", { exact: true })).toBeVisible();
+    // Workspace admins no longer see the mail server.
+    await expect(owner.getByLabel("SMTP host")).toHaveCount(0);
+    expect((await owner.request.put("/api/w/demo/admin/email", { data: { host: "x" } })).status()).toBe(400);
+    expect((await owner.goto("/tech"))?.status()).toBe(404);
+    expect((await owner.request.get("/api/tech/email")).status()).toBe(404);
 
     // The mail server: a preset fills host and port; the sink is a plain internal relay.
-    await owner.getByLabel("Provider").selectOption("Google Workspace / Gmail");
-    await expect(owner.getByLabel("SMTP host")).toHaveValue("smtp.gmail.com");
-    await expect(owner.getByText("app password")).toBeVisible();
-    await owner.getByLabel("SMTP host").fill("127.0.0.1");
-    await owner.getByLabel("Port").fill("2525");
-    await owner.getByLabel("Encryption").selectOption("none");
-    await owner.getByLabel("Sender name").fill("Demo HR");
-    await owner.getByLabel("Sender address").fill("hr@acme.test");
-    await owner.getByRole("button", { name: "Save mail server" }).click();
-    await expect(owner.getByText("Using this workspace's mail server")).toBeVisible();
+    const tech = await (await browser.newContext()).newPage();
+    await signInTech(tech);
+    await tech.goto("/tech/email");
+    await tech.getByLabel("Provider").selectOption("Google Workspace / Gmail");
+    await expect(tech.getByLabel("SMTP host")).toHaveValue("smtp.gmail.com");
+    await expect(tech.getByText("app password")).toBeVisible();
+    await tech.getByLabel("SMTP host").fill("127.0.0.1");
+    await tech.getByLabel("Port").fill("2525");
+    await tech.getByLabel("Encryption").selectOption("none");
+    await tech.getByLabel("Sender name").fill("Demo HR");
+    await tech.getByLabel("Sender address").fill("hr@acme.test");
+    await tech.getByRole("button", { name: "Save mail server" }).click();
+    await expect(tech.getByText("Using this mail server")).toBeVisible();
 
-    // A test email goes out and the log shows it.
+    // The workspace sees it working, and a test email goes out and is logged.
+    await owner.goto("/w/demo/admin/email");
+    await expect(owner.getByText("Email is working")).toBeVisible();
     await owner.getByRole("button", { name: "Send test email" }).click();
     await expect(owner.getByRole("status").filter({ hasText: "Sent to owner1@acme.test" })).toBeVisible();
     await expect.poll(() => mailTo("owner1@acme.test").length).toBe(1);
@@ -79,7 +91,7 @@ test("admins set the mail server; invites, password resets and HR emails are del
     await hr.reload();
     await expect(hr.getByTestId("hr-email-history")).toContainText("1/1 sent");
 
-    // HR cannot open the mail server settings; agents cannot send HR email.
+    // HR cannot open the email page; agents cannot send HR email.
     expect((await hr.goto("/w/demo/admin/email"))?.status()).toBe(404);
     const agent = await userPage(browser, "agent24@acme.test");
     expect((await agent.goto("/w/demo/admin/send-email"))?.status()).toBe(404);
@@ -88,9 +100,11 @@ test("admins set the mail server; invites, password resets and HR emails are del
     ).toBe(403);
 
     // Removing the mail server stops email again.
+    await tech.goto("/tech/email");
+    await tech.getByRole("button", { name: "Remove" }).click();
+    await tech.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(tech.getByText("Email is not set up", { exact: true })).toBeVisible();
     await owner.goto("/w/demo/admin/email");
-    await owner.getByRole("button", { name: "Remove" }).click();
-    await owner.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
     await expect(owner.getByText("Email is not set up", { exact: true })).toBeVisible();
   } finally {
     server.close();

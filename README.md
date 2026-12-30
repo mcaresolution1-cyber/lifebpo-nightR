@@ -22,7 +22,7 @@ calls with screen sharing, and the admin console with security controls and back
 | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | Sign in with a company email + password (Google sign-in optional)                                     | GIF search (needs a GIF provider API key) |
 | Invite-only sign-up from emailed links, 7-day expiry, revoke                                          | Call recording                            |
-| Company mail server set in the app (test send, sent-email log); violation emails; HR email to staff   |                                           |
+| Tech Administration panel: workspaces, Super Admins, one mail server; violation emails; HR email      |                                           |
 | Password reset and change (signs out other devices)                                                   | Live cursors in notes                     |
 | Workspaces, workspace switcher with unread badges                                                     |                                           |
 | Roles (Owner → Guest) with a default permission matrix                                                |                                           |
@@ -264,9 +264,38 @@ To try the round trip, sign in as `agent1@acme.test` (a closer): four of their a
 writers. One is new in `writer1@`'s queue, two were marked (Unable to contact, Call again) and returned with the
 writer's reason, and one is Deal Closed.
 
+### Tech Administration
+
+One platform account, outside every workspace, runs the server from **/tech**. It is not a workspace role: the Tech
+Administration is never a member, so it does not appear in any people list, channel or chat. From the panel it:
+
+- creates any number of workspaces, each with a one-time invite for its first Super Admin (emailed when a mail server is
+  set up, and always shown once to copy);
+- appoints and removes each workspace's Super Admins (invite a new one, or promote a member; removing one leaves them an
+  Admin). Nobody inside a workspace can make someone a Super Admin;
+- opens any workspace's **Admin console** with Super Admin rights (members and roles, teams, channels, permissions,
+  security, agencies, email choices, audit log), in its own frame. Chats, the CRM and every other workspace page stay
+  closed to it, on pages and API alike, and the workspace's IP allowlist cannot lock it out;
+- deletes workspaces (typing the URL to confirm);
+- sets the one mail server every workspace sends through (**/tech → Email server**).
+
+Every action is audited (`workspace.created`, `workspace.deleted`, `member.role_changed`, `invite.created`,
+`mail.settings.updated`, `tech_admin.set_up`). Set it up on the server; the command prints a one-time link (24 hours)
+where you choose the password, and running it again gives a new link:
+
+```bash
+pnpm bootstrap:tech-admin --email aaqib@lifebpo.com
+docker compose run --rm tools bootstrap-tech-admin --email aaqib@lifebpo.com   # with Docker Compose
+bash infra/demo/add-tech-admin.sh aaqib@lifebpo.com                             # in the demo
+```
+
+The Tech Administration signs in at `/login` with its own address (it does not need to be on `ALLOWED_EMAIL_DOMAINS`)
+and lands on `/tech`. There is only one; `--replace` moves it to another address and signs the old one out.
+
 ### Deleting a workspace
 
-The workspace Owner can delete a workspace from **Admin console → Workspace** by typing its URL to confirm. Everything
+The Tech Administration (Tech panel → Manage → Delete workspace) or the workspace's Super Admin (**Admin console →
+Workspace**) can delete a workspace by typing its URL to confirm. Everything
 in it goes: channels, messages, files, CRM applications, attendance, reports and its audit log. People keep their
 accounts and any other workspace. A `workspace.deleted` entry in the global audit log records who deleted it.
 
@@ -318,13 +347,14 @@ checked in**; after the shift ends without a check-in they show as **Absent**. T
 each reminder once; checking in clears the bar and the reminders. The Team board has a "Not checked in" count and a
 filter for exactly those people. Do Not Disturb does not hold these back.
 
-**Email.** An Owner or Admin sets the company mail server in **Admin console → Email**: SMTP host, port, encryption
+**Email.** The Tech Administration sets the one mail server every workspace uses in **/tech → Email server**: SMTP host, port, encryption
 (STARTTLS, SSL/TLS or none for an internal relay), username, password, sender name and address, and an optional
 reply-to. Presets fill in Google Workspace, Microsoft 365, Zoho, SendGrid and Amazon SES. The password is stored
 encrypted with the server key (`CRM_ENCRYPTION_KEY`) and never shown again. "Send test email" reports the mail server's
-answer. Without a workspace mail server, the server's own `SMTP_URL` is used (Mailpit in Docker Compose). Through it
+answer. Workspace admins do not see it: their **Admin console → Email** shows whether email works, which attendance
+violations are emailed, a test email and the log. Without a saved mail server, the server's own `SMTP_URL` is used (Mailpit in Docker Compose). Through it
 go invites, password resets, attendance violation notices, HR emails, shift check-in reminders and message digests.
-The page lists the last 100 emails (90 days): who, subject, sent or failed and why. Bodies are never kept after
+Each workspace's Email page lists its last 100 emails (90 days): who, subject, sent or failed and why. Bodies are never kept after
 sending, so reset links are not stored. Changes are audited (`mail.settings.updated`, `mail.settings.removed`).
 
 **Violation emails.** The worker checks every minute and emails each violation once to the person, everyone with the
@@ -353,7 +383,8 @@ Admins are never locked, and people who check out on time never see it.
 - Only addresses on `ALLOWED_EMAIL_DOMAINS` (exact match, comma-separated) can sign up or sign in. Changing the list
   takes effect on the next sign-in.
 - Accounts are created only from invite links. The public sign-up endpoint rejects everyone else.
-- People can only invite to roles below their own; nobody can be invited as Owner except by `bootstrap:owner`.
+- People can only invite to roles below their own; only the Tech Administration (or `bootstrap:owner`) can make someone
+  a Super Admin.
 - Deactivating a member removes their access to that workspace on their next request.
 - No two-factor authentication (by decision for this deployment).
 
@@ -385,8 +416,11 @@ docker compose up -d --build
 ```
 
 ```bash
-docker compose run --rm tools bootstrap-owner --name "Your Company" --slug yourcompany --email you@yourcompany.com
+docker compose run --rm tools bootstrap-tech-admin --email you@yourcompany.com
 ```
+
+Open the printed link, choose the password, sign in and create your workspaces from `/tech` (or, without the panel,
+`docker compose run --rm tools bootstrap-owner --name "Your Company" --slug yourcompany --email you@yourcompany.com`).
 
 Open http://localhost:3000 (or your `SITE_ADDRESS`). Caddy serves the app and forwards `/socket.io` to the realtime
 service, so browsers use one origin. Files are stored in the `files` volume (or S3-compatible storage with
@@ -397,7 +431,7 @@ For push notifications, generate VAPID keys once and put them in `.env` as `VAPI
 For calls and screen sharing, set `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `COMPOSE_PROFILES=calls` (see
 `.env.example`); the call server is reached through Caddy at `/livekit`, with media on TCP 7881 and UDP 7882.
 Browsers only allow push and installing the app over HTTPS (or on localhost). Open the printed link to create the owner account. Invite and reset emails go to Mailpit at http://localhost:8025 until you
-set your company mail server in Admin console → Email (or point `SMTP_URL` at your relay). Mailpit listens on the server itself only.
+set the mail server in the Tech panel (/tech → Email server), or point `SMTP_URL` at your relay. Mailpit listens on the server itself only.
 
 **On a fresh server** (Ubuntu, x86-64 or ARM64, e.g. a free Oracle Cloud VM or a VPS), `infra/deploy/setup-server.sh`
 does all of the above: it installs Docker, writes `.env` with generated secrets and push keys, starts the stack and
@@ -434,7 +468,8 @@ pnpm dev
 `pnpm dev` starts the web app on :3000, the realtime service on :3001 and the file worker. To try file sharing, add `STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR=/absolute/path/for/files` and `FILE_SCANNING=off` (or run ClamAV
 on `CLAMAV_HOST`); without storage settings the attach button is hidden and the worker only handles notifications. The seed creates workspace `demo` with 38
 fake people and channels `#general`, `#announcements` and `#medicare-night-shift`. Sign in as `owner1@acme.test` (or `admin1`, `hr1`, `hod1`, `manager1`,
-`teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`. Without `SMTP_URL`, emails are printed to the dev
+`teamlead1`, `agent1`, `guest1`) with password `Demo-Password-123`; `tech@acme.test` is the Tech Administration
+(`/tech`). Without `SMTP_URL`, emails are printed to the dev
 server log. To see realtime chat, sign in as two people in two browser profiles (or a normal and a private window).
 
 ## Checks

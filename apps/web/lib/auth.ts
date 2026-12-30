@@ -99,9 +99,13 @@ export const auth = betterAuth({
     session: {
       create: {
         before: async (session) => {
-          const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true, isActive: true } });
-          if (!user || !user.isActive) throw new APIError("FORBIDDEN", { message: "This account is disabled." });
-          if (!(await isAllowedEmail(user.email))) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
+          const user = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { email: true, isActive: true, isBot: true, isTechAdmin: true },
+          });
+          if (!user || !user.isActive || user.isBot) throw new APIError("FORBIDDEN", { message: "This account is disabled." });
+          // The Tech Administration signs in with its own address whatever ALLOWED_EMAIL_DOMAINS says.
+          if (!user.isTechAdmin && !(await isAllowedEmail(user.email))) throw new APIError("FORBIDDEN", { message: NOT_COMPANY });
         },
         after: async (session) => {
           const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } });

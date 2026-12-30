@@ -35,6 +35,7 @@ export default async function MembersAdminPage({ params }: { params: Promise<{ s
         slug={slug}
         actorId={actor.userId}
         actorRole={actor.role}
+        tech={actor.tech === true}
         canManage={canManage}
         members={members}
         invites={

@@ -11,7 +11,8 @@
     "test": "vitest run",
     "e2e": "playwright test --trace off",
     "seed": "tsx scripts/seed.ts",
-    "bootstrap-owner": "tsx scripts/bootstrap-owner.ts"
+    "bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
+    "bootstrap-tech-admin": "tsx scripts/bootstrap-tech-admin.ts"
   },
   "dependencies": {
     "@livekit/components-react": "^2.9.26",

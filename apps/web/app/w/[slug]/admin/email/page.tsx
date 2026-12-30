@@ -1,4 +1,4 @@
-import { can, getMailSettings, listEmailLog } from "@teamhub/core";
+import { can, getWorkspaceEmail, listEmailLog } from "@teamhub/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AdminPage } from "@/components/admin/admin-page";
@@ -11,13 +11,13 @@ export default async function EmailAdminPage({ params }: { params: Promise<{ slu
   const { slug } = await params;
   const actor = await requireActor(slug);
   if (!can(actor, "workspace.manage")) notFound();
-  const [settings, log] = await Promise.all([getMailSettings(actor), listEmailLog(actor)]);
+  const [settings, log] = await Promise.all([getWorkspaceEmail(actor), listEmailLog(actor)]);
   return (
     <AdminPage
       title="Email"
-      description="The mail server Nightrr sends from: invites, password resets, attendance violation notices, HR emails, shift reminders and digests."
+      description="Which notices this workspace emails, and every email it sent. The mail server is set up by the Tech Administration."
     >
-      <EmailSettings key={settings.updatedAt ?? "new"} slug={slug} initial={settings} log={log} />
+      <EmailSettings slug={slug} initial={settings} log={log} />
     </AdminPage>
   );
 }

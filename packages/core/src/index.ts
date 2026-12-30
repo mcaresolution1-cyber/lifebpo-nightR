@@ -63,3 +63,4 @@ export * from "./job-titles";
 export * from "./monitoring";
 export * from "./monitoring-types";
 export * from "./agencies";
+export * from "./platform";

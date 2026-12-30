@@ -17,6 +17,7 @@
     "db:deploy": "pnpm --filter @teamhub/db migrate:deploy",
     "db:seed": "pnpm --filter @teamhub/web seed",
     "bootstrap:owner": "pnpm --filter @teamhub/web bootstrap-owner",
+    "bootstrap:tech-admin": "pnpm --filter @teamhub/web bootstrap-tech-admin",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

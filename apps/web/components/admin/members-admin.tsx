@@ -48,6 +48,7 @@ export function MembersAdmin({
   slug,
   actorId,
   actorRole,
+  tech = false,
   canManage,
   members,
   invites,
@@ -55,6 +56,8 @@ export function MembersAdmin({
   slug: string;
   actorId: string;
   actorRole: Role;
+  /** The Tech Administration: may manage everyone and give any role, Super Admin included. */
+  tech?: boolean;
   canManage: boolean;
   members: AdminMember[];
   invites: AdminInvite[] | null;
@@ -106,7 +109,7 @@ export function MembersAdmin({
                     description="The invite link will stop working immediately."
                     confirmLabel="Revoke invite"
                     destructive
-                    disabled={!canAssignRole(actorRole, inv.role)}
+                    disabled={!tech && !canAssignRole(actorRole, inv.role)}
                     onConfirm={() => run(() => revokeInviteAction(slug, inv.id), "Invite revoked")}
                   />
                 </li>
@@ -122,8 +125,8 @@ export function MembersAdmin({
         </h3>
         <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-card">
           {members.map((m) => {
-            const manageable = canManage && m.userId !== actorId && canManageMember(actorRole, m.role);
-            const roleOptions = ROLES.filter((r) => r === m.role || canAssignRole(actorRole, r));
+            const manageable = canManage && m.userId !== actorId && (tech || canManageMember(actorRole, m.role));
+            const roleOptions = ROLES.filter((r) => r === m.role || tech || canAssignRole(actorRole, r));
             const tagsEditable = canManage && (m.userId === actorId || manageable);
             return (
               <li

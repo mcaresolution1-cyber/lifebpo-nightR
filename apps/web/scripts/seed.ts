@@ -236,11 +236,19 @@ async function main() {
 
   const crmLines = await seedCrm(ws.id, accounts, nightTeam.id, passwordHash);
 
+  // The Tech Administration (not a member of any workspace): /tech. Only if the server has none yet.
+  const techEmail = `tech@${domain}`;
+  if (!(await prisma.user.count({ where: { isTechAdmin: true } }))) {
+    const techId = await createUser("Tech Administration", techEmail, passwordHash);
+    await prisma.user.update({ where: { id: techId }, data: { isTechAdmin: true } });
+  }
+
   console.log(`\nSeeded workspace "${ws.name}" at /w/${SLUG} with ${accounts.length} people.`);
   for (const role of ROLES) {
     const first = accounts.find((a) => a.role === role);
     if (first) console.log(`  ${role.padEnd(10)} ${first.email}`);
   }
+  console.log(`  ${"TECH ADMIN".padEnd(10)} ${techEmail} (/tech)`);
   console.log(`\nPassword for every seeded account: ${PASSWORD}`);
   for (const line of crmLines) console.log(line);
   console.log("");

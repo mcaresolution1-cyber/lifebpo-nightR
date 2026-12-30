@@ -10,6 +10,15 @@ export async function signIn(page: Page, email: string, password = PASSWORD) {
   await expect(page).toHaveURL(/\/w\/demo/);
 }
 
+/** The seeded Tech Administration (not a member of any workspace) lands on /tech. */
+export async function signInTech(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Company email").fill("tech@acme.test");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/tech$/);
+}
+
 export async function userPage(browser: Browser, email: string) {
   const context = await browser.newContext();
   const page = await context.newPage();

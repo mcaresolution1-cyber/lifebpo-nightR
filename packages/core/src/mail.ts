@@ -7,8 +7,8 @@ import { decryptJson, encryptJson } from "./crm/crypto";
 import { forbidden, invalid } from "./errors";
 
 /**
- * Email. Each workspace can set its own mail server (Admin console → Email); without one, the server's SMTP_URL
- * is used (Mailpit in local Docker Compose). Every email is logged (who, subject, sent or why not) without its body.
+ * Email. One mail server for every workspace, set by the Tech Administration (/tech → Email); without one, the
+ * server's SMTP_URL is used (Mailpit in local Docker Compose). Workspaces choose only which notices are emailed. Every email is logged (who, subject, sent or why not) without its body.
  * Emails that do not need an answer at once (HR emails, violation notices) go through an outbox the worker sends,
  * with retries.
  */
@@ -60,37 +60,38 @@ const via = (t: Transporter) => async (m: Outgoing) => {
   await t.sendMail(m);
 };
 
-async function resolve(workspaceId: string | null | undefined): Promise<Resolved | null> {
-  if (workspaceId) {
-    const s = await prisma.mailSettings.findUnique({ where: { workspaceId } });
-    if (s?.enabled) {
-      const from = `${quoteName(s.fromName)} <${s.fromEmail}>`;
-      const replyTo = s.replyTo || undefined;
-      if (override) return { send: override, from, replyTo };
-      const key = s.updatedAt.toISOString();
-      let hit = cache.get(workspaceId);
-      if (!hit || hit.key !== key) {
-        hit?.transporter.close();
-        const pass = s.passwordEnc ? decryptJson<string>(s.passwordEnc) : "";
-        hit = {
-          key,
-          transporter: nodemailer.createTransport({
-            host: s.host,
-            port: s.port,
-            secure: s.security === "ssl",
-            requireTLS: s.security === "starttls",
-            ignoreTLS: s.security === "none",
-            auth: s.username ? { user: s.username, pass } : undefined,
-            tls: { minVersion: "TLSv1.2" },
-            connectionTimeout: 15_000,
-            greetingTimeout: 15_000,
-            socketTimeout: 30_000,
-          }),
-        };
-        cache.set(workspaceId, hit);
-      }
-      return { send: via(hit.transporter), from, replyTo };
+const PLATFORM = "default";
+
+/** The mail server: the one the Tech Administration set up (every workspace sends through it), else SMTP_URL. */
+async function resolve(_workspaceId?: string | null): Promise<Resolved | null> {
+  const s = await prisma.platformMailSettings.findUnique({ where: { id: PLATFORM } });
+  if (s?.enabled) {
+    const from = `${quoteName(s.fromName)} <${s.fromEmail}>`;
+    const replyTo = s.replyTo || undefined;
+    if (override) return { send: override, from, replyTo };
+    const key = s.updatedAt.toISOString();
+    let hit = cache.get(PLATFORM);
+    if (!hit || hit.key !== key) {
+      hit?.transporter.close();
+      const pass = s.passwordEnc ? decryptJson<string>(s.passwordEnc) : "";
+      hit = {
+        key,
+        transporter: nodemailer.createTransport({
+          host: s.host,
+          port: s.port,
+          secure: s.security === "ssl",
+          requireTLS: s.security === "starttls",
+          ignoreTLS: s.security === "none",
+          auth: s.username ? { user: s.username, pass } : undefined,
+          tls: { minVersion: "TLSv1.2" },
+          connectionTimeout: 15_000,
+          greetingTimeout: 15_000,
+          socketTimeout: 30_000,
+        }),
+      };
+      cache.set(PLATFORM, hit);
     }
+    return { send: via(hit.transporter), from, replyTo };
   }
   if (override) return { send: override, from: SERVER_FROM() };
   const url = process.env.SMTP_URL;
@@ -99,17 +100,17 @@ async function resolve(workspaceId: string | null | undefined): Promise<Resolved
   return { send: via(serverTransport), from: SERVER_FROM() };
 }
 
-/** The workspace someone belongs to, for emails sent without one (password resets, digests). */
+/** The workspace someone belongs to, for the log of emails sent without one (password resets, digests). */
 async function workspaceForEmail(email: string): Promise<string | null> {
-  const memberships = await prisma.workspaceMember.findMany({
+  const m = await prisma.workspaceMember.findFirst({
     where: { user: { email: email.toLowerCase() }, status: "ACTIVE" },
-    select: { workspaceId: true, workspace: { select: { mailSettings: { select: { enabled: true } } } } },
+    select: { workspaceId: true },
     orderBy: { createdAt: "asc" },
   });
-  return (memberships.find((m) => m.workspace.mailSettings?.enabled) ?? memberships[0])?.workspaceId ?? null;
+  return m?.workspaceId ?? null;
 }
 
-/** Whether email can be sent for this workspace (its own mail server, or the server's SMTP_URL). */
+/** Whether email can be sent (the platform mail server, or the server's SMTP_URL). */
 export async function mailReady(workspaceId: string | null | undefined): Promise<boolean> {
   return (await resolve(workspaceId)) !== null;
 }
@@ -144,7 +145,7 @@ async function record(ctx: SendContext & { workspaceId: string | null }, mail: M
 }
 
 /**
- * Sends one email now, through the workspace's mail server or the server's SMTP_URL, and logs it (without the body).
+ * Sends one email now, through the platform mail server or the server's SMTP_URL, and logs it (without the body).
  * With neither, nothing is sent ({ delivered: false }); in development the email is printed so links still work.
  * A failure from the mail server is logged and thrown.
  */
@@ -275,7 +276,7 @@ export async function runOutbox(now = new Date(), batch = 50): Promise<{ sent: n
   return { sent, failed };
 }
 
-// ───────────────────────── settings (Admin console → Email) ─────────────────────────
+// ───────────────────────── mail server (Tech Administration → Email) ─────────────────────────
 
 export interface MailSettingsDTO {
   configured: boolean;
@@ -288,14 +289,17 @@ export interface MailSettingsDTO {
   fromName: string;
   fromEmail: string;
   replyTo: string;
-  violationLate: boolean;
-  violationNoShow: boolean;
-  violationBreak: boolean;
   updatedAt: string | null;
-  /** The server has its own SMTP_URL, used while the workspace has none. */
+  /** The server has its own SMTP_URL, used while no mail server is saved here. */
   serverFallback: boolean;
   /** The server can store the password (it has an encryption key). */
   canStorePassword: boolean;
+}
+
+/** Who changes the mail server: the Tech Administration (see platform.ts). */
+export interface MailAdmin {
+  userId: string;
+  ip?: string | null;
 }
 
 function keyPresent(): boolean {
@@ -307,9 +311,8 @@ function keyPresent(): boolean {
   }
 }
 
-export async function getMailSettings(actor: Actor): Promise<MailSettingsDTO> {
-  assertCan(actor, "workspace.manage");
-  const s = await prisma.mailSettings.findUnique({ where: { workspaceId: actor.workspaceId } });
+export async function getPlatformMailSettings(_admin: MailAdmin): Promise<MailSettingsDTO> {
+  const s = await prisma.platformMailSettings.findUnique({ where: { id: PLATFORM } });
   return {
     configured: !!s,
     enabled: s?.enabled ?? true,
@@ -321,9 +324,6 @@ export async function getMailSettings(actor: Actor): Promise<MailSettingsDTO> {
     fromName: s?.fromName ?? "",
     fromEmail: s?.fromEmail ?? "",
     replyTo: s?.replyTo ?? "",
-    violationLate: s?.violationLate ?? true,
-    violationNoShow: s?.violationNoShow ?? true,
-    violationBreak: s?.violationBreak ?? true,
     updatedAt: s?.updatedAt.toISOString() ?? null,
     serverFallback: Boolean(process.env.SMTP_URL),
     canStorePassword: keyPresent(),
@@ -347,13 +347,9 @@ const settingsInput = z.object({
   fromName: z.string().trim().min(1, "Enter the sender name.").max(100),
   fromEmail: email,
   replyTo: z.union([email, z.literal("")]),
-  violationLate: z.boolean(),
-  violationNoShow: z.boolean(),
-  violationBreak: z.boolean(),
 });
 
-export async function saveMailSettings(actor: Actor, input: unknown): Promise<MailSettingsDTO> {
-  assertCan(actor, "workspace.manage");
+export async function savePlatformMailSettings(admin: MailAdmin, input: unknown): Promise<MailSettingsDTO> {
   const parsed = settingsInput.safeParse(input);
   if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Invalid settings.");
   const { password, ...rest } = parsed.data;
@@ -365,38 +361,123 @@ export async function saveMailSettings(actor: Actor, input: unknown): Promise<Ma
     passwordEnc = password ? encryptJson(password) : null;
   }
   await prisma.$transaction(async (tx) => {
-    await tx.mailSettings.upsert({
-      where: { workspaceId: actor.workspaceId },
-      create: { workspaceId: actor.workspaceId, ...rest, passwordEnc: passwordEnc ?? null, updatedById: actor.userId },
-      update: { ...rest, ...(passwordEnc !== undefined ? { passwordEnc } : {}), updatedById: actor.userId },
+    await tx.platformMailSettings.upsert({
+      where: { id: PLATFORM },
+      create: { id: PLATFORM, ...rest, passwordEnc: passwordEnc ?? null, updatedById: admin.userId },
+      update: { ...rest, ...(passwordEnc !== undefined ? { passwordEnc } : {}), updatedById: admin.userId },
     });
     await appendAudit(tx, {
-      workspaceId: actor.workspaceId,
-      actorId: actor.userId,
+      workspaceId: null,
+      actorId: admin.userId,
       action: "mail.settings.updated",
-      targetType: "workspace",
-      targetId: actor.workspaceId,
+      targetType: "platform",
+      targetId: PLATFORM,
+      ip: admin.ip,
       meta: { ...rest, password: password === undefined ? "kept" : password ? "changed" : "removed" },
     });
   });
-  return getMailSettings(actor);
+  return getPlatformMailSettings(admin);
 }
 
-/** Removes the workspace's mail server: the server's SMTP_URL is used again, if it has one. */
-export async function deleteMailSettings(actor: Actor): Promise<MailSettingsDTO> {
-  assertCan(actor, "workspace.manage");
+/** Removes the mail server: the server's SMTP_URL is used again, if it has one. */
+export async function deletePlatformMailSettings(admin: MailAdmin): Promise<MailSettingsDTO> {
   await prisma.$transaction(async (tx) => {
-    await tx.mailSettings.deleteMany({ where: { workspaceId: actor.workspaceId } });
+    await tx.platformMailSettings.deleteMany({ where: { id: PLATFORM } });
+    await appendAudit(tx, {
+      workspaceId: null,
+      actorId: admin.userId,
+      action: "mail.settings.removed",
+      targetType: "platform",
+      targetId: PLATFORM,
+      ip: admin.ip,
+    });
+  });
+  cache.get(PLATFORM)?.transporter.close();
+  cache.delete(PLATFORM);
+  return getPlatformMailSettings(admin);
+}
+
+/** Sends a test email (to `to`, else the admin) through the platform mail server and reports its answer. */
+export async function sendPlatformTestEmail(
+  admin: MailAdmin,
+  input: unknown,
+): Promise<{ ok: boolean; to: string; error?: string }> {
+  const parsed = z.object({ to: z.union([email, z.literal("")]).optional() }).safeParse(input ?? {});
+  if (!parsed.success) throw invalid("Enter a valid email address.");
+  const me = await prisma.user.findUniqueOrThrow({ where: { id: admin.userId }, select: { email: true } });
+  const to = parsed.data.to || me.email;
+  const body =
+    "This is a test email from the Nightrr Tech Administration. Email is working: invites, password resets, violation notices and HR emails will be delivered for every workspace.";
+  try {
+    const { delivered } = await sendMail(
+      { to, subject: "Test email from Nightrr", text: body, html: simpleHtml("Email is working", body) },
+      { workspaceId: null, kind: "test", createdById: admin.userId },
+    );
+    return delivered ? { ok: true, to } : { ok: false, to, error: "Email is not set up: save a mail server first." };
+  } catch (e) {
+    return { ok: false, to, error: short(e) };
+  }
+}
+
+// ───────────────────────── workspace email choices (Admin console → Email) ─────────────────────────
+
+export interface WorkspaceEmailDTO {
+  violationLate: boolean;
+  violationNoShow: boolean;
+  violationBreak: boolean;
+  /** Email can be sent: the Tech Administration set up a mail server (or the server has SMTP_URL). */
+  ready: boolean;
+  /** The sender people see, from the platform mail server. */
+  from: string | null;
+}
+
+export async function getWorkspaceEmail(actor: Actor): Promise<WorkspaceEmailDTO> {
+  assertCan(actor, "workspace.manage");
+  const [s, t] = await Promise.all([
+    prisma.mailSettings.findUnique({ where: { workspaceId: actor.workspaceId } }),
+    resolve(actor.workspaceId),
+  ]);
+  return {
+    violationLate: s?.violationLate ?? true,
+    violationNoShow: s?.violationNoShow ?? true,
+    violationBreak: s?.violationBreak ?? true,
+    ready: t !== null,
+    from: t?.from ?? null,
+  };
+}
+
+const choicesInput = z.object({ violationLate: z.boolean(), violationNoShow: z.boolean(), violationBreak: z.boolean() });
+
+/** Which attendance violations this workspace emails. The mail server itself is set by the Tech Administration. */
+export async function saveWorkspaceEmail(actor: Actor, input: unknown): Promise<WorkspaceEmailDTO> {
+  assertCan(actor, "workspace.manage");
+  const parsed = choicesInput.safeParse(input);
+  if (!parsed.success) throw invalid("Invalid settings.");
+  await prisma.$transaction(async (tx) => {
+    await tx.mailSettings.upsert({
+      where: { workspaceId: actor.workspaceId },
+      // The row's server columns are no longer used: the platform mail server sends every workspace's email.
+      create: {
+        workspaceId: actor.workspaceId,
+        host: "",
+        fromName: "",
+        fromEmail: "",
+        ...parsed.data,
+        updatedById: actor.userId,
+      },
+      update: { ...parsed.data, updatedById: actor.userId },
+    });
     await appendAudit(tx, {
       workspaceId: actor.workspaceId,
       actorId: actor.userId,
-      action: "mail.settings.removed",
+      action: "mail.choices.updated",
       targetType: "workspace",
       targetId: actor.workspaceId,
+      ip: actor.ip,
+      meta: parsed.data,
     });
   });
-  cache.delete(actor.workspaceId);
-  return getMailSettings(actor);
+  return getWorkspaceEmail(actor);
 }
 
 /** Sends a test email (to me unless another address is given) and reports the mail server's answer. */
@@ -413,7 +494,9 @@ export async function sendTestEmail(actor: Actor, input: unknown): Promise<{ ok:
       { to, subject: `Test email from ${ws.name}`, text: body, html: simpleHtml("Email is working", body) },
       { workspaceId: actor.workspaceId, kind: "test", createdById: actor.userId },
     );
-    return delivered ? { ok: true, to } : { ok: false, to, error: "Email is not set up: save a mail server first." };
+    return delivered
+      ? { ok: true, to }
+      : { ok: false, to, error: "Email is not set up yet. Ask your Tech Administration to set up the mail server." };
   } catch (e) {
     return { ok: false, to, error: short(e) };
   }

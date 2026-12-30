@@ -1,10 +1,10 @@
 import { prisma, type Role } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
-import { type Actor, assertCan } from "./context";
+import { type Actor, actorCanAssign, assertCan } from "./context";
 import { isCompanyEmail, normalizeEmail } from "./email-policy";
 import { conflict, forbidden, invalid, notFound } from "./errors";
-import { canAssignRole, ROLES } from "./permissions";
+import { ROLES } from "./permissions";
 import { applyInviteProfile } from "./import";
 import { generateToken, hashToken } from "./tokens";
 
@@ -32,7 +32,7 @@ export async function createInvite(actor: Actor, input: CreateInviteInput): Prom
   const role = parsed.data.role;
 
   assertCan(actor, role === "GUEST" ? "member.invite.guest" : "member.invite");
-  if (!canAssignRole(actor.role, role)) throw forbidden("You can only invite people to roles below your own.");
+  if (!actorCanAssign(actor, role)) throw forbidden("You can only invite people to roles below your own.");
   if (!isCompanyEmail(email)) throw invalid("Only company email addresses can be invited.");
 
   const existing = await prisma.workspaceMember.findFirst({
@@ -87,7 +87,7 @@ export async function revokeInvite(actor: Actor, inviteId: string): Promise<void
       where: { id: inviteId, workspaceId: actor.workspaceId, acceptedAt: null, revokedAt: null },
     });
     if (!invite) throw notFound("Invite not found.");
-    if (!canAssignRole(actor.role, invite.role)) throw forbidden();
+    if (!actorCanAssign(actor, invite.role)) throw forbidden();
     await tx.invite.update({ where: { id: invite.id }, data: { revokedAt: new Date() } });
     await appendAudit(tx, {
       workspaceId: actor.workspaceId,
