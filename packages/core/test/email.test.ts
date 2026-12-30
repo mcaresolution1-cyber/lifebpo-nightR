@@ -5,14 +5,17 @@ import {
   addTeamMembers,
   checkIn,
   createTeam,
-  getMailSettings,
+  getPlatformMailSettings,
+  getWorkspaceEmail,
   hrEmailAudience,
   listEmailLog,
   listHrEmails,
   MAX_ATTEMPTS,
   runOutbox,
   runViolationEmails,
-  saveMailSettings,
+  savePlatformMailSettings,
+  saveWorkspaceEmail,
+  sendPlatformTestEmail,
   saveShift,
   sendHrEmail,
   sendMail,
@@ -21,9 +24,10 @@ import {
   setMailTransportForTests,
   setMemberActive,
   setRoster,
+  type TechAdmin,
   zonedInstant,
 } from "../src/index";
-import { addMember, makeWorkspace } from "./helpers";
+import { addMember, makeTechAdmin, makeWorkspace } from "./helpers";
 
 type Sent = { to: string; subject: string; text: string; from: string };
 let sent: Sent[] = [];
@@ -35,10 +39,13 @@ const capture = async (m: Sent) => {
   }
   sent.push(m);
 };
-beforeEach(() => {
+let tech: TechAdmin;
+beforeEach(async () => {
   sent = [];
   failNext = 0;
   setMailTransportForTests(capture);
+  await prisma.platformMailSettings.deleteMany();
+  tech = await makeTechAdmin();
 });
 afterEach(() => setMailTransportForTests(null));
 afterAll(() => setMailTransportForTests(null));
@@ -53,6 +60,9 @@ const settings = (over: Record<string, unknown> = {}) => ({
   fromName: "Acme HR",
   fromEmail: "hr@acme.test",
   replyTo: "",
+  ...over,
+});
+const choices = (over: Record<string, boolean> = {}) => ({
   violationLate: true,
   violationNoShow: true,
   violationBreak: true,
@@ -72,34 +82,49 @@ async function setup() {
 }
 
 describe("mail server settings", () => {
-  it("only Owners and Admins configure it; the password is encrypted, never returned, and changes are audited", async () => {
-    const { ws, ownerActor, admin, hr } = await setup();
-    await expect(getMailSettings(hr.actor)).rejects.toThrow();
-    await expect(saveMailSettings(hr.actor, settings())).rejects.toThrow();
-
-    const saved = await saveMailSettings(admin.actor, settings());
+  it("the Tech Administration sets the one mail server; the password is encrypted, never returned, and audited", async () => {
+    const saved = await savePlatformMailSettings(tech, settings());
     expect(saved).toMatchObject({ configured: true, host: "smtp.acme.test", hasPassword: true, fromEmail: "hr@acme.test" });
     expect(JSON.stringify(saved)).not.toContain("s3cret");
-    const row = await prisma.mailSettings.findUniqueOrThrow({ where: { workspaceId: ws.id } });
+    const row = await prisma.platformMailSettings.findUniqueOrThrow({ where: { id: "default" } });
     expect(row.passwordEnc).toBeTruthy();
     expect(row.passwordEnc).not.toContain("s3cret");
 
     // Saving without a password keeps it; an empty one removes it.
     const { password: _drop, ...noPassword } = settings({ fromName: "Acme People" });
-    expect(await saveMailSettings(ownerActor, noPassword)).toMatchObject({ hasPassword: true, fromName: "Acme People" });
-    expect(await saveMailSettings(ownerActor, settings({ password: "" }))).toMatchObject({ hasPassword: false });
+    expect(await savePlatformMailSettings(tech, noPassword)).toMatchObject({ hasPassword: true, fromName: "Acme People" });
+    expect(await savePlatformMailSettings(tech, settings({ password: "" }))).toMatchObject({ hasPassword: false });
+    expect(await getPlatformMailSettings(tech)).toMatchObject({ hasPassword: false, fromName: "Acme HR" });
 
-    await expect(saveMailSettings(admin.actor, settings({ host: "http://evil" }))).rejects.toThrow(/host name/);
-    await expect(saveMailSettings(admin.actor, settings({ fromEmail: "nope" }))).rejects.toThrow();
+    await expect(savePlatformMailSettings(tech, settings({ host: "http://evil" }))).rejects.toThrow(/host name/);
+    await expect(savePlatformMailSettings(tech, settings({ fromEmail: "nope" }))).rejects.toThrow();
 
-    const log = await prisma.auditLog.findMany({ where: { workspaceId: ws.id, action: "mail.settings.updated" } });
+    const log = await prisma.auditLog.findMany({
+      where: { workspaceId: null, actorId: tech.userId, action: "mail.settings.updated" },
+    });
     expect(log).toHaveLength(3);
     expect(JSON.stringify(log.map((l) => l.meta))).not.toContain("s3cret");
+
+    expect(await sendPlatformTestEmail(tech, {})).toMatchObject({ ok: true, to: tech.email });
+    expect(sent.at(-1)).toMatchObject({ to: tech.email, from: '"Acme HR" <hr@acme.test>' });
   });
 
-  it("sends from the workspace's sender, logs every email without its body, and tests the connection", async () => {
+  it("workspace admins choose only which notices are emailed, and see whether email works", async () => {
     const { ws, admin, hr } = await setup();
-    await saveMailSettings(admin.actor, settings());
+    await expect(getWorkspaceEmail(hr.actor)).rejects.toThrow();
+    await expect(saveWorkspaceEmail(hr.actor, choices())).rejects.toThrow();
+    // Server columns sent by an old client are ignored: only the choices are saved.
+    const saved = await saveWorkspaceEmail(admin.actor, { ...choices({ violationBreak: false }), host: "smtp.evil.test" });
+    expect(saved).toMatchObject({ violationLate: true, violationBreak: false, ready: true });
+    const row = await prisma.mailSettings.findUniqueOrThrow({ where: { workspaceId: ws.id } });
+    expect(row.host).toBe("");
+    await savePlatformMailSettings(tech, settings());
+    expect((await getWorkspaceEmail(admin.actor)).from).toBe('"Acme HR" <hr@acme.test>');
+  });
+
+  it("every workspace sends from the platform sender, logs every email without its body, and tests the connection", async () => {
+    const { ws, admin, hr } = await setup();
+    await savePlatformMailSettings(tech, settings());
     const r = await sendTestEmail(admin.actor, {});
     expect(r.ok).toBe(true);
     expect(sent[0]).toMatchObject({ to: admin.user.email, from: '"Acme HR" <hr@acme.test>' });
@@ -121,9 +146,9 @@ describe("mail server settings", () => {
     await expect(listEmailLog(hr.actor, { kind: "test" })).rejects.toThrow();
   });
 
-  it("emails for people without a workspace given (password resets) use their workspace's mail server", async () => {
-    const { ws, admin, agent } = await setup();
-    await saveMailSettings(admin.actor, settings({ fromName: "Acme Support" }));
+  it("emails without a workspace given (password resets) go through the platform server and into the person's log", async () => {
+    const { ws, agent } = await setup();
+    await savePlatformMailSettings(tech, settings({ fromName: "Acme Support" }));
     await sendMail({ to: agent.user.email, subject: "Reset your password", text: "link" }, { kind: "reset" });
     expect(sent[0]!.from).toBe('"Acme Support" <hr@acme.test>');
     const row = await prisma.emailMessage.findFirstOrThrow({ where: { workspaceId: ws.id, kind: "reset" } });
@@ -268,7 +293,7 @@ describe("attendance violation emails", () => {
 
   it("turned-off kinds are not emailed, and nothing goes out without a mail server", async () => {
     const { ws, admin, agent } = await shiftDay();
-    await saveMailSettings(admin.actor, settings({ violationLate: false }));
+    await saveWorkspaceEmail(admin.actor, choices({ violationLate: false }));
     await checkIn(agent.actor, at(NINE + 30));
     await runViolationEmails(at(NINE + 31));
     expect(await notices(ws.id)).toEqual([]);
@@ -277,7 +302,7 @@ describe("attendance violation emails", () => {
     const prev = process.env.SMTP_URL;
     delete process.env.SMTP_URL;
     try {
-      await saveMailSettings(admin.actor, settings({ enabled: false }));
+      await savePlatformMailSettings(tech, settings({ enabled: false }));
       await runViolationEmails(at(13 * 60 + 1));
       expect(await notices(ws.id)).toEqual([]);
     } finally {

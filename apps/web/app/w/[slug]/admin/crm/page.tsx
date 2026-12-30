@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Closer CRM" };
 export default async function CrmAdminPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const actor = await requireActor(slug);
-  if (actor.role !== "OWNER") notFound();
+  if (actor.role !== "OWNER" || actor.tech) notFound();
   return (
     <AdminPage
       title="Closer CRM"

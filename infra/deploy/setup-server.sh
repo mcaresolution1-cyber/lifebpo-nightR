@@ -192,6 +192,16 @@ else
   say "A workspace already exists; skipping owner setup"
 fi
 
+# ── 7. Tech Administration (creates and deletes workspaces, sets the mail server) ──
+if docker compose exec -T postgres psql -U "${pg_user:-teamhub}" -d "${pg_db:-teamhub}" \
+  -tAc 'select count(*) from users where "isTechAdmin"' 2>/dev/null | grep -qx 0; then
+  say "Setting up the Tech Administration account"
+  ask TECH_EMAIL "Tech Administration email (leave empty to skip)" ""
+  if [[ -n ${TECH_EMAIL:-} ]]; then
+    docker compose run --rm tools bootstrap-tech-admin --email "$TECH_EMAIL"
+  fi
+fi
+
 say "Done. Nightrr is at $(get_env APP_URL)"
 cat <<'EOF'
 Useful commands (from this folder):

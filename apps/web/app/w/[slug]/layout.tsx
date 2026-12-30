@@ -25,6 +25,9 @@ import { MonitoringProvider } from "@/components/ops/monitoring";
 import { ShiftGate } from "@/components/shell/shift-gate";
 import { requireActor, requireUser } from "@/lib/session";
 import { Splash } from "@/components/shell/splash";
+import { TechQueryProvider } from "@/components/tech/query-provider";
+import { TechShell } from "@/components/tech/tech-shell";
+import { prisma } from "@teamhub/db";
 
 /** A partner agency's people see the agency's name in the browser tab, not the company's. */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -39,6 +42,15 @@ export default async function WorkspaceLayout({ children, params }: { children: 
   const { slug } = await params;
   const user = await requireUser();
   const actor = await requireActor(slug);
+  if (actor.tech) {
+    // The Tech Administration: only the Admin console (requireActor allows nothing else), in its own frame.
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: actor.workspaceId }, select: { name: true, slug: true } });
+    return (
+      <TechShell email={user.email} workspace={ws}>
+        <TechQueryProvider>{children}</TechQueryProvider>
+      </TechShell>
+    );
+  }
   const [workspaces, members, conversations, bots, assistant, crm, gate, timeZone, brand] = await Promise.all([
     listMyWorkspaces(user.id),
     listMembers(actor),

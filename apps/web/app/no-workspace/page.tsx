@@ -1,4 +1,4 @@
-import { listMyWorkspaces } from "@teamhub/core";
+import { isTechAdmin, listMyWorkspaces } from "@teamhub/core";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -10,6 +10,7 @@ export const metadata: Metadata = { title: "No workspace" };
 
 export default async function NoWorkspacePage() {
   const user = await requireUser();
+  if (await isTechAdmin(user.id)) redirect("/tech");
   const workspaces = await listMyWorkspaces(user.id);
   if (workspaces[0]) redirect(`/w/${workspaces[0].slug}`);
   return (

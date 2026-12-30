@@ -12,6 +12,21 @@ const PORTAL_SLUG = /^[a-z0-9-]{2,40}$/;
 export function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
+  // The page or route asked for, for server-side checks that depend on it: the Tech Administration may open only a
+  // workspace's Admin console. Set here, replacing anything the browser sent.
+  if (path.startsWith("/w/") || path.startsWith("/api/w/")) {
+    const headers = new Headers(request.headers);
+    headers.set("x-path", path);
+    if (path.startsWith("/w/") && !getSessionCookie(request)) {
+      const url = new URL("/login", request.url);
+      url.searchParams.set("next", path);
+      const cookie = request.cookies.get(PORTAL_COOKIE)?.value;
+      if (cookie && PORTAL_SLUG.test(cookie)) url.pathname = `/a/${cookie}`;
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next({ request: { headers } });
+  }
+
   // /a/{agency}: the agency's branded sign-in pages. The layout reads the agency from x-portal.
   const portal = /^\/a\/([^/]+)/.exec(path)?.[1];
   if (portal) {
@@ -51,6 +66,8 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     "/w/:path*",
+    "/api/w/:path*",
+    "/tech/:path*",
     "/settings/:path*",
     "/no-workspace",
     "/new-workspace",

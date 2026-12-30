@@ -3,10 +3,10 @@ import { jobTagsSchema } from "./job-titles";
 import { prisma, type Role } from "@teamhub/db";
 import { z } from "zod";
 import { appendAudit } from "./audit";
-import { type Actor, assertCan } from "./context";
+import { type Actor, actorCanAssign, actorCanManage, assertCan } from "./context";
 import { forbidden, invalid, notFound } from "./errors";
 import { realtime } from "./events";
-import { canAssignRole, canManageMember, ROLES } from "./permissions";
+import { ROLES } from "./permissions";
 import { dropFromCall } from "./calls";
 
 /** People directory: every active member can see names, roles and job tags of colleagues. */
@@ -49,14 +49,14 @@ async function loadManagedMember(actor: Actor, userId: string) {
     where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId } },
   });
   if (!member) throw notFound("Member not found.");
-  if (!canManageMember(actor.role, member.role)) throw forbidden("You can only manage people below your role.");
+  if (!actorCanManage(actor, member.role)) throw forbidden("You can only manage people below your role.");
   return member;
 }
 
 export async function changeMemberRole(actor: Actor, userId: string, role: Role) {
   if (!z.enum(ROLES).safeParse(role).success) throw invalid("Unknown role.");
   const member = await loadManagedMember(actor, userId);
-  if (!canAssignRole(actor.role, role)) throw forbidden("You can only assign roles below your own.");
+  if (!actorCanAssign(actor, role)) throw forbidden("You can only assign roles below your own.");
   // Partner agency people stay guests: a role would open the company's workspace to them.
   if (member.agencyId)
     throw forbidden("People of a partner agency keep the Guest role. Manage them under Admin console → Agencies.");
@@ -131,7 +131,7 @@ export async function setMemberJobTags(actor: Actor, userId: string, tags: strin
     where: { workspaceId_userId: { workspaceId: actor.workspaceId, userId } },
   });
   if (!member) throw notFound("Member not found.");
-  if (userId !== actor.userId && !canManageMember(actor.role, member.role)) throw forbidden();
+  if (userId !== actor.userId && !actorCanManage(actor, member.role)) throw forbidden();
   await prisma.$transaction(async (tx) => {
     await tx.workspaceMember.update({ where: { id: member.id }, data: { jobTags: parsed.data } });
     await appendAudit(tx, {

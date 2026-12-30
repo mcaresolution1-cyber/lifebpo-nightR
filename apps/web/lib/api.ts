@@ -4,15 +4,18 @@ import {
   assertNotShiftLocked,
   DomainError,
   loadActor,
+  loadTechAdmin,
   RateLimitError,
   rateLimit,
   ShiftLockedError,
+  type TechAdmin,
   UnauthorizedError,
 } from "@teamhub/core";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
 import { isTrustedOrigin } from "./env";
+import { techActorFor } from "./session";
 
 type Ctx<P> = { params: Promise<P> };
 
@@ -58,8 +61,14 @@ export function workspaceRoute<P extends { slug: string }>(
     }
     try {
       const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
-      const actor = await loadActor(session.user.id, params.slug, ip);
-      if (!opts.allowWhenLocked) await assertNotShiftLocked(actor);
+      const actor = await loadActor(session.user.id, params.slug, ip).catch(async (e: unknown) => {
+        // The Tech Administration may use the Admin console's routes without being a member.
+        if (!(e instanceof DomainError && e.code === "NOT_FOUND")) throw e;
+        const tech = await techActorFor(session.user.id, params.slug, new URL(request.url).pathname, ip);
+        if (!tech) throw e;
+        return tech;
+      });
+      if (!opts.allowWhenLocked && !actor.tech) await assertNotShiftLocked(actor);
       if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
       const data = await handler({ actor, params, request, body, sessionId: session.session.id });
       if (data instanceof Response) return data;
@@ -68,6 +77,44 @@ export function workspaceRoute<P extends { slug: string }>(
       if (e instanceof RateLimitError) return json(429, { error: e.message });
       // 423 Locked: the app shows its lock screen.
       if (e instanceof ShiftLockedError) return json(423, { error: e.message, lock: e.lock });
+      if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
+      console.error(e);
+      return json(500, { error: "Something went wrong." });
+    }
+  };
+}
+
+/** Wraps a Tech Administration API route (/api/tech/…): same checks as workspace routes; 404 for everyone else. */
+export function techRoute<P>(
+  handler: (args: { tech: TechAdmin; params: P; request: Request; body: unknown }) => Promise<unknown>,
+) {
+  return async (request: Request, ctx: Ctx<P>) => {
+    const params = await ctx.params;
+    const h = await headers();
+    if (request.method !== "GET") {
+      const origin = h.get("origin");
+      if (origin && !isTrustedOrigin(origin)) return json(403, { error: "Cross-site request blocked." });
+      if (!(h.get("content-type") ?? "").includes("application/json")) return json(415, { error: "Use JSON." });
+    }
+    const session = await auth.api.getSession({ headers: h });
+    if (!session) return json(401, { error: "Sign in again." });
+    let body: unknown = undefined;
+    if (request.method !== "GET") {
+      try {
+        body = await request.json();
+      } catch {
+        return json(400, { error: "Invalid JSON." });
+      }
+    }
+    try {
+      const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+      const tech = await loadTechAdmin(session.user.id, ip);
+      if (request.method !== "GET") await rateLimit(`api:${session.user.id}`, WRITES_PER_MINUTE);
+      const data = await handler({ tech, params, request, body });
+      if (data instanceof Response) return data;
+      return json(200, data ?? { ok: true });
+    } catch (e) {
+      if (e instanceof RateLimitError) return json(429, { error: e.message });
       if (e instanceof DomainError) return json(STATUS[e.code], { error: e.message });
       console.error(e);
       return json(500, { error: "Something went wrong." });

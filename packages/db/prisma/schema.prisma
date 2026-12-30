@@ -23,6 +23,9 @@ model User {
   isActive        Boolean   @default(true)
   /// Integration accounts: post through the bot API and webhooks, never sign in, never workspace members.
   isBot           Boolean   @default(false)
+  /// The Tech Administration account: runs the platform (workspaces, mail server) from /tech. It is never a
+  /// workspace member, so it does not appear in people lists or chats. Set only by `pnpm bootstrap:tech-admin`.
+  isTechAdmin     Boolean   @default(false)
   /// Custom status ("In a meeting"), shown next to the name until it expires.
   statusEmoji     String?
   statusText      String?
@@ -1603,6 +1606,27 @@ model LeadComment {
 /**
  * The workspace's own mail server. Without it (or while it is off) the server's SMTP_URL is used.
  */
+/// The one mail server every workspace sends through, set by the Tech Administration (a single row, id "default").
+model PlatformMailSettings {
+  id          String   @id @default("default")
+  enabled     Boolean  @default(true)
+  host        String
+  port        Int      @default(587)
+  /// "starttls" (port 587), "ssl" (port 465) or "none" (an internal relay only).
+  security    String   @default("starttls")
+  username    String   @default("")
+  /// Encrypted with the server's key; never sent back to the browser.
+  passwordEnc String?
+  fromName    String
+  fromEmail   String
+  replyTo     String   @default("")
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("platform_mail_settings")
+}
+
+/// A workspace's email choices (which attendance violations are emailed). The mail server itself is platform-wide.
 model MailSettings {
   workspaceId     String    @id @db.Uuid
   workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

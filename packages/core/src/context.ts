@@ -1,7 +1,7 @@
 import { prisma, type Role } from "@teamhub/db";
 import { forbidden, notFound } from "./errors";
 import { ipAllowed, NETWORK_BLOCKED } from "./network";
-import { hasPermission, type Permission, resolveScope, type Scope } from "./permissions";
+import { canAssignRole, canManageMember, hasPermission, type Permission, resolveScope, type Scope } from "./permissions";
 
 /** The authenticated caller, resolved against one workspace. Build it with `loadActor`. */
 export interface Actor {
@@ -15,6 +15,21 @@ export interface Actor {
   agencyId?: string | null;
   /** An agency manager shares the agency's leads out to its writing agents. */
   agencyManager?: boolean;
+  /**
+   * The Tech Administration account working in this workspace's Admin console. It is not a member: it acts with
+   * Super Admin rights and may also add or remove Super Admins.
+   */
+  tech?: boolean;
+}
+
+/** Whether the actor may give someone `role` (the Tech Administration may give any role, Super Admin included). */
+export function actorCanAssign(actor: Actor, role: Role): boolean {
+  return actor.tech === true || canAssignRole(actor.role, role);
+}
+
+/** Whether the actor may manage a member who holds `targetRole`. */
+export function actorCanManage(actor: Actor, targetRole: Role): boolean {
+  return actor.tech === true || canManageMember(actor.role, targetRole);
 }
 
 /**
